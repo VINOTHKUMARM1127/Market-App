@@ -1,0 +1,106 @@
+import React from 'react';
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { View, Text, StyleSheet } from 'react-native';
+import { useSelector } from 'react-redux';
+import HomeStack from './HomeStack';
+import CategoriesStack from './CategoriesStack';
+import CartStack from './CartStack';
+import OrdersStack from './OrdersStack';
+import ProfileStack from './ProfileStack';
+import { selectActiveColor } from '../store/slices/themeSlice';
+import { selectCartCount } from '../store/slices/cartSlice';
+import { COLORS, SPACING } from '../constants/theme';
+
+const Tab = createBottomTabNavigator();
+
+import { Home, Package, User, ShoppingCart, LayoutGrid } from 'lucide-react-native';
+import Animated, { useAnimatedStyle, withSpring } from 'react-native-reanimated';
+
+function TabIcon({ name, focused, color }) {
+  const animatedStyle = useAnimatedStyle(() => {
+    return {
+      transform: [{ scale: withSpring(focused ? 1.15 : 1) }]
+    };
+  });
+
+  let IconComp;
+  let strokeWidth = focused ? 2.5 : 2;
+  let fill = focused ? color : 'transparent';
+  
+  if (name === 'HomeTab') IconComp = Home;
+  else if (name === 'CategoriesTab') IconComp = LayoutGrid;
+  else if (name === 'CartTab') IconComp = ShoppingCart;
+  else if (name === 'OrdersTab') {
+    IconComp = Package;
+    fill = 'transparent'; // Package has no standard filled variant
+  }
+  else if (name === 'ProfileTab') IconComp = User;
+  else IconComp = Home;
+
+  return (
+    <Animated.View style={animatedStyle}>
+      <IconComp size={24} color={color} strokeWidth={strokeWidth} fill={fill} />
+    </Animated.View>
+  );
+}
+
+export default function MainTabs() {
+  const activeColor = useSelector(selectActiveColor);
+  const cartCount = useSelector(selectCartCount);
+
+  return (
+    <Tab.Navigator
+      screenOptions={({ route }) => ({
+        headerShown: false,
+        tabBarStyle: {
+          backgroundColor: COLORS.surface,
+          borderTopColor: COLORS.border,
+          borderTopWidth: 1,
+          height: 60,
+          paddingBottom: 8,
+          paddingTop: 4,
+        },
+        tabBarActiveTintColor: activeColor,
+        tabBarInactiveTintColor: COLORS.textMuted,
+        tabBarLabelStyle: {
+          fontSize: 11,
+          fontWeight: '600',
+        },
+        tabBarIcon: ({ focused, color }) => (
+          <TabIcon name={route.name} focused={focused} color={color} />
+        ),
+      })}
+    >
+      <Tab.Screen
+        name="HomeTab"
+        component={HomeStack}
+        options={{ tabBarLabel: 'Home' }}
+      />
+      <Tab.Screen
+        name="CategoriesTab"
+        component={CategoriesStack}
+        options={{ tabBarLabel: 'Categories' }}
+      />
+      <Tab.Screen
+        name="CartTab"
+        component={CartStack}
+        options={{
+          tabBarLabel: 'Cart',
+          tabBarBadge: cartCount > 0 ? cartCount : undefined,
+        }}
+      />
+      <Tab.Screen
+        name="OrdersTab"
+        component={OrdersStack}
+        options={{
+          tabBarLabel: 'Orders',
+        }}
+      />
+      <Tab.Screen
+        name="ProfileTab"
+        component={ProfileStack}
+        options={{ tabBarLabel: 'Profile' }}
+      />
+    </Tab.Navigator>
+  );
+}

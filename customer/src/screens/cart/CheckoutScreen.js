@@ -1,0 +1,660 @@
+import React, { useEffect, useState, useCallback } from 'react';
+import { View, Text, ScrollView, TouchableOpacity, Pressable, StyleSheet, Alert, ActivityIndicator, Image } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import { useSelector, useDispatch } from 'react-redux';
+import supabase from '../../lib/supabase';
+import { selectCartItems, selectCartTotal, clearCart } from '../../store/slices/cartSlice';
+import { selectActiveColor } from '../../store/slices/themeSlice';
+import { useDeliveryZone } from '../../hooks/useDeliveryZone';
+import { MapPin, XCircle, CheckCircle, CreditCard, ClipboardList, Lightbulb, ShieldCheck, Home, Check, Banknote, Shield } from 'lucide-react-native';
+import Animated, { useSharedValue, useAnimatedStyle, withSpring } from 'react-native-reanimated';
+import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
+import ImageWithFallback from '../../components/ImageWithFallback';
+import MapView, { Marker } from '../../components/Map';
+
+/**
+ * Checkout screen — rules 4.2 + 4.3.
+ *
+ * 4.2: Verification gating — non-verified sees Razorpay ONLY, COD not rendered.
+ * 4.3: Delivery zone check — calls RPC, blocks if out of range.
+ */
+export default function CheckoutScreen({ navigation }) {
+  const dispatch = useDispatch();
+  const items = useSelector(selectCartItems);
+  const subtotal = useSelector(selectCartTotal);
+  const activeColor = useSelector(selectActiveColor);
+  const { profile } = useSelector((state) => state.auth);
+  const storeId = useSelector((state) => state.cart.storeId);
+  const sectionId = useSelector((state) => state.cart.sectionId);
+
+  const btnScale = useSharedValue(1);
+  const animatedBtnStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: btnScale.value }]
+  }));
+
+  const { checkZone, checking, result: zoneResult } = useDeliveryZone();
+  const [addresses, setAddresses] = useState([]);
+  const [selectedAddress, setSelectedAddress] = useState(null);
+  const [paymentMethod, setPaymentMethod] = useState('razorpay');
+  const [submitting, setSubmitting] = useState(false);
+  const [appSettings, setAppSettings] = useState({});
+
+  // Verification status — read from profile, never set here (rule 4.2)
+  const isVerified = profile?.verification_status === 'verified';
+
+  useEffect(() => {
+    async function loadSettings() {
+      const { data: settings } = await supabase
+        .from('app_settings')
+        .select('key, value');
+      const settingsMap = {};
+      (settings || []).forEach((s) => { settingsMap[s.key] = s.value; });
+      setAppSettings(settingsMap);
+    }
+    loadSettings();
+  }, []);
+
+  const fetchAddresses = useCallback(async () => {
+    const { data: addr } = await supabase
+      .from('addresses')
+      .select('*')
+      .eq('user_id', profile.id)
+      .order('is_default', { ascending: false });
+    
+    setAddresses(addr || []);
+    
+    if (addr?.length > 0) {
+      const stillExists = selectedAddress ? addr.find(a => a.id === selectedAddress.id) : null;
+      const newSelected = stillExists || addr.find(a => a.is_default) || addr[0];
+      setSelectedAddress(newSelected);
+      if (newSelected.lat && newSelected.lng) {
+        checkZone(newSelected.lat, newSelected.lng);
+      }
+    } else {
+      setSelectedAddress(null);
+    }
+  }, [profile?.id, selectedAddress?.id]);
+
+  useFocusEffect(useCallback(() => { fetchAddresses(); }, [fetchAddresses]));
+
+  function handleAddressSelect(addr) {
+    setSelectedAddress(addr);
+    if (addr.lat && addr.lng) {
+      checkZone(addr.lat, addr.lng);
+    }
+  }
+
+  // Computed totals from the RPC response — never local constants (rule 4.3)
+  const deliveryCharge = zoneResult?.in_range ? parseFloat(zoneResult.delivery_charge || 0) : 0;
+  const platformFeePercent = zoneResult?.in_range ? parseFloat(zoneResult.platform_fee_percent || 0) : 0;
+  const platformFee = Math.round(subtotal * platformFeePercent / 100);
+  const grandTotal = subtotal + deliveryCharge + platformFee;
+
+  const canCheckout = zoneResult?.in_range && selectedAddress && !submitting;
+
+  async function handlePlaceOrder() {
+    if (!canCheckout) return;
+    setSubmitting(true);
+
+    try {
+      // 0. Prevent duplicate orders for Razorpay (Rule 1.3)
+      let order = null;
+      if (paymentMethod === 'razorpay') {
+        const { data: existingOrder } = await supabase
+          .from('orders')
+          .select('id, created_at')
+          .eq('customer_id', profile.id)
+          .eq('section_id', sectionId)
+          .eq('status', 'pending')
+          .eq('payment_method', 'razorpay')
+          .is('store_id', storeId || null)
+          .gte('created_at', new Date(Date.now() - 10 * 60000).toISOString())
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        if (existingOrder) {
+          order = existingOrder;
+        }
+      }
+
+      if (!order) {
+        const { data: newOrderId, error: orderErr } = await supabase.rpc('place_order', {
+          p_section_id: sectionId,
+          p_store_id: storeId || null,
+          p_items: items.map((item) => ({
+            product_id: item.productId,
+            variant_id: item.variantId || null,
+            quantity: item.quantity,
+          })),
+          p_payment_method: paymentMethod,
+          p_delivery_address: selectedAddress.address_text,
+          p_delivery_lat: selectedAddress.lat,
+          p_delivery_lng: selectedAddress.lng,
+        });
+        if (orderErr) throw orderErr;
+
+        // Re-fetch the authoritative row — server may have priced this differently
+        const { data: fullOrder, error: fetchErr } = await supabase
+          .from('orders').select('*').eq('id', newOrderId).single();
+        if (fetchErr) throw fetchErr;
+        order = fullOrder;
+      }
+
+      if (paymentMethod === 'razorpay') {
+        const serverGrandTotal = Number(order.total) + Number(order.delivery_charge) + Number(order.platform_fee);
+        navigation.replace('Payment', { orderId: order.id, amount: serverGrandTotal });
+      } else {
+        // COD payment row is now created inside place_order
+        dispatch(clearCart());
+        navigation.replace('OrderConfirmation', { orderId: order.id });
+      }
+    } catch (err) {
+      if (err.message && err.message.includes('WORLD_CONFLICT:')) {
+        const msg = err.message.replace('WORLD_CONFLICT:', '').trim();
+        Alert.alert('Account Conflict', msg, [
+          { text: 'Sign Out', onPress: () => supabase.auth.signOut(), style: 'destructive' },
+          { text: 'Cancel', style: 'cancel' },
+        ]);
+      } else {
+        Alert.alert('Error', err.message);
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <View style={styles.container}>
+      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+        
+        {/* Address Selection (Bento Style) */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Delivery Details</Text>
+          {addresses.length === 0 ? (
+            <TouchableOpacity
+              style={styles.addAddressBtn}
+              onPress={() => navigation.navigate('AddAddress')}
+            >
+              <Text style={[styles.addAddressText, { color: activeColor }]}>+ Add an Address</Text>
+            </TouchableOpacity>
+          ) : (
+            <>
+              {addresses.map((addr) => (
+                <TouchableOpacity
+                  key={addr.id}
+                  style={[
+                    styles.addressCard, 
+                    selectedAddress?.id === addr.id && { borderColor: activeColor, backgroundColor: activeColor + '08' }
+                  ]}
+                  onPress={() => handleAddressSelect(addr)}
+                >
+                  {/* Map Header Area */}
+                  <View style={styles.mapHeader}>
+                    {addr.lat && addr.lng ? (
+                      <MapView
+                        style={styles.mapImage}
+                        initialRegion={{
+                          latitude: addr.lat,
+                          longitude: addr.lng,
+                          latitudeDelta: 0.05,
+                          longitudeDelta: 0.05,
+                        }}
+                        scrollEnabled={false}
+                        zoomEnabled={false}
+                        pitchEnabled={false}
+                        rotateEnabled={false}
+                      >
+                        <Marker coordinate={{ latitude: addr.lat, longitude: addr.lng }} />
+                      </MapView>
+                    ) : (
+                      <Image 
+                        source={{uri: 'https://lh3.googleusercontent.com/aida-public/AB6AXuBmgbi0BR3DYeRsPZgJr5TsOvkNtqy1oUvByx50a0sjC5l3oQsI1asV1EuRlGQxklPpRlwUFFHMW9zCRnPHnncI1arTaZhnVrsu7qOKszOWHmBYhV9K-6AVerdZumpPRBXHwHMxBffpQWPyAC5O-miApAWxYsXVsm1aHOd121UTLuTcKgReOR35QyDfHtTeK9Wsx4eq4QsYGt-4VQiomwukboQJDyAUUoU9Gtyfer4s91XI1OZv8uFc'}}
+                        style={styles.mapImage}
+                      />
+                    )}
+                    <View style={styles.mapOverlay} />
+                    <View style={[styles.mapPinBox, { backgroundColor: activeColor }]}>
+                      <Home size={14} color={COLORS.white} />
+                    </View>
+                  </View>
+                  
+                  <View style={styles.addressContent}>
+                    <View style={styles.addressHeaderRow}>
+                      <Text style={styles.addressLabel}>{addr.label}</Text>
+                      {selectedAddress?.id !== addr.id && (
+                        <Text style={[styles.selectText, { color: activeColor }]}>Select</Text>
+                      )}
+                    </View>
+                    <Text style={styles.addressText} numberOfLines={2}>{addr.address_text}</Text>
+                    <Text style={styles.deliveryTimeText}>Est. Delivery: 25-35 mins</Text>
+                  </View>
+
+                  {selectedAddress?.id === addr.id && (
+                    <View style={[styles.addressCheckIcon, { backgroundColor: activeColor }]}>
+                      <Check size={14} color={COLORS.white} />
+                    </View>
+                  )}
+                </TouchableOpacity>
+              ))}
+              <TouchableOpacity
+                style={[styles.addAddressBtn, { marginTop: 8 }]}
+                onPress={() => navigation.navigate('AddAddress')}
+              >
+                <Text style={[styles.addAddressText, { color: activeColor }]}>+ Add New Address</Text>
+              </TouchableOpacity>
+            </>
+          )}
+        </View>
+
+        {/* Delivery zone check result — rule 4.3 */}
+        {checking && <ActivityIndicator color={activeColor} style={{ padding: SPACING.xl }} />}
+        {zoneResult && !zoneResult.in_range && (
+          <View style={styles.zoneError}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
+              <XCircle size={18} color={COLORS.danger} style={{ marginRight: 6 }} />
+              <Text style={styles.zoneErrorTitle}>Delivery Not Available</Text>
+            </View>
+            <Text style={styles.zoneErrorText}>
+              Your selected address is outside our delivery zones. Please choose a different address or contact support.
+            </Text>
+          </View>
+        )}
+        {zoneResult?.in_range && (
+          <View style={styles.zoneOk}>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <CheckCircle size={16} color={COLORS.success} style={{ marginRight: 6 }} />
+              <Text style={styles.zoneOkText}>Delivery available — {zoneResult.zone_name}</Text>
+            </View>
+          </View>
+        )}
+
+        {/* Payment Method (Bento Style) */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Payment Method</Text>
+
+          {/* Razorpay — always available */}
+          <TouchableOpacity
+            style={[
+              styles.paymentCard, 
+              paymentMethod === 'razorpay' && { borderColor: activeColor, backgroundColor: activeColor + '08' }
+            ]}
+            onPress={() => setPaymentMethod('razorpay')}
+          >
+            <View style={styles.paymentIconBox}>
+              <CreditCard size={20} color={activeColor} />
+            </View>
+            
+            <View style={styles.paymentCardContent}>
+              <Text style={styles.paymentCardTitle}>Pay Online (Razorpay)</Text>
+              <Text style={styles.paymentCardDesc}>Credit/Debit Cards, UPI, Wallets</Text>
+              
+              <View style={styles.trustBadgesRow}>
+                <View style={styles.trustBadgeSm}><Text style={styles.trustBadgeText}>VISA</Text></View>
+                <View style={styles.trustBadgeSm}><Text style={styles.trustBadgeText}>MC</Text></View>
+                <View style={styles.trustBadgeSm}><Text style={styles.trustBadgeText}>UPI</Text></View>
+              </View>
+            </View>
+
+            <View style={[
+              styles.paymentCheckCircle, 
+              paymentMethod === 'razorpay' ? { backgroundColor: activeColor, opacity: 1 } : { opacity: 0 }
+            ]}>
+              <Check size={14} color={COLORS.white} />
+            </View>
+          </TouchableOpacity>
+
+          {/* COD — ONLY for verified customers (rule 4.2) */}
+          {/* Non-verified: COD is not rendered at all, not just disabled */}
+          {isVerified && (
+            <TouchableOpacity
+              style={[
+                styles.paymentCard, 
+                paymentMethod === 'cod' && { borderColor: activeColor, backgroundColor: activeColor + '08' }
+              ]}
+              onPress={() => setPaymentMethod('cod')}
+            >
+              <View style={styles.paymentIconBox}>
+                <Banknote size={20} color={COLORS.textSecondary} />
+              </View>
+              
+              <View style={styles.paymentCardContent}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text style={styles.paymentCardTitle}>Cash on Delivery</Text>
+                  <View style={[styles.verifiedBadge, { backgroundColor: activeColor + '20' }]}>
+                    <ShieldCheck size={10} color={activeColor} />
+                    <Text style={[styles.verifiedBadgeText, { color: activeColor }]}>VERIFIED</Text>
+                  </View>
+                </View>
+                <Text style={styles.paymentCardDesc}>Pay with cash when your order arrives. Please keep exact change ready.</Text>
+              </View>
+
+              <View style={[
+                styles.paymentCheckCircle, 
+                paymentMethod === 'cod' ? { backgroundColor: activeColor, opacity: 1 } : { opacity: 0 }
+              ]}>
+                <Check size={14} color={COLORS.white} />
+              </View>
+            </TouchableOpacity>
+          )}
+
+          {!isVerified && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: SPACING.sm }}>
+              <Lightbulb size={14} color={COLORS.textMuted} style={{ marginRight: 6 }} />
+              <Text style={styles.codNote}>
+                Complete your first order to unlock Cash on Delivery
+              </Text>
+            </View>
+          )}
+        </View>
+
+        {/* Order Summary (Compact Bento Style) */}
+        <View style={styles.section}>
+          <View style={styles.summaryHeaderRow}>
+            <Text style={styles.sectionTitle}>Order Summary</Text>
+            <Text style={styles.summaryItemsText}>{items.length} {items.length === 1 ? 'Item' : 'Items'}</Text>
+          </View>
+          
+          <View style={styles.summaryCard}>
+            <View style={styles.summaryItemsList}>
+              {items.slice(0, 2).map((item, idx) => (
+                <View key={idx} style={styles.summaryItemRow}>
+                  <Text style={styles.summaryItemName} numberOfLines={1}>{item.productName}</Text>
+                  <Text style={styles.summaryItemPrice}>₹{(item.unitPrice * item.quantity).toLocaleString('en-IN')}</Text>
+                </View>
+              ))}
+              {items.length > 2 && (
+                <Text style={styles.summaryMoreText}>+ {items.length - 2} more items</Text>
+              )}
+            </View>
+            
+            <View style={styles.summaryTotalsArea}>
+              <View style={styles.summaryTotalRow}>
+                <Text style={styles.summaryTotalLabel}>Subtotal</Text>
+                <Text style={styles.summaryTotalLabel}>₹{subtotal.toLocaleString('en-IN')}</Text>
+              </View>
+              <View style={styles.summaryTotalRow}>
+                <Text style={styles.summaryTotalLabel}>Delivery Fee</Text>
+                <Text style={styles.summaryTotalLabel}>₹{deliveryCharge.toLocaleString('en-IN')}</Text>
+              </View>
+              {platformFee > 0 && (
+                <View style={styles.summaryTotalRow}>
+                  <Text style={styles.summaryTotalLabel}>Platform Fee ({platformFeePercent}%)</Text>
+                  <Text style={styles.summaryTotalLabel}>₹{platformFee.toLocaleString('en-IN')}</Text>
+                </View>
+              )}
+            </View>
+          </View>
+        </View>
+      </ScrollView>
+
+      {/* Place order CTA panel */}
+      <View style={styles.footer}>
+        <View style={styles.footerContent}>
+          <View style={styles.footerTotalCol}>
+            <Text style={styles.footerTotalLabel}>Total Amount</Text>
+            <Text style={styles.footerTotalPrice}>₹{grandTotal.toLocaleString('en-IN')}</Text>
+          </View>
+          <Animated.View style={[animatedBtnStyle, { flex: 1.2 }]}>
+            <Pressable
+              style={[styles.placeBtn, { backgroundColor: activeColor }, !canCheckout && styles.disabled]}
+              onPress={handlePlaceOrder}
+              disabled={!canCheckout}
+              onPressIn={() => (btnScale.value = withSpring(0.96))}
+              onPressOut={() => (btnScale.value = withSpring(1))}
+            >
+              {submitting ? (
+                <ActivityIndicator color={COLORS.white} />
+              ) : (
+                <>
+                  <Shield size={20} color={COLORS.white} />
+                  <Text style={styles.placeBtnText}>Place Order</Text>
+                </>
+              )}
+            </Pressable>
+          </Animated.View>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: COLORS.bg },
+  scroll: { padding: SPACING.lg, paddingBottom: 100 },
+  section: { marginBottom: SPACING.xxl },
+  sectionTitle: { ...FONTS.h3, fontSize: 18, marginBottom: SPACING.md },
+  
+  addAddressBtn: { padding: SPACING.lg, borderRadius: RADIUS.xl, borderWidth: 1, borderStyle: 'dashed', borderColor: COLORS.border, alignItems: 'center' },
+  addAddressText: { ...FONTS.medium },
+  
+  addressCard: { 
+    backgroundColor: COLORS.surfaceLight, 
+    borderRadius: RADIUS.xl, 
+    marginBottom: SPACING.md, 
+    borderWidth: 2, 
+    borderColor: COLORS.borderLight,
+    overflow: 'hidden',
+    position: 'relative'
+  },
+  mapHeader: {
+    height: 96,
+    width: '100%',
+    backgroundColor: COLORS.surface,
+    position: 'relative',
+  },
+  mapImage: {
+    width: '100%',
+    height: '100%',
+    opacity: 0.6,
+  },
+  mapOverlay: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: 60,
+    // Note: React Native requires a library like expo-linear-gradient for true gradients. 
+    // We'll use a semi-transparent view instead for simplicity without adding deps.
+    backgroundColor: 'rgba(255,255,255,0.7)',
+  },
+  mapPinBox: {
+    position: 'absolute',
+    bottom: 8,
+    left: 16,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 2,
+    borderColor: COLORS.white,
+    elevation: 3,
+    shadowColor: '#000',
+    shadowOpacity: 0.2,
+    shadowRadius: 3,
+  },
+  addressContent: {
+    padding: SPACING.md,
+  },
+  addressHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  addressLabel: { ...FONTS.bold, fontSize: 14, textTransform: 'capitalize' },
+  selectText: { ...FONTS.bold, fontSize: 12 },
+  addressText: { ...FONTS.regular, color: COLORS.textSecondary, fontSize: 13, marginBottom: 8 },
+  deliveryTimeText: { ...FONTS.medium, color: COLORS.textSecondary, fontSize: 12 },
+  addressCheckIcon: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+
+  zoneError: { padding: SPACING.lg, backgroundColor: 'rgba(239,68,68,0.1)', borderRadius: RADIUS.xl, marginBottom: SPACING.xxl },
+  zoneErrorTitle: { ...FONTS.semibold, color: COLORS.danger },
+  zoneErrorText: { ...FONTS.caption, color: COLORS.danger, lineHeight: 18 },
+  zoneOk: { padding: SPACING.md, backgroundColor: 'rgba(34,197,94,0.1)', borderRadius: RADIUS.xl, marginBottom: SPACING.xxl },
+  zoneOkText: { ...FONTS.medium, color: COLORS.success, fontSize: 13 },
+  
+  paymentCard: {
+    flexDirection: 'row', 
+    alignItems: 'flex-start', 
+    padding: SPACING.md, 
+    backgroundColor: COLORS.surfaceLight, 
+    borderRadius: RADIUS.xl, 
+    marginBottom: SPACING.md, 
+    borderWidth: 2, 
+    borderColor: COLORS.borderLight, 
+    gap: SPACING.md 
+  },
+  paymentIconBox: {
+    width: 48,
+    height: 32,
+    borderRadius: RADIUS.sm,
+    backgroundColor: COLORS.surface,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    marginTop: 2,
+  },
+  paymentCardContent: {
+    flex: 1,
+  },
+  paymentCardTitle: { ...FONTS.bold, fontSize: 14, marginBottom: 4 },
+  paymentCardDesc: { ...FONTS.medium, fontSize: 12, color: COLORS.textSecondary, lineHeight: 18 },
+  trustBadgesRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 8,
+  },
+  trustBadgeSm: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    backgroundColor: COLORS.surface,
+    borderRadius: 4,
+  },
+  trustBadgeText: { ...FONTS.bold, fontSize: 8, color: COLORS.textSecondary },
+  verifiedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  verifiedBadgeText: { ...FONTS.bold, fontSize: 9 },
+  paymentCheckCircle: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginTop: 2,
+  },
+  codNote: { ...FONTS.medium, fontSize: 12, color: COLORS.textMuted },
+  
+  summaryHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: SPACING.md,
+  },
+  summaryItemsText: {
+    ...FONTS.medium,
+    fontSize: 12,
+    color: COLORS.textSecondary,
+  },
+  summaryCard: {
+    backgroundColor: COLORS.surfaceLight,
+    borderRadius: RADIUS.xl,
+    padding: SPACING.md,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+  },
+  summaryItemsList: {
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.borderLight,
+    paddingBottom: SPACING.md,
+    marginBottom: SPACING.md,
+    gap: 8,
+  },
+  summaryItemRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+  },
+  summaryItemName: {
+    ...FONTS.medium,
+    fontSize: 14,
+    flex: 1,
+    paddingRight: SPACING.md,
+  },
+  summaryItemPrice: {
+    ...FONTS.bold,
+    fontSize: 14,
+  },
+  summaryMoreText: {
+    ...FONTS.medium,
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    marginTop: 4,
+  },
+  summaryTotalsArea: {
+    gap: 6,
+  },
+  summaryTotalRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  summaryTotalLabel: {
+    ...FONTS.medium,
+    fontSize: 13,
+    color: COLORS.textSecondary,
+  },
+
+  footer: { 
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    padding: SPACING.lg, 
+    backgroundColor: 'rgba(255,255,255,0.95)', 
+    borderTopWidth: 1, 
+    borderTopColor: COLORS.borderLight,
+    shadowColor: '#000',
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    elevation: 10,
+  },
+  footerContent: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: SPACING.md,
+  },
+  footerTotalCol: {
+    flex: 1,
+  },
+  footerTotalLabel: { ...FONTS.bold, fontSize: 12, color: COLORS.textSecondary },
+  footerTotalPrice: { ...FONTS.bold, fontSize: 20 },
+  placeBtn: { 
+    paddingVertical: 14, 
+    borderRadius: 30, 
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  placeBtnText: { ...FONTS.bold, color: COLORS.white, fontSize: 16 },
+  disabled: { opacity: 0.5 },
+});

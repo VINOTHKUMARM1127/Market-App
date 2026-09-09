@@ -1,0 +1,67 @@
+// Supabase client — same project as the admin panel
+// Uses the SAME URL and anon key; no second project.
+import { createClient } from '@supabase/supabase-js';
+import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
+
+const SUPABASE_URL = 'https://tgsatlsjbxdvcgadaqgh.supabase.co';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRnc2F0bHNqYnhkdmNnYWRhcWdoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU3NjIyMzksImV4cCI6MjEwMTMzODIzOX0.YF_yyvPJk2Kjq4eMBF_dkkeA3F2d3XQqmEh9WvTS7dU';
+
+// expo-secure-store keeps the refresh token in the OS keychain/keystore
+// instead of plain AsyncStorage. SecureStore has a ~2048 byte limit per key,
+// but a Supabase session (access + refresh token + user data) is often
+// larger, so values are transparently split across numbered chunk keys.
+const CHUNK_SIZE = 1800;
+const countKey = (key) => `${key}_chunks`;
+
+const SecureStoreAdapter = {
+  async getItem(key) {
+    if (Platform.OS === 'web') {
+      try { return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null; } catch (e) { return null; }
+    }
+    const countStr = await SecureStore.getItemAsync(countKey(key));
+    if (!countStr) return null;
+    const count = parseInt(countStr, 10);
+    let value = '';
+    for (let i = 0; i < count; i++) {
+      const part = await SecureStore.getItemAsync(`${key}_${i}`);
+      if (part == null) return null;
+      value += part;
+    }
+    return value;
+  },
+  async setItem(key, value) {
+    if (Platform.OS === 'web') {
+      try { typeof localStorage !== 'undefined' && localStorage.setItem(key, value); return; } catch (e) { return; }
+    }
+    const chunks = [];
+    for (let i = 0; i < value.length; i += CHUNK_SIZE) {
+      chunks.push(value.slice(i, i + CHUNK_SIZE));
+    }
+    await Promise.all(chunks.map((chunk, i) => SecureStore.setItemAsync(`${key}_${i}`, chunk)));
+    await SecureStore.setItemAsync(countKey(key), String(chunks.length));
+  },
+  async removeItem(key) {
+    if (Platform.OS === 'web') {
+      try { typeof localStorage !== 'undefined' && localStorage.removeItem(key); return; } catch (e) { return; }
+    }
+    const countStr = await SecureStore.getItemAsync(countKey(key));
+    const count = countStr ? parseInt(countStr, 10) : 0;
+    await Promise.all(
+      Array.from({ length: count }, (_, i) => SecureStore.deleteItemAsync(`${key}_${i}`))
+    );
+    await SecureStore.deleteItemAsync(countKey(key));
+  },
+};
+
+export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  auth: {
+    storage: SecureStoreAdapter,
+    autoRefreshToken: true,
+    persistSession: true,
+    detectSessionInUrl: false, // not needed in React Native
+    flowType: 'pkce',
+  },
+});
+
+export default supabase;

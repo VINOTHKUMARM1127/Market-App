@@ -1,0 +1,292 @@
+import { useState, useEffect } from 'react';
+import supabase from '../../lib/supabase';
+import { uploadImage, deleteImage } from '../../lib/cloudflare';
+import { Plus, Trash2, Edit2, ImageIcon } from 'lucide-react';
+import { useToast } from '../../components/ui/Toast';
+import ImageDropzone from '../../components/ui/ImageDropzone';
+
+export default function Banners() {
+  const toast = useToast();
+  const [banners, setBanners] = useState([]);
+  const [sections, setSections] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingBanner, setEditingBanner] = useState(null);
+  
+  // Form State
+  const [title, setTitle] = useState('');
+  const [subtitle, setSubtitle] = useState('');
+  const [sectionId, setSectionId] = useState('');
+  const [linkType, setLinkType] = useState('none');
+  const [linkTarget, setLinkTarget] = useState('');
+  const [sortOrder, setSortOrder] = useState('0');
+  const [isActive, setIsActive] = useState(true);
+  const [imageFile, setImageFile] = useState(null);
+  const [uploading, setUploading] = useState(false);
+
+  useEffect(() => {
+    fetchData();
+  }, []);
+
+  async function fetchData() {
+    setLoading(true);
+    const [bannersRes, sectionsRes] = await Promise.all([
+      supabase.from('banners').select('*, section:sections(name)').order('sort_order'),
+      supabase.from('sections').select('id, name').order('name')
+    ]);
+    if (bannersRes.error) toast.error(bannersRes.error.message);
+    else setBanners(bannersRes.data || []);
+    
+    if (sectionsRes.error) toast.error(sectionsRes.error.message);
+    else setSections(sectionsRes.data || []);
+    setLoading(false);
+  }
+
+  function openModal(banner = null) {
+    if (banner) {
+      setEditingBanner(banner);
+      setTitle(banner.title);
+      setSubtitle(banner.subtitle || '');
+      setSectionId(banner.section_id || '');
+      setLinkType(banner.link_type || 'none');
+      setLinkTarget(banner.link_target || '');
+      setSortOrder(banner.sort_order.toString());
+      setIsActive(banner.is_active);
+    } else {
+      setEditingBanner(null);
+      setTitle('');
+      setSubtitle('');
+      setSectionId('');
+      setLinkType('none');
+      setLinkTarget('');
+      setSortOrder('0');
+      setIsActive(true);
+    }
+    setImageFile(null);
+    setIsModalOpen(true);
+  }
+
+  async function saveBanner(e) {
+    e.preventDefault();
+    if (!title.trim()) {
+      toast.error('Title is required');
+      return;
+    }
+    if (!editingBanner && !imageFile) {
+      toast.error('Image is required for new banners');
+      return;
+    }
+
+    setUploading(true);
+    try {
+      let imageUrl = editingBanner?.image_url;
+      if (imageFile) {
+        imageUrl = await uploadImage(imageFile, 'banners');
+        if (editingBanner?.image_url) {
+          await deleteImage(editingBanner.image_url);
+        }
+      }
+
+      const payload = {
+        title: title.trim(),
+        subtitle: subtitle.trim() || null,
+        image_url: imageUrl,
+        section_id: sectionId || null,
+        link_type: linkType,
+        link_target: linkTarget.trim() || null,
+        sort_order: parseInt(sortOrder) || 0,
+        is_active: isActive
+      };
+
+      if (editingBanner) {
+        const { error } = await supabase.from('banners').update(payload).eq('id', editingBanner.id);
+        if (error) throw error;
+        toast.success('Banner updated');
+      } else {
+        const { error } = await supabase.from('banners').insert(payload);
+        if (error) throw error;
+        toast.success('Banner created');
+      }
+
+      setIsModalOpen(false);
+      fetchData();
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function deleteBanner(banner) {
+    if (!window.confirm('Delete this banner?')) return;
+    try {
+      if (banner.image_url) {
+        await deleteImage(banner.image_url);
+      }
+      const { error } = await supabase.from('banners').delete().eq('id', banner.id);
+      if (error) throw error;
+      toast.success('Banner deleted');
+      fetchData();
+    } catch (err) {
+      toast.error(err.message);
+    }
+  }
+
+  async function toggleActive(banner) {
+    const { error } = await supabase.from('banners').update({ is_active: !banner.is_active }).eq('id', banner.id);
+    if (error) toast.error(error.message);
+    else fetchData();
+  }
+
+  if (loading) return <div className="p-8 text-center text-slate-500">Loading banners...</div>;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <h1 className="text-2xl font-bold text-slate-800">Banners</h1>
+        <button onClick={() => openModal()} className="btn-primary flex items-center gap-2">
+          <Plus size={18} /> Add Banner
+        </button>
+      </div>
+
+      <div className="card overflow-hidden">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>Image</th>
+              <th>Details</th>
+              <th>Section</th>
+              <th>Link Type</th>
+              <th>Order</th>
+              <th>Status</th>
+              <th className="text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {banners.length === 0 ? (
+              <tr><td colSpan="7" className="text-center py-8 text-slate-500">No banners found</td></tr>
+            ) : banners.map((b) => (
+              <tr key={b.id}>
+                <td>
+                  {b.image_url ? (
+                    <img src={b.image_url} alt="banner" className="h-16 w-32 object-cover rounded-lg border border-slate-200" />
+                  ) : (
+                    <div className="h-16 w-32 bg-slate-100 rounded-lg flex items-center justify-center">
+                      <ImageIcon className="text-slate-400" />
+                    </div>
+                  )}
+                </td>
+                <td>
+                  <p className="font-medium text-slate-800">{b.title}</p>
+                  {b.subtitle && <p className="text-xs text-slate-500">{b.subtitle}</p>}
+                </td>
+                <td>{b.section?.name || <span className="text-slate-400">All Sections</span>}</td>
+                <td>
+                  <span className="capitalize">{b.link_type}</span>
+                  {b.link_type !== 'none' && <p className="text-xs text-slate-500 truncate max-w-[150px]" title={b.link_target}>{b.link_target}</p>}
+                </td>
+                <td>{b.sort_order}</td>
+                <td>
+                  <button onClick={() => toggleActive(b)} className={`badge ${b.is_active ? 'badge-success' : 'badge-danger'}`}>
+                    {b.is_active ? 'Active' : 'Inactive'}
+                  </button>
+                </td>
+                <td className="text-right">
+                  <div className="flex justify-end gap-2">
+                    <button onClick={() => openModal(b)} className="btn-ghost p-2 text-brand-600">
+                      <Edit2 size={16} />
+                    </button>
+                    <button onClick={() => deleteBanner(b)} className="btn-ghost p-2 text-danger-600">
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {isModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
+            <div className="p-6 border-b border-slate-100">
+              <h3 className="text-xl font-bold text-slate-800">{editingBanner ? 'Edit Banner' : 'New Banner'}</h3>
+            </div>
+            
+            <form onSubmit={saveBanner} className="p-6 space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Image</label>
+                <ImageDropzone
+                  mode="single"
+                  value={editingBanner?.image_url || ''}
+                  pendingFiles={imageFile ? [imageFile] : []}
+                  onFilesChange={(files) => setImageFile(files[0] || null)}
+                  onRemoveExisting={() => {
+                    if (editingBanner) setEditingBanner({ ...editingBanner, image_url: null });
+                  }}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">Title</label>
+                  <input type="text" required value={title} onChange={e => setTitle(e.target.value)} className="input" />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">Subtitle (Optional)</label>
+                  <input type="text" value={subtitle} onChange={e => setSubtitle(e.target.value)} className="input" />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">Section Assignment</label>
+                  <select value={sectionId} onChange={e => setSectionId(e.target.value)} className="input">
+                    <option value="">All Sections (Global)</option>
+                    {sections.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">Sort Order</label>
+                  <input type="number" value={sortOrder} onChange={e => setSortOrder(e.target.value)} className="input" />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">Link Type</label>
+                  <select value={linkType} onChange={e => setLinkType(e.target.value)} className="input">
+                    <option value="none">None</option>
+                    <option value="product">Product</option>
+                    <option value="category">Category</option>
+                    <option value="store">Store</option>
+                    <option value="external">External URL</option>
+                  </select>
+                </div>
+                {linkType !== 'none' && (
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 mb-1">Target ID / URL</label>
+                    <input type="text" value={linkTarget} onChange={e => setLinkTarget(e.target.value)} className="input" placeholder="UUID or https://..." required />
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 pt-2">
+                <input type="checkbox" id="isActive" checked={isActive} onChange={e => setIsActive(e.target.checked)} className="w-4 h-4 text-brand-600 rounded border-slate-300 focus:ring-brand-500" />
+                <label htmlFor="isActive" className="text-sm font-medium text-slate-700">Active (visible to customers)</label>
+              </div>
+
+              <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
+                <button type="button" onClick={() => setIsModalOpen(false)} className="btn-ghost">Cancel</button>
+                <button type="submit" disabled={uploading} className="btn-primary min-w-[100px]">
+                  {uploading ? 'Saving...' : 'Save Banner'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

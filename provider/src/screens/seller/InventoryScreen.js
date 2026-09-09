@@ -1,0 +1,413 @@
+import React, { useEffect, useState } from 'react';
+import {
+  View, Text, StyleSheet, FlatList, TouchableOpacity, Switch,
+  RefreshControl, Image, Alert, Modal, TextInput, KeyboardAvoidingView, Platform,
+} from 'react-native';
+import { useSelector, useDispatch } from 'react-redux';
+import supabase from '../../lib/supabase';
+import { fetchInventory } from '../../store/slices/sellerSlice';
+import { Package, Pencil, FileText } from '../../constants/icons';
+import AnimatedPressable from '../../components/AnimatedPressable';
+import Skeleton from '../../components/Skeleton';
+import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
+
+export default function InventoryScreen({ navigation }) {
+  const dispatch = useDispatch();
+  const { store } = useSelector((state) => state.auth);
+  const { inventory, inventoryLoading } = useSelector((state) => state.seller);
+  
+  // Local state for optimistic updates for toggles
+  const [updating, setUpdating] = useState({}); 
+
+  // Edit price modal state
+  const [editModalVisible, setEditModalVisible] = useState(false);
+  const [editingItem, setEditingItem] = useState(null);
+  const [editPriceInput, setEditPriceInput] = useState('');
+
+  useEffect(() => {
+    if (store?.id) {
+      dispatch(fetchInventory(store.id));
+    }
+  }, [store?.id]);
+
+  function refresh() {
+    if (store?.id) {
+      dispatch(fetchInventory(store.id));
+    }
+  }
+
+  async function toggleAvailability(item) {
+    if (updating[item.id]) return;
+
+    setUpdating(prev => ({ ...prev, [item.id]: true }));
+    const newStatus = !item.is_available;
+    
+    try {
+      const { error } = await supabase
+        .from('store_products')
+        .update({ is_available: newStatus })
+        .eq('id', item.id);
+        
+      if (error) throw error;
+      
+      // Background refresh to sync state
+      dispatch(fetchInventory(store.id));
+    } catch (err) {
+      Alert.alert('Update Failed', err.message);
+    } finally {
+      setUpdating(prev => ({ ...prev, [item.id]: false }));
+    }
+  }
+
+  // --- Edit price ---
+  function openEditPrice(item) {
+    setEditingItem(item);
+    setEditPriceInput(String(item.price));
+    setEditModalVisible(true);
+  }
+
+  async function handleEditPriceSubmit() {
+    const parsedPrice = parseFloat(editPriceInput);
+    if (isNaN(parsedPrice) || parsedPrice <= 0) {
+      Alert.alert('Invalid Price', 'Please enter a valid number greater than 0.');
+      return;
+    }
+
+    try {
+      const { error } = await supabase
+        .from('store_products')
+        .update({ price: parsedPrice })
+        .eq('id', editingItem.id);
+
+      if (error) throw error;
+
+      setEditModalVisible(false);
+      setEditingItem(null);
+      dispatch(fetchInventory(store.id));
+    } catch (err) {
+      Alert.alert('Update Failed', err.message);
+    }
+  }
+
+  function handleEditPriceCancel() {
+    setEditModalVisible(false);
+    setEditingItem(null);
+    setEditPriceInput('');
+  }
+
+  // --- Remove from inventory ---
+  function confirmRemove(item) {
+    const productName = item.product?.name || 'this product';
+    Alert.alert(
+      'Remove Product',
+      `Are you sure you want to remove "${productName}" from your inventory?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: () => removeFromInventory(item),
+        },
+      ]
+    );
+  }
+
+  async function removeFromInventory(item) {
+    try {
+      const { error } = await supabase
+        .from('store_products')
+        .delete()
+        .eq('id', item.id);
+
+      if (error) throw error;
+      dispatch(fetchInventory(store.id));
+    } catch (err) {
+      Alert.alert('Remove Failed', err.message);
+    }
+  }
+
+  const renderItem = ({ item }) => {
+    const product = item.product || {};
+    const imageUrl = product.images?.[0] || 'https://via.placeholder.com/150';
+    
+    return (
+      <View style={[styles.card, !item.is_available && styles.cardInactive]}>
+        <Image source={{ uri: imageUrl }} style={styles.image} />
+        
+        <View style={styles.details}>
+          <Text style={styles.name} numberOfLines={2}>{product.name}</Text>
+          <TouchableOpacity onPress={() => openEditPrice(item)} activeOpacity={0.6} style={styles.priceRow}>
+            <Text style={styles.price}>₹{parseFloat(item.price).toLocaleString('en-IN')}</Text>
+            <Pencil color={COLORS.brand} size={14} style={{ marginLeft: 4 }} />
+          </TouchableOpacity>
+          <Text style={styles.unit}>{product.unit}</Text>
+        </View>
+        
+        <View style={styles.actions}>
+          <View style={styles.actionsTop}>
+            <Text style={[styles.statusText, item.is_available ? styles.statusActive : styles.statusInactive]}>
+              {item.is_available ? 'In Stock' : 'Out of Stock'}
+            </Text>
+            <Switch
+              value={item.is_available}
+              onValueChange={() => toggleAvailability(item)}
+              trackColor={{ false: COLORS.border, true: COLORS.success + '80' }}
+              thumbColor={item.is_available ? COLORS.success : COLORS.textMuted}
+              disabled={updating[item.id]}
+            />
+          </View>
+          <TouchableOpacity
+            style={styles.removeBtn}
+            onPress={() => confirmRemove(item)}
+            activeOpacity={0.6}
+          >
+            <Text style={styles.removeBtnText}>Remove</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  };
+
+  return (
+    <View style={styles.container}>
+      <View style={styles.header}>
+        <View style={styles.headerTop}>
+          <Text style={styles.title}>Inventory</Text>
+          <AnimatedPressable 
+            style={styles.addButton}
+            onPress={() => navigation.navigate('AddProduct')}
+          >
+            <Text style={styles.addButtonText}>+ Add Product</Text>
+          </AnimatedPressable>
+        </View>
+        <View style={styles.headerBottom}>
+          <TouchableOpacity onPress={() => navigation.navigate('RequestProduct')} style={styles.textBtn}>
+            <Text style={styles.textBtnText}>Request New Product</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => navigation.navigate('MyProductRequests')} style={styles.textBtn}>
+            <FileText size={14} color={COLORS.textSecondary} style={{ marginRight: 4 }} />
+            <Text style={styles.textBtnText}>My Requests</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      <FlatList
+        data={inventory}
+        keyExtractor={item => item.id}
+        renderItem={renderItem}
+        contentContainerStyle={styles.list}
+        refreshControl={<RefreshControl refreshing={inventoryLoading} onRefresh={refresh} tintColor={COLORS.brand} />}
+        ListEmptyComponent={
+          inventoryLoading ? (
+            <View style={styles.list}>
+              <Skeleton height={100} style={{ marginBottom: SPACING.md }} />
+              <Skeleton height={100} style={{ marginBottom: SPACING.md }} />
+              <Skeleton height={100} />
+            </View>
+          ) : (
+            <View style={styles.empty}>
+              <Package color={COLORS.textMuted} size={48} style={styles.emptyIcon} />
+              <Text style={styles.emptyText}>No products in your store.</Text>
+              <Text style={styles.emptySubtext}>Tap 'Add Product' to start building your catalog.</Text>
+            </View>
+          )
+        }
+      />
+
+      {/* Edit price modal — same pattern as AddProductScreen price modal */}
+      <Modal
+        visible={editModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={handleEditPriceCancel}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Edit Price</Text>
+            <Text style={styles.modalSubtitle}>
+              Update price for {editingItem?.product?.name || 'this product'}
+              {editingItem?.product?.unit ? ` (per ${editingItem.product.unit})` : ''}:
+            </Text>
+
+            <TextInput
+              style={styles.modalInput}
+              placeholder="e.g. 120"
+              placeholderTextColor={COLORS.textMuted}
+              keyboardType="numeric"
+              value={editPriceInput}
+              onChangeText={setEditPriceInput}
+              autoFocus
+              selectTextOnFocus
+            />
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={styles.modalCancelBtn}
+                onPress={handleEditPriceCancel}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.modalCancelText}>Cancel</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.modalSaveBtn, !editPriceInput.trim() && { opacity: 0.5 }]}
+                onPress={handleEditPriceSubmit}
+                disabled={!editPriceInput.trim()}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.modalSaveText}>Save Price</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: COLORS.bg },
+  header: { 
+    padding: SPACING.lg, 
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+  },
+  headerTop: {
+    flexDirection: 'row', 
+    justifyContent: 'space-between', 
+    alignItems: 'center',
+    marginBottom: SPACING.md,
+  },
+  headerBottom: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.lg,
+  },
+  textBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 4,
+  },
+  textBtnText: {
+    ...FONTS.medium,
+    color: COLORS.textSecondary,
+    fontSize: 13,
+  },
+  title: { ...FONTS.h1, fontSize: 24 },
+  addButton: {
+    backgroundColor: COLORS.brand,
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: 8,
+    borderRadius: RADIUS.full,
+  },
+  addButtonText: { ...FONTS.semibold, color: COLORS.black, fontSize: 13 },
+  list: { padding: SPACING.lg, paddingBottom: 100, gap: SPACING.md },
+  card: {
+    flexDirection: 'row',
+    backgroundColor: COLORS.surfaceLight,
+    borderRadius: RADIUS.md,
+    padding: SPACING.md,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  cardInactive: { opacity: 0.7 },
+  image: { width: 70, height: 70, borderRadius: RADIUS.sm, backgroundColor: COLORS.surface },
+  details: { flex: 1, marginLeft: SPACING.md, justifyContent: 'center' },
+  name: { ...FONTS.medium, fontSize: 14, marginBottom: 4 },
+  priceRow: { flexDirection: 'row', alignItems: 'center' },
+  price: { ...FONTS.bold, fontSize: 16, color: COLORS.brand },
+  unit: { ...FONTS.caption, fontSize: 12 },
+  actions: { justifyContent: 'space-between', alignItems: 'flex-end' },
+  actionsTop: { alignItems: 'flex-end' },
+  statusText: { ...FONTS.bold, fontSize: 10, marginBottom: 8 },
+  statusActive: { color: COLORS.success },
+  statusInactive: { color: COLORS.textMuted },
+  removeBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: COLORS.danger,
+    marginTop: 6,
+  },
+  removeBtnText: {
+    ...FONTS.medium,
+    color: COLORS.danger,
+    fontSize: 11,
+  },
+  empty: { alignItems: 'center', justifyContent: 'center', padding: SPACING.xxxl, marginTop: 40 },
+  emptyIcon: { marginBottom: 16 },
+  emptyText: { ...FONTS.medium, color: COLORS.textPrimary, marginBottom: 8 },
+  emptySubtext: { ...FONTS.caption, textAlign: 'center' },
+
+  // Edit price modal styles (consistent with AddProductScreen)
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: SPACING.xl,
+  },
+  modalCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.lg,
+    padding: SPACING.xl,
+    width: '100%',
+    maxWidth: 360,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  modalTitle: {
+    ...FONTS.h3,
+    fontSize: 18,
+    marginBottom: 8,
+  },
+  modalSubtitle: {
+    ...FONTS.regular,
+    color: COLORS.textSecondary,
+    fontSize: 14,
+    lineHeight: 20,
+    marginBottom: SPACING.lg,
+  },
+  modalInput: {
+    backgroundColor: COLORS.surfaceLight,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: 14,
+    color: COLORS.textPrimary,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    fontSize: 18,
+    ...FONTS.semibold,
+    marginBottom: SPACING.lg,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: SPACING.sm,
+  },
+  modalCancelBtn: {
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: 10,
+    borderRadius: RADIUS.md,
+  },
+  modalCancelText: {
+    ...FONTS.medium,
+    color: COLORS.textMuted,
+    fontSize: 14,
+  },
+  modalSaveBtn: {
+    backgroundColor: COLORS.brand,
+    paddingHorizontal: SPACING.xl,
+    paddingVertical: 10,
+    borderRadius: RADIUS.md,
+  },
+  modalSaveText: {
+    ...FONTS.semibold,
+    color: COLORS.black,
+    fontSize: 14,
+  },
+});

@@ -1,0 +1,124 @@
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const RAZORPAY_KEY_ID = Deno.env.get("RAZORPAY_KEY_ID")!;
+const RAZORPAY_KEY_SECRET = Deno.env.get("RAZORPAY_KEY_SECRET")!;
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
+const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+};
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") {
+    return new Response(null, { headers: CORS_HEADERS });
+  }
+
+  if (req.method !== "POST") {
+    return new Response("Method not allowed", { status: 405, headers: CORS_HEADERS });
+  }
+
+  const authHeader = req.headers.get("Authorization");
+  if (!authHeader) {
+    return new Response(JSON.stringify({ error: "Missing Authorization header" }), {
+      status: 401,
+      headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+    });
+  }
+
+  let body;
+  try {
+    body = await req.json();
+  } catch {
+    return new Response(JSON.stringify({ error: "Invalid JSON body" }), {
+      status: 400,
+      headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+    });
+  }
+
+  const { order_id, reason } = body;
+  if (!order_id) {
+    return new Response(JSON.stringify({ error: "order_id is required" }), {
+      status: 400,
+      headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+    });
+  }
+
+  const adminClient = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+  
+  // Verify user is super admin
+  const { data: { user }, error: authError } = await adminClient.auth.getUser(authHeader.replace("Bearer ", ""));
+  if (authError || !user) {
+    return new Response(JSON.stringify({ error: "Invalid or expired session" }), {
+      status: 401,
+      headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+    });
+  }
+  const { data: userData } = await adminClient.from("users").select("role").eq("id", user.id).single();
+  if (userData?.role !== "super_admin") {
+      return new Response(JSON.stringify({ error: "Unauthorized" }), {
+          status: 403,
+          headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+      });
+  }
+
+  const { data: payment } = await adminClient
+    .from("payments")
+    .select("gateway_ref, amount")
+    .eq("order_id", order_id)
+    .eq("method", "razorpay")
+    .eq("status", "captured")
+    .single();
+
+  if (!payment || !payment.gateway_ref) {
+    return new Response(JSON.stringify({ error: "No captured Razorpay payment found" }), {
+      status: 404,
+      headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+    });
+  }
+
+  try {
+    const rzpResponse = await fetch(`https://api.razorpay.com/v1/payments/${payment.gateway_ref}/refund`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Basic " + btoa(`${RAZORPAY_KEY_ID}:${RAZORPAY_KEY_SECRET}`),
+      },
+      body: JSON.stringify({ amount: Math.round(Number(payment.amount) * 100), receipt: order_id }),
+    });
+
+    if (!rzpResponse.ok) {
+      const errorText = await rzpResponse.text();
+      console.error("Razorpay refund failed:", errorText);
+      return new Response(JSON.stringify({ error: "Failed to process Razorpay refund" }), {
+        status: 502,
+        headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+      });
+    }
+
+    const { error: refundErr } = await adminClient.rpc("admin_mark_refunded", {
+      p_order_id: order_id,
+      p_note: reason || "Processed via Razorpay",
+    });
+
+    if (refundErr) {
+      console.error("Failed to record refund in DB:", refundErr);
+      return new Response(JSON.stringify({ error: "Failed to record refund in DB" }), {
+        status: 500,
+        headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+      });
+    }
+
+    return new Response(
+      JSON.stringify({ success: true }),
+      { headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+    );
+  } catch (err) {
+    console.error("Razorpay refund error:", err);
+    return new Response(JSON.stringify({ error: "Internal error processing refund" }), {
+      status: 500,
+      headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+    });
+  }
+});

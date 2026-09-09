@@ -1,0 +1,104 @@
+import React, { useState } from 'react';
+import { View, Text, TouchableOpacity, StyleSheet, Alert } from 'react-native';
+import * as Location from 'expo-location';
+import { MapPin } from 'lucide-react-native';
+import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
+
+export default function LocationPermissionScreen({ navigation }) {
+  const [loading, setLoading] = useState(false);
+
+  async function requestPermission() {
+    setLoading(true);
+    try {
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status === 'granted') {
+        navigation.goBack();
+      } else {
+        Alert.alert(
+          'Permission Denied',
+          'You can still add addresses manually. Location helps us find nearby stores.',
+          [{ text: 'OK', onPress: () => navigation.goBack() }]
+        );
+      }
+    } catch (err) {
+      Alert.alert('Error', err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <View style={styles.container}>
+      <MapPin size={48} color={COLORS.brand} style={styles.icon} />
+      <Text style={styles.title}>Enable Location</Text>
+      <Text style={styles.subtitle}>
+        We need your location to find nearby stores and check delivery availability in your area.
+      </Text>
+
+      <TouchableOpacity
+        style={styles.button}
+        onPress={requestPermission}
+        disabled={loading}
+        activeOpacity={0.7}
+      >
+        <Text style={styles.buttonText}>Allow Location Access</Text>
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        style={styles.skipButton}
+        onPress={() => navigation.goBack()}
+        activeOpacity={0.7}
+      >
+        <Text style={styles.skipText}>Enter address manually instead</Text>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: COLORS.bg,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: SPACING.xxl,
+  },
+  icon: {
+    fontSize: 60,
+    marginBottom: 24,
+  },
+  title: {
+    ...FONTS.h1,
+    fontSize: 24,
+    marginBottom: 8,
+  },
+  subtitle: {
+    ...FONTS.caption,
+    fontSize: 14,
+    textAlign: 'center',
+    lineHeight: 20,
+    marginBottom: 32,
+  },
+  button: {
+    backgroundColor: COLORS.brand,
+    borderRadius: RADIUS.md,
+    paddingVertical: 14,
+    paddingHorizontal: 32,
+    width: '100%',
+    alignItems: 'center',
+  },
+  buttonText: {
+    ...FONTS.semibold,
+    color: COLORS.white,
+    fontSize: 15,
+  },
+  skipButton: {
+    marginTop: SPACING.lg,
+    padding: SPACING.md,
+  },
+  skipText: {
+    ...FONTS.caption,
+    color: COLORS.brand,
+    fontSize: 13,
+  },
+});

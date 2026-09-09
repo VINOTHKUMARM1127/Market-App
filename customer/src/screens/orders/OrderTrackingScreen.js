@@ -1,0 +1,412 @@
+import React, { useEffect, useState } from 'react';
+import { View, Text, StyleSheet, ActivityIndicator, Image, TouchableOpacity, ScrollView, Linking } from 'react-native';
+import { useSelector } from 'react-redux';
+import supabase from '../../lib/supabase';
+import { selectActiveColor } from '../../store/slices/themeSlice';
+import { Phone, Check, Truck, HelpCircle, ArrowLeft } from 'lucide-react-native';
+import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
+import { LinearGradient } from 'expo-linear-gradient'; // if available, or fallback to View
+
+/**
+ * Order tracking screen — rule 4.7:
+ * When status = 'out_for_delivery', reads delivery_assignments.otp
+ * and displays it prominently so customer can give it to the delivery partner.
+ * Before out_for_delivery → no OTP shown.
+ */
+export default function OrderTrackingScreen({ route, navigation }) {
+  const { orderId } = route.params;
+  const activeColor = useSelector(selectActiveColor);
+  const [order, setOrder] = useState(null);
+  const [history, setHistory] = useState([]);
+  const [assignment, setAssignment] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    async function fetch() {
+      const [orderRes, historyRes, assignmentRes] = await Promise.all([
+        supabase.from('orders').select('*').eq('id', orderId).single(),
+        supabase.from('order_status_history').select('*').eq('order_id', orderId).order('created_at'),
+        supabase.from('delivery_assignments').select('*, partner:delivery_partners(name, phone)').eq('order_id', orderId).order('created_at', { ascending: false }).limit(1).single(),
+      ]);
+      setOrder(orderRes.data);
+      setHistory(historyRes.data || []);
+      setAssignment(assignmentRes.data);
+      setLoading(false);
+    }
+    fetch();
+
+    const channel = supabase
+      .channel(`order-${orderId}`)
+      .on('postgres_changes', {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'orders',
+        filter: `id=eq.${orderId}`,
+      }, (payload) => {
+        setOrder(payload.new);
+        supabase.from('order_status_history')
+          .select('*').eq('order_id', orderId).order('created_at')
+          .then(({ data }) => setHistory(data || []));
+        supabase.from('delivery_assignments')
+          .select('*, partner:delivery_partners(name, phone)').eq('order_id', orderId).order('created_at', { ascending: false }).limit(1).single()
+          .then(({ data }) => setAssignment(data));
+      })
+      .subscribe();
+
+    return () => supabase.removeChannel(channel);
+  }, [orderId]);
+
+  if (loading) return <View style={styles.center}><ActivityIndicator size="large" color={activeColor} /></View>;
+  if (!order) return <View style={styles.center}><Text style={styles.error}>Order not found</Text></View>;
+
+  const isOutForDelivery = order.status === 'out_for_delivery';
+  const otp = assignment?.otp;
+
+  const isRazorpay = order.payment_method === 'razorpay';
+  
+  const steps = isRazorpay ? [
+    { key: 'pending', title: 'Awaiting Payment', desc: 'Waiting for confirmation' },
+    { key: 'confirmed', title: 'Payment Confirmed', desc: 'Order placed' },
+    { key: 'processing', title: 'Processing', desc: 'Items securely packed' },
+    { key: 'ready', title: 'Ready for Pickup', desc: 'Courier arrived at store' },
+    { key: 'out_for_delivery', title: 'Out for Delivery', desc: 'Arriving soon' },
+    { key: 'delivered', title: 'Delivered', desc: 'Order complete' }
+  ] : [
+    { key: 'pending', title: 'Order Placed', desc: 'Pending confirmation' },
+    { key: 'confirmed', title: 'Confirmed', desc: 'Order accepted' },
+    { key: 'processing', title: 'Processing', desc: 'Items securely packed' },
+    { key: 'ready', title: 'Ready for Pickup', desc: 'Courier arrived at store' },
+    { key: 'out_for_delivery', title: 'Out for Delivery', desc: 'Arriving soon' },
+    { key: 'delivered', title: 'Delivered', desc: 'Order complete' }
+  ];
+
+  let currentStepIndex = steps.findIndex(s => s.key === order.status);
+  return (
+    <View style={styles.container}>
+      {/* Header */}
+      <View style={styles.header}>
+        <TouchableOpacity style={styles.headerBtn} onPress={() => navigation.goBack()}>
+          <ArrowLeft size={24} color={COLORS.textPrimary} />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>Tracking #{order.id.slice(0, 8).toUpperCase()}</Text>
+        <TouchableOpacity style={styles.headerBtn}>
+          <HelpCircle size={24} color={activeColor} />
+        </TouchableOpacity>
+      </View>
+
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+        
+        {/* Map Header */}
+        <View style={styles.mapContainer}>
+          <Image 
+            source={{ uri: 'https://lh3.googleusercontent.com/aida-public/AB6AXuC6QzJRvAwkLSPk3csB4fYtR5cfOj8Q7PVfQr9KpNKNeBpsaua9650ETOc_7uJaUuBwpE415RzAPkKJD2Ynv3aEtIWkAhei6wViIwO1-WP0avL43D9lAWiQXOhfoc9iWl9otQWIbn9UjWnS-2J43Gguy_Qt5VXHc6xBkCt0o-ZbAvg0Ri33hBBvqAaO9vkeeEhz4sqHBtlLJTj6-VzxezMbE3CBwGrVaZ2DA62dJf2nujZreKXY_awm' }}
+            style={styles.mapImage}
+          />
+          {/* Gradient Overlay approximation using semi-transparent view since expo-linear-gradient might not be installed, we use a simple view */}
+          <View style={styles.mapGradient} />
+        </View>
+
+        {order.status === 'cancelled' && (
+          <View style={styles.cancelledBanner}>
+            <Text style={styles.cancelledText}>This order has been cancelled.</Text>
+          </View>
+        )}
+
+        {/* Floating Cards (Delivery Partner & OTP) */}
+        <View style={styles.floatingCardsSection}>
+          
+          {/* Delivery Partner Card */}
+          {isOutForDelivery && (
+            <View style={styles.partnerCard}>
+              <View style={styles.partnerAvatarBox}>
+                <Image 
+                  source={{ uri: 'https://lh3.googleusercontent.com/aida-public/AB6AXuC0g-KzFoUfyJCwrH_lQwpog2BH95iSEvdOb_7xQv_S4AiVKMlnuuhnSkqcfaDJSn0so8OElLSBAZgj-gXud2xVK27jexKzjZgi7GCX4xojsa7csyokNoG7mJuX7OGsgvpjPKMGqgohMEwIhBFv-G1irxDqpdW4RCssAc6HbRhz9wWS0-QE3SXsiQXbVguzSnacOb-7ytWiNlVyIDe5fXjUT18ewqvqRbMGXI1cl_5DDwTE_o7F8Z3f' }} 
+                  style={styles.partnerAvatar} 
+                />
+              </View>
+              <View style={styles.partnerInfo}>
+                <Text style={styles.partnerName}>{assignment?.partner?.name}</Text>
+                <Text style={styles.partnerMeta}>Delivery Partner</Text>
+              </View>
+              <TouchableOpacity 
+                style={[styles.callBtn, { backgroundColor: activeColor + '20' }]}
+                onPress={() => {
+                  const phone = assignment?.partner?.phone;
+                  if (phone) Linking.openURL(`tel:${phone}`);
+                }}
+              >
+                <Phone size={20} color={activeColor} />
+              </TouchableOpacity>
+            </View>
+          )}
+
+          {/* Prominent OTP */}
+          {isOutForDelivery && otp && (
+            <View style={styles.otpCard}>
+              <View style={styles.otpTextCol}>
+                <Text style={[styles.otpLabel, { color: activeColor }]}>DELIVERY PIN</Text>
+                <Text style={styles.otpDesc}>Share this with {assignment?.partner?.name?.split(' ')[0] || 'your partner'}</Text>
+              </View>
+              <View style={styles.otpBox}>
+                <Text style={[styles.otpValue, { color: activeColor }]}>{otp}</Text>
+              </View>
+            </View>
+          )}
+          
+          {isOutForDelivery && !otp && (
+            <View style={[styles.otpCard, { justifyContent: 'center' }]}>
+              <Text style={styles.otpDesc}>Delivery partner is on the way!</Text>
+            </View>
+          )}
+
+        </View>
+
+        {/* Vertical Stepper */}
+        {order.status !== 'cancelled' && (
+          <View style={styles.trackerSection}>
+            <Text style={styles.trackerTitle}>Order Status</Text>
+            
+            <View style={styles.stepperContainer}>
+              {steps.map((step, index) => {
+              const isCompleted = index < currentStepIndex;
+              const isActive = index === currentStepIndex;
+              const isFuture = index > currentStepIndex;
+              
+              const historyEntry = history?.find(h => 
+                h.status === step.key || (step.key === 'pending' && h.status === 'confirmed')
+              );
+              
+              const timeStr = historyEntry 
+                ? new Date(historyEntry.created_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) 
+                : '';
+
+              return (
+                <View key={step.key} style={styles.stepRow}>
+                  {/* Icon & Line Column */}
+                  <View style={styles.stepIconCol}>
+                    {isCompleted ? (
+                      <View style={[styles.stepIconBox, { backgroundColor: activeColor }]}>
+                        <Check size={14} color={COLORS.white} />
+                      </View>
+                    ) : isActive ? (
+                      <View style={[styles.stepIconBoxActive, { backgroundColor: activeColor + '20', borderColor: activeColor }]}>
+                        <Truck size={16} color={activeColor} />
+                      </View>
+                    ) : (
+                      <View style={styles.stepIconBoxFuture} />
+                    )}
+                    
+                    {index < steps.length - 1 && (
+                      <View style={[
+                        styles.stepLine, 
+                        isCompleted || isActive ? { backgroundColor: activeColor, opacity: 0.8 } : { backgroundColor: COLORS.borderLight }
+                      ]} />
+                    )}
+                  </View>
+                  
+                  {/* Content Column */}
+                  <View style={styles.stepContentCol}>
+                    <Text style={[
+                      styles.stepTitle, 
+                      isActive ? { color: activeColor, ...FONTS.h3, fontSize: 16 } : isFuture ? { color: COLORS.textMuted } : {}
+                    ]}>
+                      {step.title}
+                    </Text>
+                    {(!isFuture || isActive) && (
+                      <Text style={styles.stepDesc}>
+                        {timeStr ? `${timeStr} • ` : ''}{step.desc}
+                      </Text>
+                    )}
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        </View>
+        )}
+
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: COLORS.bg },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  error: { ...FONTS.medium, color: COLORS.danger },
+  
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.lg,
+    backgroundColor: 'rgba(255,255,255,0.9)',
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.borderLight,
+    zIndex: 50,
+  },
+  headerBtn: { padding: SPACING.sm },
+  headerTitle: { ...FONTS.h3, fontSize: 18 },
+  
+  scrollContent: { paddingBottom: 100 },
+  
+  mapContainer: {
+    width: '100%',
+    height: 280,
+    backgroundColor: COLORS.surfaceLight,
+    position: 'relative',
+  },
+  mapImage: {
+    width: '100%',
+    height: '100%',
+    opacity: 0.8,
+  },
+  mapGradient: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: 80,
+    backgroundColor: 'rgba(255,255,255,0.7)',
+  },
+  
+  cancelledBanner: {
+    backgroundColor: COLORS.danger + '20',
+    padding: SPACING.md,
+    marginHorizontal: SPACING.lg,
+    marginTop: SPACING.md,
+    borderRadius: RADIUS.md,
+    alignItems: 'center',
+  },
+  cancelledText: {
+    ...FONTS.semibold,
+    color: COLORS.danger,
+  },
+  floatingCardsSection: {
+    paddingHorizontal: SPACING.lg,
+    marginTop: -60,
+    zIndex: 10,
+    gap: SPACING.md,
+  },
+  partnerCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(255,255,255,0.95)',
+    padding: SPACING.md,
+    borderRadius: RADIUS.xl,
+    shadowColor: '#000',
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    elevation: 4,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    gap: SPACING.md,
+  },
+  partnerAvatarBox: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    borderWidth: 2,
+    borderColor: COLORS.surface,
+    overflow: 'hidden',
+    backgroundColor: COLORS.surfaceLight,
+  },
+  partnerAvatar: {
+    width: '100%',
+    height: '100%',
+  },
+  partnerInfo: { flex: 1 },
+  partnerName: { ...FONTS.bold, fontSize: 16 },
+  partnerMeta: { ...FONTS.medium, fontSize: 13, color: COLORS.textSecondary, marginTop: 2 },
+  callBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  
+  otpCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#eef2ff', // Light indigo/purple shade from the design
+    padding: SPACING.md,
+    borderRadius: RADIUS.xl,
+    borderWidth: 1,
+    borderColor: 'rgba(99, 102, 241, 0.1)',
+  },
+  otpTextCol: { flex: 1 },
+  otpLabel: { ...FONTS.bold, fontSize: 12, letterSpacing: 1 },
+  otpDesc: { ...FONTS.medium, fontSize: 13, color: COLORS.textSecondary, marginTop: 2 },
+  otpBox: {
+    backgroundColor: COLORS.white,
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: SPACING.sm,
+    borderRadius: RADIUS.md,
+    shadowColor: '#000',
+    shadowOpacity: 0.05,
+    shadowRadius: 5,
+    elevation: 2,
+  },
+  otpValue: { ...FONTS.bold, fontSize: 22, letterSpacing: 4 },
+  
+  trackerSection: {
+    paddingHorizontal: SPACING.xl,
+    marginTop: SPACING.xxl,
+  },
+  trackerTitle: { ...FONTS.h3, fontSize: 18, marginBottom: SPACING.xl },
+  stepperContainer: {
+    flexDirection: 'column',
+  },
+  stepRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+  },
+  stepIconCol: {
+    alignItems: 'center',
+    marginRight: SPACING.lg,
+    width: 32,
+  },
+  stepIconBox: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 10,
+  },
+  stepIconBoxActive: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: 2,
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 10,
+    backgroundColor: COLORS.surface,
+  },
+  stepIconBoxFuture: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 2,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surfaceLight,
+    zIndex: 10,
+    marginTop: 2,
+  },
+  stepLine: {
+    width: 2,
+    height: 40,
+    marginVertical: 4,
+  },
+  stepContentCol: {
+    flex: 1,
+    paddingBottom: SPACING.xl,
+    paddingTop: 2,
+  },
+  stepTitle: { ...FONTS.bold, fontSize: 15 },
+  stepDesc: { ...FONTS.medium, fontSize: 13, color: COLORS.textSecondary, marginTop: 4 },
+});

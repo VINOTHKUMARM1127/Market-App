@@ -1,0 +1,7 @@
+# supabase gitignore
+.env
+.env.*
+!.env.example
+
+# Temp folder
+.temp/

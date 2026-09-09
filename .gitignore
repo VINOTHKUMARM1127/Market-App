@@ -1,0 +1,13 @@
+# Global gitignore
+node_modules/
+.DS_Store
+
+# Environments
+.env
+.env.*
+!.env.example
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*

@@ -1,0 +1,224 @@
+import { useState, useEffect } from 'react';
+import supabase from '../../lib/supabase';
+import { useAuth } from '../../contexts/AuthContext';
+import { StatusBadge } from '../../components/shared/StatusBadge';
+import { SkeletonTable, EmptyState } from '../../components/ui/States';
+import Modal from '../../components/ui/Modal';
+import { FileText, Phone, Clock, User, MessageSquare } from 'lucide-react';
+import { format } from 'date-fns';
+
+/**
+ * Service Requests queue — telecalling-scoped via RLS (rule 4.7).
+ * Telecalling staff only sees requests in their granted categories.
+ * This is enforced by RLS on the database, not just UI filtering.
+ */
+export default function ServiceRequests() {
+  const { isTelecalling, profile } = useAuth();
+  const [requests, setRequests] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [selectedReq, setSelectedReq] = useState(null);
+  const [logModalOpen, setLogModalOpen] = useState(false);
+  const [logNotes, setLogNotes] = useState('');
+  const [logOutcome, setLogOutcome] = useState('no_answer');
+  const [statusFilter, setStatusFilter] = useState('');
+
+  useEffect(() => { fetchRequests(); }, [statusFilter]);
+
+  async function fetchRequests() {
+    setLoading(true);
+    try {
+      // RLS automatically scopes this for telecalling users
+      let query = supabase
+        .from('service_requests')
+        .select(`
+          *,
+          customer:users!service_requests_customer_id_fkey(name, phone),
+          category:categories(name),
+          agent:users!service_requests_assigned_agent_id_fkey(name)
+        `)
+        .order('created_at', { ascending: false });
+
+      if (statusFilter) query = query.eq('status', statusFilter);
+
+      const { data, error } = await query;
+      if (error) throw error;
+      setRequests(data || []);
+    } catch (err) {
+      console.error('Failed to fetch service requests:', err);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function updateStatus(reqId, newStatus) {
+    try {
+      const updates = { status: newStatus };
+      if (newStatus === 'contacted' && isTelecalling) {
+        updates.assigned_agent_id = profile.id;
+      }
+      const { error } = await supabase
+        .from('service_requests')
+        .update(updates)
+        .eq('id', reqId);
+      if (error) throw error;
+      fetchRequests();
+    } catch (err) {
+      console.error('Failed to update status:', err);
+    }
+  }
+
+  async function logCall() {
+    if (!selectedReq) return;
+    try {
+      const { error } = await supabase.from('call_logs').insert({
+        lead_id: selectedReq.id,
+        lead_type: 'service_request',
+        agent_id: profile.id,
+        outcome: logOutcome,
+        notes: logNotes,
+      });
+      if (error) throw error;
+      setLogModalOpen(false);
+      setLogNotes('');
+      setLogOutcome('no_answer');
+    } catch (err) {
+      console.error('Failed to log call:', err);
+    }
+  }
+
+  if (loading) return <SkeletonTable columns={9} rows={5} />;
+
+  return (
+    <div className="space-y-6 animate-fade-in">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-xl font-bold text-slate-800">Service Requests</h1>
+          <p className="text-sm text-slate-500 mt-1">
+            {isTelecalling ? 'Showing requests in your assigned categories' : 'All service requests'}
+          </p>
+        </div>
+      </div>
+
+      {/* Filter */}
+      <div className="glass-card p-4">
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          className="select min-w-[150px]"
+        >
+          <option value="">All Statuses</option>
+          <option value="pending">Pending</option>
+          <option value="contacted">Contacted</option>
+          <option value="in_progress">In Progress</option>
+          <option value="completed">Completed</option>
+          <option value="cancelled">Cancelled</option>
+        </select>
+      </div>
+
+      <div className="glass-card overflow-hidden">
+        {requests.length === 0 ? (
+          <EmptyState
+            icon={FileText}
+            title="No service requests"
+            description={isTelecalling ? "No requests in your assigned categories." : "No service requests yet."}
+          />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Customer</th>
+                  <th>Service</th>
+                  <th>Phone</th>
+                  <th>Preferred Time</th>
+                  <th>Status</th>
+                  <th>Assigned To</th>
+                  <th>Date</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {requests.map((req) => (
+                  <tr key={req.id}>
+                    <td className="text-sm text-slate-700">{req.customer?.name || req.phone}</td>
+                    <td className="text-sm text-slate-600">{req.category?.name || '—'}</td>
+                    <td className="text-sm text-slate-600">{req.phone || '—'}</td>
+                    <td className="text-sm text-slate-500">
+                      {req.preferred_time
+                        ? format(new Date(req.preferred_time), 'dd MMM, HH:mm')
+                        : '—'}
+                    </td>
+                    <td><StatusBadge status={req.status} /></td>
+                    <td className="text-sm text-slate-500">{req.agent?.name || '—'}</td>
+                    <td className="text-xs text-slate-500">
+                      {format(new Date(req.created_at), 'dd MMM')}
+                    </td>
+                    <td>
+                      <div className="flex items-center gap-2">
+                        {req.status === 'pending' && (
+                          <button
+                            onClick={() => updateStatus(req.id, 'contacted')}
+                            className="btn-secondary btn-sm"
+                          >
+                            <Phone size={12} />
+                            Contact
+                          </button>
+                        )}
+                        <button
+                          onClick={() => { setSelectedReq(req); setLogModalOpen(true); }}
+                          className="btn-ghost btn-sm"
+                        >
+                          <MessageSquare size={12} />
+                          Log Call
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Log Call Modal */}
+      <Modal
+        isOpen={logModalOpen}
+        onClose={() => setLogModalOpen(false)}
+        title="Log Call"
+      >
+        <div className="space-y-4">
+          <div>
+            <label className="input-label">Outcome</label>
+            <select
+              value={logOutcome}
+              onChange={(e) => setLogOutcome(e.target.value)}
+              className="select"
+            >
+              <option value="no_answer">No Answer</option>
+              <option value="interested">Interested</option>
+              <option value="not_interested">Not Interested</option>
+              <option value="follow_up">Follow Up</option>
+              <option value="converted">Converted</option>
+            </select>
+          </div>
+          <div>
+            <label className="input-label">Notes</label>
+            <textarea
+              value={logNotes}
+              onChange={(e) => setLogNotes(e.target.value)}
+              className="input min-h-[100px]"
+              placeholder="Call notes..."
+            />
+          </div>
+          <div className="flex justify-end gap-3 pt-2">
+            <button onClick={() => setLogModalOpen(false)} className="btn-secondary">Cancel</button>
+            <button onClick={logCall} className="btn-primary">Save Log</button>
+          </div>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+
