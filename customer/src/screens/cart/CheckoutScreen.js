@@ -3,14 +3,15 @@ import { View, Text, ScrollView, TouchableOpacity, Pressable, StyleSheet, Alert,
 import { useFocusEffect } from '@react-navigation/native';
 import { useSelector, useDispatch } from 'react-redux';
 import supabase from '../../lib/supabase';
-import { selectCartItems, selectCartTotal, clearCart } from '../../store/slices/cartSlice';
+import { selectCartItems, selectCartTotal, clearCart, removeUnavailableItems } from '../../store/slices/cartSlice';
 import { selectActiveColor } from '../../store/slices/themeSlice';
 import { useDeliveryZone } from '../../hooks/useDeliveryZone';
-import { MapPin, XCircle, CheckCircle, CreditCard, ClipboardList, Lightbulb, ShieldCheck, Home, Check, Banknote, Shield } from 'lucide-react-native';
+import { MapPin, XCircle, CheckCircle, CreditCard, ClipboardList, Lightbulb, ShieldCheck, Home, Check, Banknote, Shield, Package } from 'lucide-react-native';
 import Animated, { useSharedValue, useAnimatedStyle, withSpring } from 'react-native-reanimated';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import ImageWithFallback from '../../components/ImageWithFallback';
 import MapView, { Marker } from '../../components/Map';
+import { validateCartItems } from '../../lib/cartValidation';
 
 /**
  * Checkout screen — rules 4.2 + 4.3.
@@ -25,7 +26,9 @@ export default function CheckoutScreen({ navigation }) {
   const activeColor = useSelector(selectActiveColor);
   const { profile } = useSelector((state) => state.auth);
   const storeId = useSelector((state) => state.cart.storeId);
+  const storeName = useSelector((state) => state.cart.storeName);
   const sectionId = useSelector((state) => state.cart.sectionId);
+  const adminStoreId = useSelector((state) => state.storeContext.adminStoreId);
 
   const btnScale = useSharedValue(1);
   const animatedBtnStyle = useAnimatedStyle(() => ({
@@ -38,9 +41,37 @@ export default function CheckoutScreen({ navigation }) {
   const [paymentMethod, setPaymentMethod] = useState('razorpay');
   const [submitting, setSubmitting] = useState(false);
   const [appSettings, setAppSettings] = useState({});
+  const [liveIsVerified, setLiveIsVerified] = useState(profile?.verification_status === 'verified');
+  const [checkingVerification, setCheckingVerification] = useState(true);
 
-  // Verification status — read from profile, never set here (rule 4.2)
-  const isVerified = profile?.verification_status === 'verified';
+  // Verification status — fetch live on focus so it's never stale
+  useFocusEffect(
+    useCallback(() => {
+      async function checkVerification() {
+        if (!profile?.id) {
+          setCheckingVerification(false);
+          return;
+        }
+        
+        const { data, error } = await supabase
+          .from('users')
+          .select('verification_status')
+          .eq('id', profile.id)
+          .single();
+          
+        if (error) {
+          console.error("Verification fetch error:", error);
+        }
+        
+        if (data) {
+          setLiveIsVerified(data.verification_status === 'verified');
+        }
+        setCheckingVerification(false);
+      }
+      
+      checkVerification();
+    }, [profile?.id])
+  );
 
   useEffect(() => {
     async function loadSettings() {
@@ -54,6 +85,8 @@ export default function CheckoutScreen({ navigation }) {
     loadSettings();
   }, []);
 
+  const hasPickedDefault = React.useRef(false);
+
   const fetchAddresses = useCallback(async () => {
     const { data: addr } = await supabase
       .from('addresses')
@@ -64,16 +97,18 @@ export default function CheckoutScreen({ navigation }) {
     setAddresses(addr || []);
     
     if (addr?.length > 0) {
-      const stillExists = selectedAddress ? addr.find(a => a.id === selectedAddress.id) : null;
-      const newSelected = stillExists || addr.find(a => a.is_default) || addr[0];
-      setSelectedAddress(newSelected);
-      if (newSelected.lat && newSelected.lng) {
-        checkZone(newSelected.lat, newSelected.lng);
+      if (!hasPickedDefault.current) {
+        const defaultAddr = addr.find(a => a.is_default) || addr[0];
+        setSelectedAddress(defaultAddr);
+        hasPickedDefault.current = true;
+        if (defaultAddr.lat && defaultAddr.lng) {
+          checkZone(defaultAddr.lat, defaultAddr.lng);
+        }
       }
     } else {
       setSelectedAddress(null);
     }
-  }, [profile?.id, selectedAddress?.id]);
+  }, [profile?.id]);
 
   useFocusEffect(useCallback(() => { fetchAddresses(); }, [fetchAddresses]));
 
@@ -97,7 +132,20 @@ export default function CheckoutScreen({ navigation }) {
     setSubmitting(true);
 
     try {
-      // 0. Prevent duplicate orders for Razorpay (Rule 1.3)
+      // 0. Pre-validate items
+      const result = await validateCartItems(items, storeId);
+      if (!result.valid) {
+        dispatch(removeUnavailableItems(result.unavailableIds));
+        Alert.alert(
+          'Items Removed',
+          'Some items in your cart are no longer available or have no purchasable price:\n\n' +
+          result.messages.join('\n')
+        );
+        navigation.goBack();
+        return;
+      }
+
+      // 1. Prevent duplicate orders for Razorpay (Rule 1.3)
       let order = null;
       if (paymentMethod === 'razorpay') {
         const { data: existingOrder } = await supabase
@@ -107,14 +155,29 @@ export default function CheckoutScreen({ navigation }) {
           .eq('section_id', sectionId)
           .eq('status', 'pending')
           .eq('payment_method', 'razorpay')
-          .is('store_id', storeId || null)
+          .eq('store_id', storeId || adminStoreId)
           .gte('created_at', new Date(Date.now() - 10 * 60000).toISOString())
           .order('created_at', { ascending: false })
           .limit(1)
           .maybeSingle();
 
         if (existingOrder) {
-          order = existingOrder;
+          // Verify the existing order still matches the current cart
+          const { data: existingFull } = await supabase
+            .from('orders').select('total, order_items(product_id, quantity)')
+            .eq('id', existingOrder.id).single();
+
+          const itemsMatch = existingFull?.order_items?.length === items.length &&
+            existingFull.order_items.every(oi =>
+              items.some(ci => ci.productId === oi.product_id && ci.quantity === oi.quantity)
+            );
+
+          if (itemsMatch) {
+            order = existingOrder;
+          } else {
+            // Cart changed — cancel stale order and create a new one
+            await supabase.from('orders').update({ status: 'cancelled' }).eq('id', existingOrder.id);
+          }
         }
       }
 
@@ -168,6 +231,16 @@ export default function CheckoutScreen({ navigation }) {
     <View style={styles.container}>
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         
+        {/* Path badge */}
+        <View style={styles.pathInfo}>
+          <View style={styles.pathRow}>
+            {storeId ? <MapPin size={16} color={COLORS.textSecondary} /> : <Package size={16} color={COLORS.textSecondary} />}
+            <Text style={styles.pathLabel}>
+              {storeId ? ` ${storeName || 'Store Order'}` : ' Owner Stock Order'}
+            </Text>
+          </View>
+        </View>
+
         {/* Address Selection (Bento Style) */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Delivery Details</Text>
@@ -227,7 +300,11 @@ export default function CheckoutScreen({ navigation }) {
                       )}
                     </View>
                     <Text style={styles.addressText} numberOfLines={2}>{addr.address_text}</Text>
-                    <Text style={styles.deliveryTimeText}>Est. Delivery: 25-35 mins</Text>
+                    <Text style={styles.deliveryTimeText}>
+                      {zoneResult?.in_range
+                        ? `Delivery Zone: ${zoneResult.zone_name}`
+                        : 'Delivery time calculated at checkout'}
+                    </Text>
                   </View>
 
                   {selectedAddress?.id === addr.id && (
@@ -271,7 +348,21 @@ export default function CheckoutScreen({ navigation }) {
 
         {/* Payment Method (Bento Style) */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Payment Method</Text>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: SPACING.md }}>
+            <Text style={{ ...FONTS.h3, fontSize: 18 }}>Payment Method</Text>
+            {!checkingVerification && (
+              liveIsVerified ? (
+                <View style={[styles.verifiedBadge, { backgroundColor: activeColor + '20', paddingHorizontal: 8, paddingVertical: 4 }]}>
+                  <ShieldCheck size={12} color={activeColor} />
+                  <Text style={[styles.verifiedBadgeText, { color: activeColor }]}>VERIFIED CUSTOMER</Text>
+                </View>
+              ) : (
+                <View style={[styles.verifiedBadge, { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.borderLight, paddingHorizontal: 8, paddingVertical: 4 }]}>
+                  <Text style={[styles.verifiedBadgeText, { color: COLORS.textMuted }]}>NOT VERIFIED</Text>
+                </View>
+              )
+            )}
+          </View>
 
           {/* Razorpay — always available */}
           <TouchableOpacity
@@ -306,7 +397,14 @@ export default function CheckoutScreen({ navigation }) {
 
           {/* COD — ONLY for verified customers (rule 4.2) */}
           {/* Non-verified: COD is not rendered at all, not just disabled */}
-          {isVerified && (
+          {checkingVerification ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: SPACING.sm, padding: SPACING.sm }}>
+              <ActivityIndicator color={activeColor} size="small" style={{ marginRight: 8 }} />
+              <Text style={{ ...FONTS.medium, fontSize: 13, color: COLORS.textSecondary }}>Checking eligibility...</Text>
+            </View>
+          ) : (
+            <>
+              {liveIsVerified && (
             <TouchableOpacity
               style={[
                 styles.paymentCard, 
@@ -338,13 +436,15 @@ export default function CheckoutScreen({ navigation }) {
             </TouchableOpacity>
           )}
 
-          {!isVerified && (
+          {!liveIsVerified && (
             <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: SPACING.sm }}>
               <Lightbulb size={14} color={COLORS.textMuted} style={{ marginRight: 6 }} />
               <Text style={styles.codNote}>
                 Complete your first order to unlock Cash on Delivery
               </Text>
             </View>
+          )}
+          </>
           )}
         </View>
 
@@ -425,6 +525,24 @@ const styles = StyleSheet.create({
   section: { marginBottom: SPACING.xxl },
   sectionTitle: { ...FONTS.h3, fontSize: 18, marginBottom: SPACING.md },
   
+  pathInfo: {
+    padding: SPACING.md,
+    backgroundColor: COLORS.surfaceLight,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    marginBottom: SPACING.lg,
+    borderRadius: RADIUS.xl,
+  },
+  pathRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  pathLabel: {
+    ...FONTS.medium,
+    color: COLORS.textSecondary,
+  },
+
   addAddressBtn: { padding: SPACING.lg, borderRadius: RADIUS.xl, borderWidth: 1, borderStyle: 'dashed', borderColor: COLORS.border, alignItems: 'center' },
   addAddressText: { ...FONTS.medium },
   

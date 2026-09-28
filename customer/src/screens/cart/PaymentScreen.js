@@ -56,6 +56,9 @@ export default function PaymentScreen({ route, navigation }) {
   async function handlePay() {
     // react-native-razorpay is a native module — it will be undefined when running
     // inside Expo Go, or when a dev client build predates adding the package.
+    // NOTE: This module has NO web implementation. If you run the customer app as 
+    // React Native Web in a browser, this will always fail. This is expected.
+    // Full checkout must be tested on an Android/iOS dev client.
     // Guard here instead of letting RazorpayCheckout.open() throw a confusing
     // "Cannot read property 'open' of undefined" crash.
     if (!RazorpayCheckout || typeof RazorpayCheckout.open !== 'function') {
@@ -79,12 +82,12 @@ export default function PaymentScreen({ route, navigation }) {
 
       // 2. Open Razorpay checkout
       const options = {
-        description: `Maket Order ${orderId.slice(0, 8)}`,
+        description: `Doorly Order ${orderId.slice(0, 8)}`,
         currency: rzpOrder.currency,
         key: rzpOrder.key_id,
         amount: rzpOrder.amount,
         order_id: rzpOrder.razorpay_order_id,
-        name: 'Maket',
+        name: 'Doorly',
         theme: { color: activeColor },
       };
 
@@ -103,7 +106,7 @@ export default function PaymentScreen({ route, navigation }) {
         }
       );
 
-      // If verify fails (e.g. network timeout), don't declare failure. Go to pending screen to let webhook confirm.
+      // If verify fails (e.g. network timeout), don't declare failure. Go to pending screen to let reconciliation job confirm.
       if (verifyErr) {
         navigation.replace('PaymentPending', { orderId });
       } else {

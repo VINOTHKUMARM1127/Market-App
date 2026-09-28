@@ -4,6 +4,7 @@ import { uploadImage, deleteImage } from '../../lib/cloudflare';
 import { Plus, Trash2, Edit2, ImageIcon } from 'lucide-react';
 import { useToast } from '../../components/ui/Toast';
 import ImageDropzone from '../../components/ui/ImageDropzone';
+import { compressImage } from '../../lib/imageUtils';
 
 export default function Banners() {
   const toast = useToast();
@@ -81,7 +82,10 @@ export default function Banners() {
     try {
       let imageUrl = editingBanner?.image_url;
       if (imageFile) {
-        imageUrl = await uploadImage(imageFile, 'banners');
+        // Compress and optimize the banner image before upload
+        // Recommended dimensions: width 1200, height 500
+        const compressedFile = await compressImage(imageFile, 1200, 800, 0.85);
+        imageUrl = await uploadImage(compressedFile, 'banners');
         if (editingBanner?.image_url) {
           await deleteImage(editingBanner.image_url);
         }
@@ -226,6 +230,9 @@ export default function Banners() {
                     if (editingBanner) setEditingBanner({ ...editingBanner, image_url: null });
                   }}
                 />
+                <p className="mt-2 text-xs text-slate-500">
+                  Recommended aspect ratio: 21:9 (e.g., 1200x514 px). Larger images will be automatically compressed to optimize app performance.
+                </p>
               </div>
 
               <div className="grid grid-cols-2 gap-4">

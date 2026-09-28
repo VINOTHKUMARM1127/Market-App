@@ -2,6 +2,7 @@ import React from 'react';
 import { TouchableOpacity, Text, View, StyleSheet } from 'react-native';
 import ImageWithFallback from './ImageWithFallback';
 import { COLORS, SPACING, FONTS } from '../constants/theme';
+import { thumbnailUrl } from '../lib/imageUtils';
 
 export default function CategorySidebarItem({ category, isActive, onPress, themeColor }) {
   return (
@@ -14,7 +15,7 @@ export default function CategorySidebarItem({ category, isActive, onPress, theme
     >
       <View style={styles.imageContainer}>
         {category.image_url ? (
-          <ImageWithFallback uri={category.image_url} style={styles.image} />
+          <ImageWithFallback uri={thumbnailUrl(category.image_url, 100, 80)} style={styles.image} />
         ) : (
           <View style={[styles.avatarFallback, { backgroundColor: themeColor + '20' }]}>
             <Text style={[styles.avatarText, { color: themeColor }]}>

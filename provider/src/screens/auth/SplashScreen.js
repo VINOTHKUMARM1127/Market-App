@@ -24,7 +24,7 @@ export default function SplashScreen() {
         <View style={styles.iconContainer}>
           <Truck color={COLORS.brand} size={60} strokeWidth={2.5} />
         </View>
-        <Text style={styles.title}>Maket Provider</Text>
+        <Text style={styles.title}>Doorly Provider</Text>
         <ActivityIndicator color={COLORS.brand} size="large" style={styles.loader} />
       </Animated.View>
     </View>

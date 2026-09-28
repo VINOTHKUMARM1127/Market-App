@@ -38,6 +38,15 @@ const SecureStoreAdapter = {
     for (let i = 0; i < value.length; i += CHUNK_SIZE) {
       chunks.push(value.slice(i, i + CHUNK_SIZE));
     }
+    const oldCountStr = await SecureStore.getItemAsync(countKey(key));
+    const oldCount = oldCountStr ? parseInt(oldCountStr, 10) : 0;
+    if (oldCount > chunks.length) {
+      await Promise.all(
+        Array.from({ length: oldCount - chunks.length }, (_, i) =>
+          SecureStore.deleteItemAsync(`${key}_${chunks.length + i}`)
+        )
+      );
+    }
     await Promise.all(chunks.map((chunk, i) => SecureStore.setItemAsync(`${key}_${i}`, chunk)));
     await SecureStore.setItemAsync(countKey(key), String(chunks.length));
   },

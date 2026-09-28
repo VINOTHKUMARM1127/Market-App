@@ -2,7 +2,8 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import supabase from '../../lib/supabase';
 import { useToast } from '../../components/ui/Toast';
-import { ArrowLeft, Loader2 } from 'lucide-react';
+import ZonePickerMap from '../../components/geography/ZonePickerMap';
+import { ArrowLeft, Loader2, AlertTriangle } from 'lucide-react';
 
 export default function StoreOnboard() {
   const navigate = useNavigate();
@@ -10,9 +11,11 @@ export default function StoreOnboard() {
   const [step, setStep] = useState(1);
   const [sections, setSections] = useState([]);
   const [saving, setSaving] = useState(false);
+  const [setLater, setSetLater] = useState(false);
+  const [locationCenter, setLocationCenter] = useState(null);
   const [form, setForm] = useState({
     name: '', section_id: '', owner_name: '', owner_phone: '', owner_email: '',
-    address: '', lat: '', lng: '', is_client_owned: false,
+    address: '', is_client_owned: false,
   });
 
   useEffect(() => {
@@ -23,14 +26,21 @@ export default function StoreOnboard() {
     setForm((prev) => ({ ...prev, [key]: value }));
   }
 
+  const hasLocation = locationCenter && locationCenter[0] && locationCenter[1];
+  const canSubmit = hasLocation || setLater;
+
   async function handleSubmit(e) {
     e.preventDefault();
+    if (!canSubmit) {
+      toast.error('Please set a pickup location or check "Set later" to continue.');
+      return;
+    }
     setSaving(true);
     try {
       const { data, error } = await supabase.from('stores').insert({
         ...form,
-        lat: form.lat ? parseFloat(form.lat) : null,
-        lng: form.lng ? parseFloat(form.lng) : null,
+        lat: hasLocation ? locationCenter[0] : null,
+        lng: hasLocation ? locationCenter[1] : null,
         status: 'pending',
         fulfillment_mode: form.is_client_owned ? 'commission_only' : 'self_fulfilled',
       }).select().single();
@@ -100,14 +110,54 @@ export default function StoreOnboard() {
           )}
           {step === 3 && (
             <>
-              <h3 className="text-sm font-semibold text-slate-700">Location</h3>
-              <div className="grid grid-cols-2 gap-4">
-                <div><label className="input-label">Latitude</label><input className="input" type="number" step="any" value={form.lat} onChange={(e) => updateForm('lat', e.target.value)} /></div>
-                <div><label className="input-label">Longitude</label><input className="input" type="number" step="any" value={form.lng} onChange={(e) => updateForm('lng', e.target.value)} /></div>
+              <h3 className="text-sm font-semibold text-slate-700">Pickup Location</h3>
+              <p className="text-xs text-slate-500">Click or drag the pin on the map to set the store's pickup location for delivery partners.</p>
+
+              {!hasLocation && !setLater && (
+                <div className="p-3 rounded-xl bg-warning-500/10 border border-warning-500/20 flex items-start gap-3">
+                  <AlertTriangle size={18} className="text-warning-400 shrink-0 mt-0.5" />
+                  <p className="text-sm text-warning-300">
+                    <span className="font-semibold">Location required</span> — set a pickup location or check "Set later" below to continue.
+                  </p>
+                </div>
+              )}
+
+              <div className="bg-slate-50 p-4 rounded-xl border border-slate-200">
+                <ZonePickerMap
+                  center={locationCenter}
+                  radiusKm={0}
+                  onChange={({ lat, lng }) => setLocationCenter([lat, lng])}
+                />
               </div>
+
+              {/* Resolved coordinates */}
+              {hasLocation && (
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <p className="text-xs text-slate-500">Latitude</p>
+                    <p className="text-sm font-mono text-slate-600">{locationCenter[0]?.toFixed(6)}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-slate-500">Longitude</p>
+                    <p className="text-sm font-mono text-slate-600">{locationCenter[1]?.toFixed(6)}</p>
+                  </div>
+                </div>
+              )}
+
+              {/* Set later opt-out */}
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={setLater}
+                  onChange={(e) => setSetLater(e.target.checked)}
+                  className="w-4 h-4 rounded border-white/[0.2] bg-slate-100"
+                />
+                <span className="text-sm text-slate-600">Set later — I'll add the pickup location after creating the store</span>
+              </label>
+
               <div className="flex justify-between">
                 <button type="button" onClick={() => setStep(2)} className="btn-secondary">Back</button>
-                <button type="submit" disabled={saving} className="btn-primary">
+                <button type="submit" disabled={saving || !canSubmit} className="btn-primary">
                   {saving ? <><Loader2 size={16} className="animate-spin" /> Saving...</> : 'Create Store'}
                 </button>
               </div>

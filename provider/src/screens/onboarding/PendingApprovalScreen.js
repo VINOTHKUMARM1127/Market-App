@@ -2,9 +2,7 @@ import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Alert, ScrollView, RefreshControl } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
 import supabase from '../../lib/supabase';
-import { fetchStore, fetchDeliveryPartner, fetchServiceProvider } from '../../store/slices/authSlice';
-import ReattachDocumentsForm from './ReattachDocumentsForm';
-import ResendLocationForm from './ResendLocationForm';
+import { fetchStore, fetchServiceProvider } from '../../store/slices/authSlice';
 import AnimatedPressable from '../../components/AnimatedPressable';
 import { Hourglass, XCircle } from '../../constants/icons';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
@@ -13,8 +11,6 @@ export default function PendingApprovalScreen({ status, rejectionReason, rejecti
   const dispatch = useDispatch();
   const { profile } = useSelector((state) => state.auth);
   const [refreshing, setRefreshing] = useState(false);
-  const [showReattach, setShowReattach] = useState(false);
-  const [showResendLocation, setShowResendLocation] = useState(false);
 
   const labels = {
     store: 'Store',
@@ -26,23 +22,10 @@ export default function PendingApprovalScreen({ status, rejectionReason, rejecti
   const isPending = status === 'pending';
   const isRejected = status === 'rejected';
 
-  // Self-serve document reattach is offered only for delivery partners rejected
-  // specifically for unclear documents — not for location or other reasons.
-  const canReattachDocuments = entityType === 'delivery_partner' && isRejected
-    && rejectionReasonType === 'documents_unclear';
 
-  // Self-serve location resend for delivery partners rejected for location issues.
-  const canResendLocation = entityType === 'delivery_partner' && isRejected
-    && rejectionReasonType === 'location_issue';
 
   async function handleLogout() {
     await supabase.auth.signOut();
-  }
-
-  async function refreshDeliveryPartner() {
-    if (profile?.id) {
-      await dispatch(fetchDeliveryPartner(profile.id));
-    }
   }
 
   async function onRefresh() {
@@ -51,8 +34,6 @@ export default function PendingApprovalScreen({ status, rejectionReason, rejecti
       if (profile?.id) {
         if (entityType === 'store') {
           await dispatch(fetchStore(profile.id));
-        } else if (entityType === 'delivery_partner') {
-          await dispatch(fetchDeliveryPartner(profile.id));
         } else if (entityType === 'service_provider') {
           await dispatch(fetchServiceProvider(profile.id));
         }
@@ -82,7 +63,6 @@ export default function PendingApprovalScreen({ status, rejectionReason, rejecti
               // Refetch everything to trigger AppNavigator fallback to RoleSelect
               if (profile?.id) {
                 dispatch(fetchStore(profile.id));
-                dispatch(fetchDeliveryPartner(profile.id));
                 dispatch(fetchServiceProvider(profile.id));
               }
             } catch (err) {
@@ -95,33 +75,7 @@ export default function PendingApprovalScreen({ status, rejectionReason, rejecti
     );
   }
 
-  // Reattach flow takes over the whole screen; once resubmitted, refresh the
-  // delivery_partner record — kyc_status flips to 'pending' server-side, so
-  // this screen naturally falls back to the normal "Pending Approval" view.
-  if (showReattach) {
-    return (
-      <ReattachDocumentsForm
-        onCancel={() => setShowReattach(false)}
-        onSuccess={async () => {
-          setShowReattach(false);
-          await refreshDeliveryPartner();
-        }}
-      />
-    );
-  }
 
-  // Resend location flow — same takeover pattern as reattach documents.
-  if (showResendLocation) {
-    return (
-      <ResendLocationForm
-        onCancel={() => setShowResendLocation(false)}
-        onSuccess={async () => {
-          setShowResendLocation(false);
-          await refreshDeliveryPartner();
-        }}
-      />
-    );
-  }
 
   return (
     <ScrollView
@@ -149,23 +103,7 @@ export default function PendingApprovalScreen({ status, rejectionReason, rejecti
         </View>
       )}
 
-      {canReattachDocuments && (
-        <AnimatedPressable
-          style={styles.reattachButton}
-          onPress={() => setShowReattach(true)}
-        >
-          <Text style={styles.reattachText}>Reattach Documents</Text>
-        </AnimatedPressable>
-      )}
 
-      {canResendLocation && (
-        <AnimatedPressable
-          style={styles.reattachButton}
-          onPress={() => setShowResendLocation(true)}
-        >
-          <Text style={styles.reattachText}>Resend Location</Text>
-        </AnimatedPressable>
-      )}
 
       <AnimatedPressable
         style={styles.logoutButton}

@@ -1,8 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { View, Text, FlatList, StyleSheet, ActivityIndicator } from 'react-native';
 import { useSelector } from 'react-redux';
 import supabase from '../../lib/supabase';
 import { selectActiveSectionId, selectActiveColor } from '../../store/slices/themeSlice';
+import { selectActiveStore } from '../../store/slices/storeContextSlice';
+import { fetchCatalogProducts } from '../../lib/productHelpers';
 import SectionSwitcher from '../../components/SectionSwitcher';
 import CategorySidebarItem from '../../components/CategorySidebarItem';
 import SubcategoryTile from '../../components/SubcategoryTile';
@@ -12,18 +14,29 @@ import { COLORS, SPACING, FONTS } from '../../constants/theme';
 export default function AllCategoriesScreen({ route, navigation }) {
   const activeSectionId = useSelector(selectActiveSectionId);
   const activeColor = useSelector(selectActiveColor);
+  const activeStore = useSelector(selectActiveStore);
   const preselectCategoryId = route.params?.preselectCategoryId || null;
 
   const [topCategories, setTopCategories] = useState([]);
   const [subCategories, setSubCategories] = useState([]);
   const [directProducts, setDirectProducts] = useState([]); // Fallback when 0 subcategories
   
+  const [dataSectionId, setDataSectionId] = useState(null);
+  
   const [selectedCategoryId, setSelectedCategoryId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadingRight, setLoadingRight] = useState(false);
+  
+  const requestIdRef = useRef(0);
 
   useEffect(() => {
     if (activeSectionId) {
+      // Clear old data immediately
+      setDataSectionId(activeSectionId);
+      setTopCategories([]);
+      setSubCategories([]);
+      setDirectProducts([]);
+      setSelectedCategoryId(null);
       fetchTopCategories();
     }
   }, [activeSectionId]);
@@ -35,6 +48,7 @@ export default function AllCategoriesScreen({ route, navigation }) {
   }, [selectedCategoryId]);
 
   async function fetchTopCategories() {
+    const currentRequestId = ++requestIdRef.current;
     setLoading(true);
     const { data } = await supabase
       .from('categories')
@@ -44,6 +58,8 @@ export default function AllCategoriesScreen({ route, navigation }) {
       .eq('is_active', true)
       .order('sort_order');
       
+    if (currentRequestId !== requestIdRef.current) return;
+    
     const categories = data || [];
     setTopCategories(categories);
     if (preselectCategoryId && categories.find(c => c.id === preselectCategoryId)) {
@@ -59,6 +75,7 @@ export default function AllCategoriesScreen({ route, navigation }) {
   }
 
   async function fetchRightContent(categoryId) {
+    const currentRequestId = ++requestIdRef.current;
     setLoadingRight(true);
     
     // Check for subcategories first
@@ -69,19 +86,20 @@ export default function AllCategoriesScreen({ route, navigation }) {
       .eq('is_active', true)
       .order('sort_order');
       
+    if (currentRequestId !== requestIdRef.current) return;
+      
     if (subs && subs.length > 0) {
       setSubCategories(subs);
       setDirectProducts([]);
     } else {
       // Fallback: fetch direct products
       setSubCategories([]);
-      const { data: prods } = await supabase
-        .from('products')
-        .select('*')
-        .eq('category_id', categoryId)
-        .eq('is_active', true)
-        .order('name')
-        .limit(20); // Just a quick preview for the fallback
+      const prods = await fetchCatalogProducts({
+        storeContext: activeStore,
+        categoryId,
+        limit: 20,
+      });
+      if (currentRequestId !== requestIdRef.current) return;
       setDirectProducts(prods || []);
     }
     setLoadingRight(false);
@@ -96,7 +114,7 @@ export default function AllCategoriesScreen({ route, navigation }) {
     });
   };
 
-  if (loading) {
+  if (loading || dataSectionId !== activeSectionId) {
     return <View style={styles.center}><ActivityIndicator size="large" color={activeColor} /></View>;
   }
 
@@ -113,6 +131,10 @@ export default function AllCategoriesScreen({ route, navigation }) {
           <FlatList
             data={topCategories}
             keyExtractor={(item) => item.id}
+            initialNumToRender={8}
+            maxToRenderPerBatch={6}
+            windowSize={5}
+            removeClippedSubviews={true}
             showsVerticalScrollIndicator={false}
             renderItem={({ item }) => (
               <CategorySidebarItem
@@ -133,6 +155,10 @@ export default function AllCategoriesScreen({ route, navigation }) {
             <FlatList
               data={subCategories}
               keyExtractor={(item) => item.id}
+              initialNumToRender={10}
+              maxToRenderPerBatch={8}
+              windowSize={5}
+              removeClippedSubviews={true}
               numColumns={2}
               contentContainerStyle={styles.rightPadding}
               columnWrapperStyle={styles.rowWrapper}
@@ -150,6 +176,15 @@ export default function AllCategoriesScreen({ route, navigation }) {
             <FlatList
               data={directProducts}
               keyExtractor={(item) => item.id}
+              initialNumToRender={8}
+              maxToRenderPerBatch={6}
+              windowSize={5}
+              removeClippedSubviews={true}
+              getItemLayout={(data, index) => ({
+                length: 280,
+                offset: 280 * Math.floor(index / 2),
+                index,
+              })}
               numColumns={2}
               contentContainerStyle={styles.rightPadding}
               columnWrapperStyle={styles.rowWrapper}

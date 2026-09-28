@@ -29,20 +29,6 @@ export const fetchStore = createAsyncThunk(
   }
 );
 
-// Fetch delivery partner profile for this user (if any)
-export const fetchDeliveryPartner = createAsyncThunk(
-  'auth/fetchDeliveryPartner',
-  async (userId) => {
-    const { data } = await supabase
-      .from('delivery_partners')
-      .select('*')
-      .eq('user_id', userId)
-      .limit(1)
-      .maybeSingle();
-    return data; // null if no partner profile
-  }
-);
-
 // Fetch service provider profile for this user (if any)
 export const fetchServiceProvider = createAsyncThunk(
   'auth/fetchServiceProvider',
@@ -64,7 +50,6 @@ const authSlice = createSlice({
     user: null,            // auth.users object
     profile: null,         // public.users row
     store: null,           // stores row (for store_owner)
-    deliveryPartner: null, // delivery_partners row
     serviceProvider: null, // service_providers row
     targetRole: null,      // explicit role selection during onboarding
     loading: true,
@@ -81,9 +66,6 @@ const authSlice = createSlice({
     setStore(state, action) {
       state.store = action.payload;
     },
-    setDeliveryPartner(state, action) {
-      state.deliveryPartner = action.payload;
-    },
     setServiceProvider(state, action) {
       state.serviceProvider = action.payload;
     },
@@ -98,7 +80,6 @@ const authSlice = createSlice({
       state.user = null;
       state.profile = null;
       state.store = null;
-      state.deliveryPartner = null;
       state.serviceProvider = null;
       state.targetRole = null;
       state.loading = false;
@@ -116,9 +97,6 @@ const authSlice = createSlice({
       .addCase(fetchStore.fulfilled, (state, action) => {
         state.store = action.payload;
       })
-      .addCase(fetchDeliveryPartner.fulfilled, (state, action) => {
-        state.deliveryPartner = action.payload;
-      })
       .addCase(fetchServiceProvider.fulfilled, (state, action) => {
         state.serviceProvider = action.payload;
       });
@@ -126,7 +104,7 @@ const authSlice = createSlice({
 });
 
 export const {
-  setSession, setProfile, setStore, setDeliveryPartner,
+  setSession, setProfile, setStore,
   setServiceProvider, setTargetRole, setLoading, clearAuth,
 } = authSlice.actions;
 export default authSlice.reducer;

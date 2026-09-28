@@ -3,7 +3,7 @@ import supabase from '../../lib/supabase';
 import { StatusBadge, SectionBadge } from '../../components/shared/StatusBadge';
 import { SkeletonTable, EmptyState } from '../../components/ui/States';
 import Modal from '../../components/ui/Modal';
-import { Store, CheckCircle2, XCircle, Loader2 } from 'lucide-react';
+import { Store, CheckCircle2, XCircle, Loader2, AlertTriangle, MapPin } from 'lucide-react';
 import { format } from 'date-fns';
 
 export default function PendingApprovals() {
@@ -22,6 +22,7 @@ export default function PendingApprovals() {
       .from('stores')
       .select('*, section:sections(name), owner:users(email)')
       .eq('status', 'pending')
+      .eq('is_admin_store', false)
       .order('created_at', { ascending: true });
     setStores(data || []);
     setLoading(false);
@@ -86,6 +87,12 @@ export default function PendingApprovals() {
                     {store.owner_name} • {store.owner_phone} • {store.owner_email || store.owner?.email || 'No email'} • {store.section?.name}
                   </p>
                   <p className="text-xs text-slate-500 mt-0.5">{store.address}</p>
+                  {store.fulfillment_mode === 'self_fulfilled' && (!store.lat || !store.lng) && (
+                    <div className="inline-flex items-center gap-1.5 px-2 py-1 mt-2 rounded-md bg-warning-500/10 border border-warning-500/20 text-[10px] font-medium text-warning-400">
+                      <AlertTriangle size={12} />
+                      No Pickup Pin
+                    </div>
+                  )}
                 </div>
                 <span className="text-xs text-slate-500 shrink-0">
                   {format(new Date(store.created_at), 'dd MMM yyyy')}
@@ -93,8 +100,9 @@ export default function PendingApprovals() {
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     onClick={() => approveStore(store.id)}
-                    disabled={processing}
+                    disabled={processing || (store.fulfillment_mode === 'self_fulfilled' && (!store.lat || !store.lng))}
                     className="btn-success btn-sm"
+                    title={store.fulfillment_mode === 'self_fulfilled' && (!store.lat || !store.lng) ? "Self-fulfilled stores must have a pickup location set before approval" : "Approve Store"}
                   >
                     <CheckCircle2 size={14} /> Approve
                   </button>

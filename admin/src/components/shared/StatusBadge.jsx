@@ -37,6 +37,9 @@ export function StatusBadge({ status }) {
     // Fulfillment mode
     self_fulfilled:   { label: 'Self Fulfilled',     className: 'badge-info' },
     commission_only:  { label: 'Commission Only',    className: 'badge-warning' },
+    // Delivery mode
+    general:          { label: 'General Delivery Partners', className: 'badge-info' },
+    own:              { label: 'Own Delivery Partners',     className: 'badge-warning' },
     // Order source
     owner_stock:      { label: 'Owner Stock',        className: 'badge-info' },
     partner_self:     { label: 'Partner Self',       className: 'badge-success' },

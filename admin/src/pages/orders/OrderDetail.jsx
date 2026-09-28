@@ -3,11 +3,12 @@ import { useParams, Link } from 'react-router-dom';
 import supabase from '../../lib/supabase';
 import { StatusBadge, SectionBadge } from '../../components/shared/StatusBadge';
 import { SkeletonDetailPage } from '../../components/ui/States';
+import LiveDeliveryMap from '../../components/LiveDeliveryMap';
 import {
   ArrowLeft, Package, User, MapPin, CreditCard, Truck,
-  Clock, CheckCircle2, Circle, AlertCircle
+  Clock, CheckCircle2, Circle, AlertCircle, Radio, Loader2, X
 } from 'lucide-react';
-import { format } from 'date-fns';
+import { format, formatDistanceToNow } from 'date-fns';
 
 const STATUS_STEPS = ['pending', 'confirmed', 'processing', 'ready', 'out_for_delivery', 'delivered'];
 
@@ -20,9 +21,48 @@ export default function OrderDetail() {
   const [availablePartners, setAvailablePartners] = useState([]);
   const [loading, setLoading] = useState(true);
   const [assigning, setAssigning] = useState(false);
+  const [visibilityBusy, setVisibilityBusy] = useState(false);
 
   useEffect(() => {
     fetchOrder();
+  }, [id]);
+
+  // ── Realtime subscription scoped to this order ─────────────────
+  useEffect(() => {
+    if (!id) return;
+    let debounceTimer = null;
+    const debouncedRefetch = () => {
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => fetchOrder(), 400);
+    };
+
+    const channel = supabase.channel(`order-detail-${id}`)
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'orders', filter: `id=eq.${id}` },
+        debouncedRefetch
+      )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'delivery_assignments', filter: `order_id=eq.${id}` },
+        debouncedRefetch
+      )
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'delivery_assignments', filter: `order_id=eq.${id}` },
+        debouncedRefetch
+      )
+      .on(
+        'postgres_changes',
+        { event: 'DELETE', schema: 'public', table: 'delivery_assignments', filter: `order_id=eq.${id}` },
+        debouncedRefetch
+      )
+      .subscribe();
+
+    return () => {
+      clearTimeout(debounceTimer);
+      supabase.removeChannel(channel);
+    };
   }, [id]);
 
   async function fetchOrder() {
@@ -35,7 +75,7 @@ export default function OrderDetail() {
             *,
             customer:users!orders_customer_id_fkey(id, name, phone, email, verification_status),
             section:sections(name, theme_color),
-            store:stores(id, name, fulfillment_mode),
+            store:stores(id, name, fulfillment_mode, is_admin_store),
             payments(status, method)
           `)
           .eq('id', id)
@@ -53,17 +93,20 @@ export default function OrderDetail() {
           .from('delivery_assignments')
           .select('*, partner:delivery_partners(name, phone)')
           .eq('order_id', id)
-          .maybeSingle(),
+          .neq('status', 'cancelled')
+          .order('created_at', { ascending: false })
+          .limit(1)
       ]);
 
       setOrder(orderRes.data);
       setItems(itemsRes.data || []);
       setHistory(historyRes.data || []);
-      setDelivery(deliveryRes.data);
+      const activeDelivery = deliveryRes.data?.[0] || null;
+      setDelivery(activeDelivery);
 
       // Fetch available partners if ready and unassigned
-      if (orderRes.data?.status === 'ready' && !deliveryRes.data) {
-        const { data: partners } = await supabase.rpc('available_delivery_partners');
+      if (orderRes.data?.status === 'ready' && !activeDelivery) {
+        const { data: partners } = await supabase.rpc('available_delivery_partners', { p_order_id: id });
         setAvailablePartners(partners || []);
       }
     } catch (err) {
@@ -106,13 +149,76 @@ export default function OrderDetail() {
     }
   }
 
+  async function handleReleasePartner() {
+    if (!confirm('Release this delivery assignment? The order will go back to hidden (None) state.')) return;
+    try {
+      const { error } = await supabase.rpc('release_delivery_assignment', {
+        p_assignment_id: delivery.id,
+        p_reason: 'Released by admin'
+      });
+      if (error) throw error;
+      fetchOrder();
+    } catch (err) {
+      console.error('Failed to release partner:', err);
+      alert('Error releasing partner: ' + err.message);
+    }
+  }
+
+  async function handleSetVisibility(mode) {
+    if (mode === 'open' && !confirm('Open this order to all nearby delivery partners?')) return;
+    setVisibilityBusy(true);
+    try {
+      const { error } = await supabase.rpc('admin_set_order_driver_visibility', {
+        p_order_id: order.id,
+        p_mode: mode
+      });
+      if (error) throw error;
+      fetchOrder();
+    } catch (err) {
+      console.error('Failed to set visibility:', err);
+      alert('Error: ' + err.message);
+    } finally {
+      setVisibilityBusy(false);
+    }
+  }
+
+  // Initialize tab state from the order's driver_visibility
+  const [showPartnerList, setShowPartnerList] = useState(false);
+  const [earningInput, setEarningInput] = useState('');
+  const [savingEarning, setSavingEarning] = useState(false);
+
+  // Sync tab with order data when it loads/changes
+  useEffect(() => {
+    if (order) {
+      setShowPartnerList(order.driver_visibility === 'specific' || order.driver_visibility === 'none');
+      setEarningInput(order.delivery_partner_earning?.toString() || '0');
+    }
+  }, [order?.driver_visibility, order?.delivery_partner_earning]);
+
+  async function handleSetEarning() {
+    setSavingEarning(true);
+    try {
+      const { error } = await supabase.rpc('admin_set_delivery_partner_earning', {
+        p_order_id: order.id,
+        p_earning: parseFloat(earningInput) || 0
+      });
+      if (error) throw error;
+      fetchOrder();
+    } catch (err) {
+      console.error('Failed to update earning:', err);
+      alert('Error: ' + err.message);
+    } finally {
+      setSavingEarning(false);
+    }
+  }
+
   if (loading) return <SkeletonDetailPage />;
   if (!order) return <div className="text-center text-slate-500 py-16">Order not found</div>;
 
   const currentStepIndex = STATUS_STEPS.indexOf(order.status);
   const isCancelled = order.status === 'cancelled';
 
-  const isAdminManaged = !order.store_id || order.store?.fulfillment_mode === 'commission_only';
+  const isAdminManaged = order.store?.is_admin_store || order.store?.fulfillment_mode === 'commission_only';
   let allowedNextStatuses = [];
   if (order.status === 'pending') allowedNextStatuses = ['confirmed', 'cancelled'];
   else if (order.status === 'confirmed') allowedNextStatuses = ['processing', 'cancelled'];
@@ -120,7 +226,7 @@ export default function OrderDetail() {
 
   // Business rule 4.2: Show true fulfilling party vs attributed store
   function getFulfillingParty() {
-    if (!order.store_id) return 'Owner Stock';
+    if (order.store?.is_admin_store) return 'Owner Stock';
     if (order.order_source === 'partner_commission') return 'Owner Stock';
     if (order.order_source === 'partner_self') return order.store?.name;
     return order.store?.name;
@@ -128,6 +234,7 @@ export default function OrderDetail() {
 
   const payment = order.payments?.[0];
   const isAwaitingPayment = order.status === 'pending' && order.payment_method === 'razorpay' && payment?.status !== 'captured';
+  const isOrderOpen = order.driver_visibility === 'open';
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -256,8 +363,8 @@ export default function OrderDetail() {
               <div>
                 <p className="text-xs text-slate-500 mb-1">Attributed Store</p>
                 <p className="text-sm text-slate-600">
-                  {order.store?.name || '—'}
-                  {order.store?.fulfillment_mode && (
+                  {order.store?.is_admin_store ? '—' : (order.store?.name || '—')}
+                  {!order.store?.is_admin_store && order.store?.fulfillment_mode && (
                     <span className="ml-2"><StatusBadge status={order.store.fulfillment_mode} /></span>
                   )}
                 </p>
@@ -395,7 +502,34 @@ export default function OrderDetail() {
             <h3 className="text-sm font-semibold text-slate-700 mb-4 flex items-center gap-2">
               <Truck size={16} /> Delivery
             </h3>
+            
             <div className="space-y-3">
+              {/* Earning Control */}
+              <div className="bg-brand-50 p-3 rounded-lg border border-brand-100 mb-2">
+                <p className="text-xs font-semibold text-brand-700 mb-2">Delivery Partner Earning (₹)</p>
+                <div className="flex gap-2">
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    className="input-field flex-1 !py-1.5 !text-sm"
+                    value={earningInput}
+                    onChange={(e) => setEarningInput(e.target.value)}
+                    disabled={savingEarning || order.status === 'delivered' || order.status === 'cancelled'}
+                  />
+                  <button
+                    onClick={handleSetEarning}
+                    disabled={savingEarning || order.status === 'delivered' || order.status === 'cancelled' || parseFloat(earningInput) === order.delivery_partner_earning}
+                    className="btn-primary py-1.5 px-3 text-sm rounded-lg whitespace-nowrap"
+                  >
+                    {savingEarning ? 'Saving...' : 'Save'}
+                  </button>
+                </div>
+                <p className="text-[10px] text-brand-600/70 mt-1">
+                  Amount the partner earns after successful delivery.
+                </p>
+              </div>
+
               <div>
                 <p className="text-xs text-slate-500">Address</p>
                 <p className="text-sm text-slate-700">{order.delivery_address || '—'}</p>
@@ -417,41 +551,146 @@ export default function OrderDetail() {
                       <p className="text-sm font-mono text-brand-400">{delivery.otp}</p>
                     </div>
                   )}
+                  {delivery.status !== 'delivered' && delivery.status !== 'cancelled' && (
+                    <>
+                      <button 
+                        onClick={handleReleasePartner}
+                        className="btn-ghost btn-sm text-danger-500 mt-2 w-full border border-danger-500/20"
+                      >
+                        Release Assignment
+                      </button>
+
+                      <LiveDeliveryMap 
+                        partnerId={delivery.partner_id}
+                        pickupLat={delivery.pickup_lat}
+                        pickupLng={delivery.pickup_lng}
+                        dropLat={delivery.drop_lat}
+                        dropLng={delivery.drop_lng}
+                      />
+                    </>
+                  )}
                 </>
               )}
               {!delivery && (
                 <>
                   <p className="text-sm text-slate-500">No delivery partner assigned</p>
                   
-                  {order.status === 'ready' && availablePartners.length > 0 && (
-                    <div className="mt-4 pt-4 border-t border-slate-100">
-                      <p className="text-xs font-semibold text-slate-700 mb-3">Available Partners Online</p>
-                      <div className="space-y-2 max-h-60 overflow-y-auto pr-2">
-                        {availablePartners.map(p => (
-                          <div key={p.id} className="p-3 bg-slate-50 rounded-lg border border-slate-200">
-                            <div className="flex justify-between items-start mb-2">
-                              <div>
-                                <p className="text-sm font-medium text-slate-800">{p.name}</p>
-                                <p className="text-xs text-slate-500">{p.phone}</p>
-                              </div>
-                              <MapPin size={14} className="text-success-500" />
+                  {order.status === 'ready' ? (
+                    <div className="space-y-4">
+                      {/* If already open, show confirmed state instead of tabs */}
+                      {isOrderOpen ? (
+                        <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl">
+                          <div className="flex items-center justify-between mb-2">
+                            <div className="flex items-center gap-2">
+                              <Radio size={14} className="text-emerald-600 animate-pulse" />
+                              <span className="text-sm font-semibold text-emerald-700">Open to All Partners</span>
                             </div>
                             <button
-                              onClick={() => handleAssignPartner(p.id)}
-                              disabled={assigning}
-                              className="w-full btn-primary btn-sm py-1.5 mt-1"
+                              onClick={() => handleSetVisibility('none')}
+                              disabled={visibilityBusy}
+                              className="p-1 rounded-md hover:bg-emerald-100 text-emerald-500 hover:text-danger-500 transition-colors"
+                              title="Revoke — hide from partners"
                             >
-                              Assign
+                              {visibilityBusy ? <Loader2 size={14} className="animate-spin" /> : <X size={14} />}
                             </button>
                           </div>
-                        ))}
-                      </div>
+                          <p className="text-xs text-emerald-600">
+                            This order is currently visible to all online partners within range.
+                            {order.store?.delivery_mode === 'own' && ' (Restricted to this store\'s own network.)'}
+                          </p>
+                        </div>
+                      ) : (
+                        <>
+                          {/* Tab picker */}
+                          <div className="flex gap-2 p-1 bg-slate-100 rounded-lg mt-4">
+                            <button
+                              onClick={() => setShowPartnerList(false)}
+                              className={`flex-1 text-xs font-medium py-2 rounded-md transition-colors ${!showPartnerList ? 'bg-white shadow text-brand-600' : 'text-slate-500 hover:text-slate-700'}`}
+                            >
+                              Open to All
+                            </button>
+                            <button
+                              onClick={() => setShowPartnerList(true)}
+                              className={`flex-1 text-xs font-medium py-2 rounded-md transition-colors ${showPartnerList ? 'bg-white shadow text-brand-600' : 'text-slate-500 hover:text-slate-700'}`}
+                            >
+                              Assign Specific
+                            </button>
+                          </div>
+
+                          {!showPartnerList ? (
+                            <div className="p-3 bg-brand-50 border border-brand-100 rounded-lg text-center space-y-3">
+                              <p className="text-sm font-medium text-brand-700">Open to all nearby partners</p>
+                              <p className="text-xs text-brand-600">
+                                Visible to all online partners in range
+                                {order.store?.delivery_mode === 'own' && ' (own network only)'}
+                              </p>
+                              <button
+                                onClick={() => handleSetVisibility('open')}
+                                disabled={visibilityBusy}
+                                className="btn-primary btn-sm w-full"
+                              >
+                                {visibilityBusy ? (
+                                  <span className="flex items-center justify-center gap-2">
+                                    <Loader2 size={14} className="animate-spin" /> Opening…
+                                  </span>
+                                ) : (
+                                  'Confirm — Open to All'
+                                )}
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="border-t border-slate-100 pt-4">
+                              <p className="text-xs font-semibold text-slate-700 mb-3">
+                                {order.store?.fulfillment_mode === 'self_fulfilled' && order.store?.delivery_mode === 'own' 
+                                  ? "Showing this store's own delivery partners" 
+                                  : "Available Partners Online"}
+                              </p>
+                          
+                          {availablePartners.length > 0 ? (
+                            <div className="space-y-2 max-h-60 overflow-y-auto pr-2">
+                            {availablePartners.map(p => (
+                              <div key={p.id} className={`p-3 bg-slate-50 rounded-lg border border-slate-200 ${p.location_sharing_active === false ? 'opacity-60' : ''}`}>
+                                <div className="flex justify-between items-start mb-2">
+                                  <div>
+                                    <p className="text-sm font-medium text-slate-800">{p.name}</p>
+                                    <p className="text-xs text-slate-500">{p.phone}</p>
+                                  </div>
+                                  <div className="flex flex-col items-end">
+                                    <div className="flex items-center gap-1.5">
+                                      <div className={`w-2 h-2 rounded-full ${p.location_sharing_active ? 'bg-success-500' : 'bg-slate-400'}`} />
+                                      <span className="text-xs font-medium text-slate-600">
+                                        {p.location_sharing_active ? (p.distance_km != null ? `${p.distance_km.toFixed(1)} km away` : 'Distance unknown') : 'Offline'}
+                                      </span>
+                                    </div>
+                                    {p.location_sharing_active && p.location_updated_at && (
+                                      <span className="text-[10px] text-slate-400 mt-0.5">
+                                        Updated {formatDistanceToNow(new Date(p.location_updated_at), { addSuffix: true })}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                                <button
+                                  onClick={() => handleAssignPartner(p.id)}
+                                  disabled={assigning}
+                                  className="w-full btn-primary btn-sm py-1.5 mt-1"
+                                >
+                                  Assign
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                          ) : (
+                            <div className="p-3 bg-warning-500/10 border border-warning-500/20 rounded-lg">
+                              <p className="text-xs text-warning-700 font-medium text-center">No verified delivery partners online right now.</p>
+                            </div>
+                          )}
+                            </div>
+                          )}
+                        </>
+                      )}
                     </div>
-                  )}
-                  {order.status === 'ready' && availablePartners.length === 0 && (
-                    <div className="mt-2 p-3 bg-warning-500/10 border border-warning-500/20 rounded-lg">
-                      <p className="text-xs text-warning-700 font-medium text-center">No verified delivery partners online right now.</p>
-                    </div>
+                  ) : (
+                    <p className="text-sm text-slate-500">No delivery partner assigned</p>
                   )}
                 </>
               )}
@@ -462,5 +701,3 @@ export default function OrderDetail() {
     </div>
   );
 }
-
-

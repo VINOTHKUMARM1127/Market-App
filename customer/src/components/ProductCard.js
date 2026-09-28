@@ -4,12 +4,18 @@ import Animated, { FadeInUp, useSharedValue, useAnimatedStyle, withSpring } from
 import ImageWithFallback from './ImageWithFallback';
 import { COLORS, SPACING, RADIUS, FONTS } from '../constants/theme';
 import { Heart, Plus, Star, Truck } from 'lucide-react-native';
-import { useDispatch } from 'react-redux';
-import { addToCart } from '../store/slices/cartSlice';
+import { useDispatch, useSelector } from 'react-redux';
+import { addToCartWithSync } from '../store/slices/cartSlice';
+import { thumbnailUrl } from '../lib/imageUtils';
 
-export default function ProductCard({ product, onPress, themeColor, index = 0, isWishlisted = false, onToggleWishlist }) {
-  const imageUri = product.images?.[0] || null;
+const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = false, onToggleWishlist, skipEntrance = false }) => {
+  const handlePress = React.useCallback(() => {
+    if (onPress) onPress(product);
+  }, [onPress, product]);
+  const rawUri = product.images?.[0] || null;
+  const imageUri = thumbnailUrl(rawUri, 300, 80);
   const dispatch = useDispatch();
+  const { profile } = useSelector((state) => state.auth);
   
   const isOwnerStock = !product.store_id; // Owner stock (Path A) doesn't have a specific partner store_id
   const activeVariants = isOwnerStock ? (product.variants || []).filter(v => v.is_active) : [];
@@ -35,9 +41,9 @@ export default function ProductCard({ product, onPress, themeColor, index = 0, i
   }));
 
   return (
-    <Animated.View style={styles.cardWrapper} entering={FadeInUp.delay(index * 80)}>
+    <Animated.View style={styles.cardWrapper} entering={skipEntrance ? undefined : FadeInUp.delay(Math.min(index, 6) * 60)}>
       <Pressable
-        onPress={onPress}
+        onPress={handlePress}
         onPressIn={() => (scale.value = withSpring(0.96))}
         onPressOut={() => (scale.value = withSpring(1))}
         style={{ flex: 1 }}
@@ -59,6 +65,7 @@ export default function ProductCard({ product, onPress, themeColor, index = 0, i
             <ImageWithFallback
               uri={imageUri}
               style={styles.image}
+              contentFit="contain"
             />
           </View>
           
@@ -100,15 +107,18 @@ export default function ProductCard({ product, onPress, themeColor, index = 0, i
             disabled={!validPrice}
             onPress={() => {
               if (!validPrice) return;
-              dispatch(addToCart({
-                productId: product.id,
-                productName: product.name,
-                unitPrice: currentPriceNum,
-                images: product.images,
-                storeId: product.store_id || null,
-                sectionId: product.section_id || null,
-                variantId: hasVariants ? defaultVariant.id : null,
-                unit: hasVariants ? defaultVariant.label : product.unit,
+              dispatch(addToCartWithSync({
+                userId: profile?.id,
+                item: {
+                  productId: product.id,
+                  productName: product.name,
+                  unitPrice: currentPriceNum,
+                  images: product.images,
+                  storeId: product.store_id || null,
+                  sectionId: product.section_id || null,
+                  variantId: hasVariants ? defaultVariant.id : null,
+                  unit: hasVariants ? defaultVariant.label : product.unit,
+                }
               }));
             }}
           >
@@ -119,7 +129,9 @@ export default function ProductCard({ product, onPress, themeColor, index = 0, i
       </Pressable>
     </Animated.View>
   );
-}
+};
+
+export default React.memo(ProductCard);
 
 const styles = StyleSheet.create({
   cardWrapper: {

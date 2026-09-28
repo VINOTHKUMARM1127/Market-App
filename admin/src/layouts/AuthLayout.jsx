@@ -47,10 +47,10 @@ export default function AuthLayout() {
         {/* Logo / Brand */}
         <div className="text-center mb-10">
           <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-brand-600/20 border border-brand-500/20 mb-5">
-            <span className="text-3xl font-bold text-brand-400">M</span>
+            <span className="text-3xl font-bold text-brand-400">D</span>
           </div>
           <h1 className="text-3xl font-bold text-slate-800 tracking-tight">
-            Maket Admin
+            Doorly Admin
           </h1>
           <p className="text-slate-500 mt-2 text-sm">
             Sign in to manage your marketplace
@@ -83,7 +83,7 @@ export default function AuthLayout() {
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="admin@maket.app"
+                  placeholder="admin@doorly.app"
                   className="input pl-11"
                   required
                   autoFocus

@@ -1,11 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import supabase from '../../lib/supabase';
 import { StatusBadge, SectionBadge } from '../../components/shared/StatusBadge';
 import Pagination from '../../components/ui/Pagination';
 import { SkeletonTable, EmptyState } from '../../components/ui/States';
-import { ShoppingCart, Search, Filter, Eye, ArrowRight } from 'lucide-react';
-import { format } from 'date-fns';
+import { ShoppingCart, Search, Filter, Eye, ArrowRight, Radio, UserCheck, X, Loader2 } from 'lucide-react';
+import { format, formatDistanceToNow } from 'date-fns';
 
 export default function OrderList() {
   const [orders, setOrders] = useState([]);
@@ -18,48 +18,89 @@ export default function OrderList() {
   const [statusFilter, setStatusFilter] = useState('');
   const [sourceFilter, setSourceFilter] = useState('');
   const [sectionFilter, setSectionFilter] = useState('');
+  const [storeFilter, setStoreFilter] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [sections, setSections] = useState([]);
+  const [stores, setStores] = useState([]);
   const [actionRequiredOnly, setActionRequiredOnly] = useState(false);
+
+  // Delivery popover state
+  const [popoverOrderId, setPopoverOrderId] = useState(null);
+  const [popoverPartners, setPopoverPartners] = useState([]);
+  const [popoverLoading, setPopoverLoading] = useState(false);
+  const [rpcBusy, setRpcBusy] = useState(null); // orderId while an RPC is in flight
+  const popoverRef = useRef(null);
 
   useEffect(() => {
     supabase.from('sections').select('id, name').then(({ data }) => setSections(data || []));
+    supabase.from('stores').select('id, name').eq('status', 'approved').neq('is_admin_store', true).then(({ data }) => setStores(data || []));
   }, []);
 
   useEffect(() => {
     fetchOrders();
-  }, [page, statusFilter, sourceFilter, sectionFilter]);
+  }, [page, statusFilter, sourceFilter, sectionFilter, storeFilter]);
+
+  // ── Realtime subscription for live updates ──────────────────────
+  useEffect(() => {
+    let debounceTimer = null;
+    const debouncedRefetch = () => {
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => fetchOrders(), 400);
+    };
+
+    const channel = supabase.channel('orderlist-live')
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'orders' },
+        debouncedRefetch
+      )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'delivery_assignments' },
+        debouncedRefetch
+      )
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'delivery_assignments' },
+        debouncedRefetch
+      )
+      .subscribe();
+
+    return () => {
+      clearTimeout(debounceTimer);
+      supabase.removeChannel(channel);
+    };
+  }, [page, statusFilter, sourceFilter, sectionFilter, storeFilter]);
+
+  // Close popover on click outside
+  useEffect(() => {
+    function handleClick(e) {
+      if (popoverRef.current && !popoverRef.current.contains(e.target)) {
+        setPopoverOrderId(null);
+      }
+    }
+    document.addEventListener('mousedown', handleClick);
+    return () => document.removeEventListener('mousedown', handleClick);
+  }, []);
 
   async function fetchOrders() {
     setLoading(true);
     try {
+      // Always join delivery_assignments to get assignment data for the Delivery column
       let query = supabase
         .from('orders')
         .select(`
           *,
           customer:users!orders_customer_id_fkey(name, phone),
           section:sections(name),
-          store:stores(name, fulfillment_mode),
+          store:stores(name, fulfillment_mode, is_admin_store),
+          delivery_assignments!left(id, status, partner:delivery_partners(name, phone)),
           payments(status, method)
         `, { count: 'exact' })
         .order('created_at', { ascending: false });
 
       if (statusFilter === 'ready_needs_driver') {
         query = query.eq('status', 'ready').is('delivery_assignments.id', null);
-        // We need to alter the select to include delivery_assignments for the filter to work
-        query = supabase
-          .from('orders')
-          .select(`
-            *,
-            customer:users!orders_customer_id_fkey(name, phone),
-            section:sections(name),
-            store:stores(name, fulfillment_mode),
-            delivery_assignments!left(id),
-            payments(status, method)
-          `, { count: 'exact' })
-          .order('created_at', { ascending: false })
-          .eq('status', 'ready')
-          .is('delivery_assignments.id', null);
       } else if (statusFilter === 'awaiting_payment') {
         query = query.eq('status', 'pending').eq('payment_method', 'razorpay');
       } else if (statusFilter) {
@@ -68,9 +109,10 @@ export default function OrderList() {
       
       if (sourceFilter) query = query.eq('order_source', sourceFilter);
       if (sectionFilter) query = query.eq('section_id', sectionFilter);
+      if (storeFilter) query = query.eq('store_id', storeFilter);
 
       if (actionRequiredOnly) {
-        query = query.eq('status', 'confirmed').or('store_id.is.null,order_source.eq.partner_commission');
+        query = query.eq('status', 'confirmed').or('order_source.eq.owner_stock,order_source.eq.partner_commission');
       }
 
       const from = (page - 1) * pageSize;
@@ -90,14 +132,14 @@ export default function OrderList() {
 
   // Determine the fulfilling party display
   function getFulfillingParty(order) {
-    if (!order.store_id) return 'Owner Stock';
+    if (order.store?.is_admin_store) return 'Owner Stock';
     if (order.order_source === 'partner_commission') return 'Owner Stock';
     if (order.order_source === 'partner_self') return order.store?.name || 'Partner Store';
     return order.store?.name || 'Store';
   }
 
   function getAttributedStore(order) {
-    if (!order.store_id) return '—';
+    if (order.store?.is_admin_store) return '—';
     return order.store?.name || order.store_id.slice(0, 8);
   }
 
@@ -115,6 +157,175 @@ export default function OrderList() {
       console.error('Failed to advance order:', err);
       alert('Error: ' + err.message);
     }
+  }
+
+  // ── Delivery column helpers ────────────────────────────────────
+  function getActiveAssignment(order) {
+    if (!order.delivery_assignments) return null;
+    return order.delivery_assignments.find(a => a.status !== 'cancelled' && a.id != null) || null;
+  }
+
+  async function handleSetVisibility(orderId, mode) {
+    setRpcBusy(orderId);
+    try {
+      const { error } = await supabase.rpc('admin_set_order_driver_visibility', {
+        p_order_id: orderId,
+        p_mode: mode
+      });
+      if (error) throw error;
+      fetchOrders();
+    } catch (err) {
+      console.error('Failed to set visibility:', err);
+      alert('Error: ' + err.message);
+    } finally {
+      setRpcBusy(null);
+    }
+  }
+
+  async function handleOpenSpecificPopover(orderId) {
+    setPopoverOrderId(orderId);
+    setPopoverLoading(true);
+    try {
+      const { data, error } = await supabase.rpc('available_delivery_partners', { p_order_id: orderId });
+      if (error) throw error;
+      setPopoverPartners(data || []);
+    } catch (err) {
+      console.error('Failed to fetch partners:', err);
+      setPopoverPartners([]);
+    } finally {
+      setPopoverLoading(false);
+    }
+  }
+
+  async function handleAssignPartner(orderId, partnerId) {
+    if (!confirm('Assign this order to the selected delivery partner?')) return;
+    setRpcBusy(orderId);
+    try {
+      const { error } = await supabase.rpc('assign_delivery_partner', {
+        p_order_id: orderId,
+        p_partner_id: partnerId
+      });
+      if (error) throw error;
+      setPopoverOrderId(null);
+      fetchOrders();
+    } catch (err) {
+      console.error('Failed to assign partner:', err);
+      alert('Error: ' + err.message);
+    } finally {
+      setRpcBusy(null);
+    }
+  }
+
+  // ── Render the delivery cell for a given order ─────────────────
+  function renderDeliveryCell(order) {
+    if (order.status !== 'ready') return <span className="text-slate-400">—</span>;
+
+    const activeAssignment = getActiveAssignment(order);
+    if (activeAssignment) {
+      // Shouldn't normally happen for status=ready, but be safe
+      return (
+        <span className="text-xs text-slate-600">
+          {activeAssignment.partner?.name || 'Assigned'}
+        </span>
+      );
+    }
+
+    const busy = rpcBusy === order.id;
+
+    if (order.driver_visibility === 'open') {
+      return (
+        <div className="flex items-center gap-1.5">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200">
+            <Radio size={10} className="animate-pulse" />
+            Open
+          </span>
+          <button
+            onClick={() => handleSetVisibility(order.id, 'none')}
+            disabled={busy}
+            className="p-0.5 rounded hover:bg-slate-100 text-slate-400 hover:text-danger-500 transition-colors"
+            title="Revoke — hide from partners"
+          >
+            <X size={13} />
+          </button>
+        </div>
+      );
+    }
+
+    // driver_visibility === 'none' (default)
+    return (
+      <div className="relative flex items-center gap-1">
+        <button
+          onClick={() => {
+            if (confirm('Open this order to all nearby delivery partners?')) {
+              handleSetVisibility(order.id, 'open');
+            }
+          }}
+          disabled={busy}
+          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md bg-brand-50 text-brand-600 border border-brand-200 hover:bg-brand-100 transition-colors disabled:opacity-50"
+          title="Broadcast to all nearby partners"
+        >
+          {busy ? <Loader2 size={11} className="animate-spin" /> : <Radio size={11} />}
+          All
+        </button>
+        <button
+          onClick={() => handleOpenSpecificPopover(order.id)}
+          disabled={busy}
+          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md bg-slate-50 text-slate-600 border border-slate-200 hover:bg-slate-100 transition-colors disabled:opacity-50"
+          title="Assign a specific partner"
+        >
+          <UserCheck size={11} />
+          Specific
+        </button>
+
+        {/* Inline partner popover */}
+        {popoverOrderId === order.id && (
+          <div
+            ref={popoverRef}
+            className="absolute top-full left-0 mt-1 z-50 w-72 bg-white rounded-xl shadow-xl border border-slate-200 p-3 animate-fade-in"
+          >
+            <div className="flex items-center justify-between mb-2">
+              <p className="text-xs font-semibold text-slate-700">Select Partner</p>
+              <button onClick={() => setPopoverOrderId(null)} className="text-slate-400 hover:text-slate-600">
+                <X size={14} />
+              </button>
+            </div>
+            {popoverLoading ? (
+              <div className="flex items-center justify-center py-6">
+                <Loader2 size={18} className="animate-spin text-brand-500" />
+              </div>
+            ) : popoverPartners.length === 0 ? (
+              <p className="text-xs text-warning-600 text-center py-4">No partners available</p>
+            ) : (
+              <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+                {popoverPartners.map(p => (
+                  <button
+                    key={p.id}
+                    onClick={() => handleAssignPartner(order.id, p.id)}
+                    disabled={rpcBusy === order.id}
+                    className="w-full text-left p-2 rounded-lg hover:bg-brand-50 border border-transparent hover:border-brand-200 transition-all group"
+                  >
+                    <div className="flex justify-between items-start">
+                      <div>
+                        <p className="text-sm font-medium text-slate-800 group-hover:text-brand-700">{p.name}</p>
+                        <p className="text-[11px] text-slate-500">{p.phone}</p>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <div className={`w-1.5 h-1.5 rounded-full ${p.location_sharing_active ? 'bg-success-500' : 'bg-slate-400'}`} />
+                        <span className="text-[10px] text-slate-500">
+                          {p.location_sharing_active
+                            ? (p.distance_km != null ? `${p.distance_km.toFixed(1)} km` : '—')
+                            : 'Offline'}
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
   }
 
   return (
@@ -190,13 +401,23 @@ export default function OrderList() {
               <option key={s.id} value={s.id}>{s.name}</option>
             ))}
           </select>
+          <select
+            value={storeFilter}
+            onChange={(e) => { setStoreFilter(e.target.value); setPage(1); }}
+            className="select min-w-[140px]"
+          >
+            <option value="">All Stores</option>
+            {stores.map((s) => (
+              <option key={s.id} value={s.id}>{s.name}</option>
+            ))}
+          </select>
         </div>
       </div>
 
       {/* Table */}
       <div className="glass-card overflow-hidden">
         {loading ? (
-          <SkeletonTable columns={11} rows={5} />
+          <SkeletonTable columns={12} rows={5} />
         ) : orders.length === 0 ? (
           <EmptyState
             icon={ShoppingCart}
@@ -216,6 +437,7 @@ export default function OrderList() {
                     <th>Fulfilling Party</th>
                     <th>Attributed Store</th>
                     <th>Status</th>
+                    <th>Delivery</th>
                     <th>Payment</th>
                     <th>Total</th>
                     <th>Date</th>
@@ -224,7 +446,7 @@ export default function OrderList() {
                 </thead>
                 <tbody>
                   {orders.map((order) => {
-                    const isActionRequired = (order.status === 'pending' || order.status === 'confirmed') && (!order.store_id || order.order_source === 'partner_commission');
+                    const isActionRequired = (order.status === 'pending' || order.status === 'confirmed') && (order.order_source === 'owner_stock' || order.order_source === 'partner_commission');
                     
                     return (
                     <tr key={order.id} className={isActionRequired ? "bg-brand-50/50" : ""}>
@@ -255,6 +477,7 @@ export default function OrderList() {
                         <span className="text-sm text-slate-500">{getAttributedStore(order)}</span>
                       </td>
                       <td><StatusBadge status={order.status} /></td>
+                      <td>{renderDeliveryCell(order)}</td>
                       <td>
                         {order.payment_method === 'cod' ? (
                           <StatusBadge status="cod" />
@@ -311,5 +534,3 @@ export default function OrderList() {
     </div>
   );
 }
-
-

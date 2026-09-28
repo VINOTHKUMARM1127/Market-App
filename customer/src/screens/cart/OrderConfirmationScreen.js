@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, BackHandler, ScrollView, ActivityIndicator } from 'react-native';
 import { useSelector } from 'react-redux';
+import { CommonActions } from '@react-navigation/native';
 import { selectActiveColor } from '../../store/slices/themeSlice';
 import LottieView from 'lottie-react-native';
 import supabase from '../../lib/supabase';
@@ -16,9 +17,18 @@ export default function OrderConfirmationScreen({ route, navigation }) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
 
+  const resetToHome = useCallback(() => {
+    navigation.dispatch(
+      CommonActions.reset({
+        index: 0,
+        routes: [{ name: 'HomeTab', state: { routes: [{ name: 'Home' }] } }],
+      })
+    );
+  }, [navigation]);
+
   useEffect(() => {
     const backHandler = BackHandler.addEventListener('hardwareBackPress', () => {
-      navigation.navigate('Home');
+      resetToHome();
       return true;
     });
 
@@ -157,7 +167,7 @@ export default function OrderConfirmationScreen({ route, navigation }) {
 
         <TouchableOpacity
           style={styles.homeBtn}
-          onPress={() => navigation.navigate('Home')}
+          onPress={resetToHome}
           activeOpacity={0.7}
         >
           <Text style={[styles.homeText, { color: activeColor }]}>Back to Home</Text>

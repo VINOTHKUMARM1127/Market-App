@@ -126,7 +126,7 @@ export default function ProfileScreen({ navigation }) {
 
         <TouchableOpacity 
           style={styles.menuItem}
-          onPress={() => Alert.alert('Support', 'Contact admin at support@maket.com')}
+          onPress={() => Alert.alert('Support', 'Contact admin at support@doorly.app')}
           activeOpacity={0.7}
         >
           <Text style={styles.menuText}>Help & Support</Text>

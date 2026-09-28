@@ -16,7 +16,7 @@ export default function StoreListScreen({ route, navigation }) {
     async function fetch() {
       let q = supabase.from('stores').select('*, section:sections(name, theme_color)').eq('status', 'approved');
       if (sectionId) q = q.eq('section_id', sectionId);
-      const { data } = await q.order('name');
+      const { data } = await q.order('name').limit(50);
       setStores(data || []);
       setLoading(false);
     }

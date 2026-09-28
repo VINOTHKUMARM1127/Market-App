@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, FlatList, StyleSheet, ActivityIndicator } from 'react-native';
-import { useSelector } from 'react-redux';
-import { Store, Package } from 'lucide-react-native';
+import { View, Text, FlatList, StyleSheet, ActivityIndicator, TouchableOpacity } from 'react-native';
+import { useDispatch, useSelector } from 'react-redux';
+import { Store, Package, LogOut } from 'lucide-react-native';
 import supabase from '../../lib/supabase';
 import { selectActiveColor } from '../../store/slices/themeSlice';
+import { selectStore, resetToAdminStore } from '../../store/slices/storeContextSlice';
+import { fetchCatalogProducts } from '../../lib/productHelpers';
 import ProductCard from '../../components/ProductCard';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
@@ -13,37 +15,34 @@ import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
  */
 export default function StoreDetailScreen({ route, navigation }) {
   const { storeId, name, sectionId } = route.params;
+  const dispatch = useDispatch();
   const activeColor = useSelector(selectActiveColor);
   const [store, setStore] = useState(null);
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    // Set the active store in Redux when viewing this store
+    dispatch(selectStore({ id: storeId, name, sectionId }));
+
     async function fetch() {
-      const [storeRes, prodRes] = await Promise.all([
-        supabase.from('stores').select('*').eq('id', storeId).single(),
-        supabase.from('store_products')
-          .select('*, product:products(id, name, images, unit, description)')
-          .eq('store_id', storeId)
-          .eq('is_available', true),
-      ]);
-      setStore(storeRes.data);
-      // Map store_products to product-like shape with price from store_products
-      const mapped = (prodRes.data || []).map((sp) => ({
-        id: sp.product?.id,
-        name: sp.product?.name,
-        images: sp.product?.images,
-        unit: sp.product?.unit,
-        description: sp.product?.description,
-        price: sp.price, // store-specific price
-        mrp: sp.mrp,
-        storeProductId: sp.id,
-      }));
-      setProducts(mapped);
+      const { data: storeData } = await supabase.from('stores').select('*').eq('id', storeId).single();
+      setStore(storeData);
+
+      const prods = await fetchCatalogProducts({
+        storeContext: { id: storeId, name, sectionId, isAdminStore: false },
+        sectionId: sectionId
+      });
+      setProducts(prods);
       setLoading(false);
     }
     fetch();
-  }, [storeId]);
+  }, [storeId, name, sectionId, dispatch]);
+
+  const handleExitStore = () => {
+    dispatch(resetToAdminStore());
+    navigation.navigate('Home');
+  };
 
   if (loading) return <View style={styles.center}><ActivityIndicator size="large" color={activeColor} /></View>;
 
@@ -63,6 +62,10 @@ export default function StoreDetailScreen({ route, navigation }) {
               )}
             </View>
           </View>
+          <TouchableOpacity style={styles.exitButton} onPress={handleExitStore}>
+            <LogOut size={16} color={COLORS.danger} style={{ marginRight: 6 }} />
+            <Text style={styles.exitText}>Exit Store</Text>
+          </TouchableOpacity>
         </View>
       )}
 
@@ -79,8 +82,6 @@ export default function StoreDetailScreen({ route, navigation }) {
             onPress={() => navigation.navigate('ProductDetail', {
               product: item,
               sectionId,
-              storeId, // Path B — specific store
-              storeName: name,
             })}
           />
         )}
@@ -106,5 +107,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   modeText: { ...FONTS.small, fontWeight: '600' },
+  exitButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: SPACING.sm,
+    paddingHorizontal: SPACING.md,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.surfaceLight,
+    alignSelf: 'flex-start',
+    marginTop: SPACING.xs,
+  },
+  exitText: { ...FONTS.medium, color: COLORS.danger, fontSize: 13 },
   empty: { ...FONTS.caption, textAlign: 'center', padding: SPACING.xxl },
 });

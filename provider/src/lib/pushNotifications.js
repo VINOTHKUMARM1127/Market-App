@@ -1,18 +1,28 @@
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
-import Constants from 'expo-constants';
+import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { Platform } from 'react-native';
 import supabase from './supabase';
 
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowAlert: true,
-    shouldPlaySound: true,
-    shouldSetBadge: true,
-  }),
-});
+const isExpoGo = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
+
+if (Platform.OS !== 'web' && !isExpoGo) {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldShowAlert: true,
+      shouldPlaySound: true,
+      shouldSetBadge: true,
+    }),
+  });
+}
 
 export async function registerForPushNotificationsAsync(userId) {
+  if (Platform.OS === 'web') return null;
+  if (isExpoGo) {
+    console.log('Push notifications are unavailable in Expo Go. Use a dev build to test them.');
+    return null;
+  }
+
   let token;
 
   if (Platform.OS === 'android') {
@@ -66,13 +76,36 @@ export async function registerForPushNotificationsAsync(userId) {
 }
 
 export function setupNotificationListeners(navigationRef) {
+  if (isExpoGo) {
+    console.log('Notification listeners unavailable in Expo Go. Use a dev build to test them.');
+    return () => {};
+  }
+
   const notificationListener = Notifications.addNotificationReceivedListener(notification => {
     console.log('Notification received in foreground:', notification);
   });
 
   const responseListener = Notifications.addNotificationResponseReceivedListener(response => {
     console.log('Notification clicked:', response);
-    // Add deep linking logic here if needed based on response.notification.request.content.data
+
+    const data = response.notification?.request?.content?.data;
+    if (!data || !navigationRef?.current) return;
+
+    const notificationType = data.type;
+
+    // Notification payload shape (from notify_user + send-push-notification edge function):
+    //   data: { type: 'delivery_assigned', order_id: '...', notificationId: '...' }
+    //   data: { type: 'new_order_available', order_id: '...', notificationId: '...' }
+    //   data: { type: 'general', ... }
+
+    try {
+      if (notificationType === 'product_request_approved' || notificationType === 'product_request_rejected') {
+        navigationRef.current.navigate('InventoryTab', { screen: 'MyProductRequests' });
+      }
+      // For other notification types (general, etc.), just open the app (no specific navigation)
+    } catch (err) {
+      console.warn('Notification deep link navigation failed:', err);
+    }
   });
 
   return () => {
@@ -80,3 +113,4 @@ export function setupNotificationListeners(navigationRef) {
     Notifications.removeNotificationSubscription(responseListener);
   };
 }
+

@@ -4,7 +4,7 @@ import {
   KeyboardAvoidingView, Platform, Alert, ActivityIndicator, ScrollView,
 } from 'react-native';
 import AnimatedPressable from '../../components/AnimatedPressable';
-import { Store, Bike, ArrowLeft } from '../../constants/icons';
+import { Store } from '../../constants/icons';
 import supabase from '../../lib/supabase';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
@@ -77,11 +77,7 @@ export default function LoginScreen({ route, navigation }) {
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <View style={styles.header}>
           <View style={styles.iconContainer}>
-            {role === 'store_owner' ? (
-              <Store color={COLORS.brand} size={50} strokeWidth={2.5} />
-            ) : (
-              <Bike color={COLORS.info} size={50} strokeWidth={2.5} />
-            )}
+            <Store color={COLORS.brand} size={50} strokeWidth={2.5} />
           </View>
           <Text style={styles.title}>{roleLabel}</Text>
           <Text style={styles.subtitle}>Enter your email to continue</Text>
@@ -112,14 +108,7 @@ export default function LoginScreen({ route, navigation }) {
             )}
           </AnimatedPressable>
 
-          <TouchableOpacity
-            onPress={() => navigation.goBack()}
-            style={styles.backLink}
-            activeOpacity={0.7}
-          >
-            <ArrowLeft color={COLORS.brand} size={16} />
-            <Text style={styles.backText}>Choose a different role</Text>
-          </TouchableOpacity>
+
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -169,6 +158,4 @@ const styles = StyleSheet.create({
     color: COLORS.black,
     fontSize: 15,
   },
-  backLink: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: SPACING.xs, marginTop: SPACING.lg },
-  backText: { ...FONTS.caption, color: COLORS.brand, fontSize: 13 },
 });

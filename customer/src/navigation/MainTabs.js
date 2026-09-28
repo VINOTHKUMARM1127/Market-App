@@ -75,6 +75,9 @@ export default function MainTabs() {
         name="HomeTab"
         component={HomeStack}
         options={{ tabBarLabel: 'Home' }}
+        listeners={({ navigation }) => ({
+          tabPress: () => navigation.navigate('HomeTab', { screen: 'Home' }),
+        })}
       />
       <Tab.Screen
         name="CategoriesTab"
@@ -88,6 +91,9 @@ export default function MainTabs() {
           tabBarLabel: 'Cart',
           tabBarBadge: cartCount > 0 ? cartCount : undefined,
         }}
+        listeners={({ navigation }) => ({
+          tabPress: () => navigation.navigate('CartTab', { screen: 'Cart' }),
+        })}
       />
       <Tab.Screen
         name="OrdersTab"
@@ -95,6 +101,9 @@ export default function MainTabs() {
         options={{
           tabBarLabel: 'Orders',
         }}
+        listeners={({ navigation }) => ({
+          tabPress: () => navigation.navigate('OrdersTab', { screen: 'Orders' }),
+        })}
       />
       <Tab.Screen
         name="ProfileTab"

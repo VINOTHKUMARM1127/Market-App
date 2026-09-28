@@ -1,12 +1,12 @@
 // Base theme tokens — overridden at runtime by section.theme_color from the DB
 export const COLORS = {
   // Surface / background
-  bg: '#faf8ff',
+  bg: '#f7faf8',
   surface: '#ffffff',
-  surfaceLight: '#f2f3ff', // surface-container-low
-  surfaceLighter: '#eaedff', // surface-container
-  surfaceDim: '#d2d9f4',
-  surfaceBright: '#faf8ff',
+  surfaceLight: '#f0f5f2', // surface-container-low
+  surfaceLighter: '#e8efe9', // surface-container
+  surfaceDim: '#d0dbd2',
+  surfaceBright: '#f7faf8',
 
   // Text
   textPrimary: '#131b2e', // on-surface
@@ -19,8 +19,8 @@ export const COLORS = {
   brandDark: '#004b1e', // on-primary-container
   
   // Inverse
-  inverseSurface: '#283044',
-  inverseOnSurface: '#eef0ff',
+  inverseSurface: '#1a2e1f',
+  inverseOnSurface: '#eef5f0',
   inversePrimary: '#4ae176',
 
   // Status
@@ -31,7 +31,7 @@ export const COLORS = {
 
   // Borders
   border: '#bccbb9', // outline-variant
-  borderLight: '#e2e7ff', // surface-container-high
+  borderLight: '#e0e8e2', // surface-container-high
   borderDark: '#6d7b6c', // outline
 
   // Overlay

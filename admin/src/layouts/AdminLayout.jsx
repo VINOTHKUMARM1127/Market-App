@@ -66,6 +66,8 @@ const NAV_SECTIONS = [
       { to: '/telecalling', label: 'Telecalling Staff', icon: Phone, roles: ['super_admin'] },
       { to: '/telecalling/call-logs', label: 'Call Logs', icon: Phone, roles: ['super_admin', 'telecalling'] },
       { to: '/settings', label: 'Settings', icon: Settings, roles: ['super_admin'] },
+      { to: '/settings/admin-store-location', label: 'Admin Store Location', icon: MapPin, roles: ['super_admin'] },
+      { to: '/settings/warehouse', label: 'Warehouse Location', icon: MapPin, roles: ['super_admin'] },
       { to: '/settings/form-fields', label: 'Form Fields', icon: FileText, roles: ['super_admin'] },
       { to: '/settings/themes', label: 'Theme Settings', icon: Settings, roles: ['super_admin'] },
     ],
@@ -129,9 +131,9 @@ export default function AdminLayout() {
           {!sidebarCollapsed && (
             <div className="flex items-center gap-3 animate-fade-in">
               <div className="w-8 h-8 rounded-lg bg-brand-600/20 border border-brand-500/20 flex items-center justify-center">
-                <span className="text-sm font-bold text-brand-400">M</span>
+                <span className="text-sm font-bold text-brand-400">D</span>
               </div>
-              <span className="text-base font-semibold text-slate-800 tracking-tight">Maket</span>
+              <span className="text-base font-semibold text-slate-800 tracking-tight">Doorly</span>
             </div>
           )}
           <button
@@ -277,6 +279,8 @@ function getPageTitle(pathname) {
     '/telecalling': 'Telecalling Staff',
     '/telecalling/call-logs': 'Call Logs',
     '/settings': 'Settings',
+    '/settings/admin-store-location': 'Admin Store Location',
+    '/settings/warehouse': 'Warehouse Location',
     '/settings/form-fields': 'Form Field Config',
     '/settings/themes': 'Theme Settings',
     '/reports/revenue': 'Revenue Report',

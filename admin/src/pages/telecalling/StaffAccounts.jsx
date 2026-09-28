@@ -43,19 +43,18 @@ export default function StaffAccounts() {
     e.preventDefault();
     setSaving(true);
     try {
-      // Create auth user via Supabase (note: requires service role for admin user creation; using signUp as fallback)
-      const { data: authData, error: authErr } = await supabase.auth.signUp({
-        email: form.email,
-        password: form.password,
-        options: { data: { name: form.name, role: 'telecalling' } },
+      const { data, error } = await supabase.functions.invoke('create-staff-account', {
+        body: {
+          email: form.email,
+          password: form.password,
+          name: form.name,
+          role: 'telecalling',
+          selectedCategories: form.selectedCategories,
+        },
       });
-      if (authErr) throw authErr;
 
-      // Wait for trigger to create users row, then assign categories
-      if (authData.user && form.selectedCategories.length > 0) {
-        const rows = form.selectedCategories.map((catId) => ({ user_id: authData.user.id, category_id: catId }));
-        await supabase.from('telecalling_access').insert(rows);
-      }
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
 
       // TODO: Send credentials email via Resend Edge Function
       setShowModal(false);

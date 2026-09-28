@@ -13,8 +13,6 @@ export default function OrderDetailScreen({ route, navigation }) {
   const { store } = useSelector((state) => state.auth);
   const { order } = route.params;
   const [loading, setLoading] = useState(false);
-  const [availablePartners, setAvailablePartners] = useState([]);
-  const [assigning, setAssigning] = useState(false);
 
   const isCommissionOnly = store?.fulfillment_mode === 'commission_only';
   
@@ -39,20 +37,6 @@ export default function OrderDetailScreen({ route, navigation }) {
   }
   // out_for_delivery and delivered are handled by the delivery app
 
-  useEffect(() => {
-    if (order.status === 'ready' && !isCommissionOnly) {
-      fetchAvailablePartners();
-    }
-  }, [order.status, isCommissionOnly]);
-
-  async function fetchAvailablePartners() {
-    try {
-      const { data } = await supabase.rpc('available_delivery_partners');
-      setAvailablePartners(data || []);
-    } catch (err) {
-      console.warn('Failed to fetch available partners', err);
-    }
-  }
 
   async function handleStatusUpdate(newStatus) {
     if (isCommissionOnly) {
@@ -89,38 +73,6 @@ export default function OrderDetailScreen({ route, navigation }) {
     );
   }
 
-  async function handleAssignPartner(partnerId) {
-    if (isCommissionOnly) return;
-
-    Alert.alert(
-      'Assign Delivery Partner',
-      'Are you sure you want to assign this order to the selected partner?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { 
-          text: 'Confirm', 
-          onPress: async () => {
-            setAssigning(true);
-            try {
-              const { error } = await supabase.rpc('assign_delivery_partner', {
-                p_order_id: order.id,
-                p_partner_id: partnerId
-              });
-              if (error) throw error;
-              
-              Alert.alert('Success', 'Delivery partner assigned successfully.');
-              dispatch(fetchOrders({ storeId: store.id }));
-              navigation.goBack();
-            } catch (err) {
-              Alert.alert('Error', err.message);
-            } finally {
-              setAssigning(false);
-            }
-          } 
-        }
-      ]
-    );
-  }
 
   return (
     <View style={styles.container}>
@@ -226,29 +178,12 @@ export default function OrderDetailScreen({ route, navigation }) {
           </View>
         </View>
 
-        {order.status === 'ready' && !isCommissionOnly && (
+        {order.status === 'ready' && (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Assign Delivery Partner</Text>
-            <View style={styles.partnersList}>
-              {availablePartners.length === 0 ? (
-                <Text style={styles.noPartnersText}>No verified delivery partners are currently online.</Text>
-              ) : (
-                availablePartners.map(p => (
-                  <View key={p.id} style={styles.partnerCard}>
-                    <View style={styles.partnerInfo}>
-                      <Text style={styles.partnerName}>{p.name}</Text>
-                      <Text style={styles.partnerPhone}>{p.phone}</Text>
-                    </View>
-                    <AnimatedPressable 
-                      style={[styles.assignBtn, assigning && { opacity: 0.5 }]} 
-                      onPress={() => handleAssignPartner(p.id)}
-                      disabled={assigning}
-                    >
-                      <Text style={styles.assignBtnText}>Assign</Text>
-                    </AnimatedPressable>
-                  </View>
-                ))
-              )}
+            <View style={styles.adminInfoCard}>
+              <Clock size={24} color={COLORS.brand} style={{ marginBottom: SPACING.sm }} />
+              <Text style={styles.sectionTitle}>Ready for Pickup</Text>
+              <Text style={styles.adminInfoText}>Order is ready. Delivery will be assigned by admin shortly.</Text>
             </View>
           </View>
         )}
@@ -324,26 +259,14 @@ const styles = StyleSheet.create({
   },
   actionButton: { paddingVertical: 14, borderRadius: RADIUS.md, alignItems: 'center' },
   actionButtonText: { ...FONTS.bold, color: COLORS.black, fontSize: 15 },
-  partnersList: { gap: SPACING.md },
-  partnerCard: {
+  adminInfoCard: {
     backgroundColor: COLORS.surfaceLight,
     borderRadius: RADIUS.md,
-    padding: SPACING.md,
+    padding: SPACING.xl,
     borderWidth: 1,
     borderColor: COLORS.border,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  partnerInfo: { flex: 1 },
-  partnerName: { ...FONTS.medium, color: COLORS.textPrimary, fontSize: 15, marginBottom: 2 },
-  partnerPhone: { ...FONTS.regular, color: COLORS.textSecondary, fontSize: 13 },
-  assignBtn: {
-    backgroundColor: COLORS.brand,
-    paddingHorizontal: SPACING.lg,
-    paddingVertical: SPACING.sm,
-    borderRadius: RADIUS.sm,
-  },
-  assignBtnText: { ...FONTS.medium, color: COLORS.black, fontSize: 13 },
-  noPartnersText: { ...FONTS.regular, color: COLORS.warning, fontStyle: 'italic', padding: SPACING.md, backgroundColor: COLORS.warning + '10', borderRadius: RADIUS.sm },
+  adminInfoText: { ...FONTS.regular, color: COLORS.textSecondary, textAlign: 'center', fontSize: 14 },
 });

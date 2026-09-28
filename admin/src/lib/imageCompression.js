@@ -13,6 +13,9 @@ const TARGET_MAX_BYTES = 200 * 1024;   // aim to land at/under ~200KB
 const MIN_QUALITY = 0.5;               // floor — below this, artifacts get ugly
 const SKIP_BELOW_BYTES = 100 * 1024;   // already small enough, leave it alone
 
+const THUMB_MAX_DIMENSION = 400;       // px, longest side
+const THUMB_TARGET_MAX_BYTES = 50 * 1024; // ~50KB target
+
 function loadImage(file) {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -112,4 +115,23 @@ export async function compressImage(file, opts = {}) {
 /** Compress a list/array-like of files (e.g. a multi-file <input>). */
 export async function compressImages(files, opts = {}) {
   return Promise.all(Array.from(files).map((f) => compressImage(f, opts)));
+}
+
+/**
+ * Compresses an image into both a full-size version and a smaller thumbnail.
+ * Returns an object containing both File objects.
+ */
+export async function compressImageWithThumb(file, opts = {}) {
+  const full = await compressImage(file, opts);
+  const thumb = await compressImage(file, {
+    maxDimension: THUMB_MAX_DIMENSION,
+    targetMaxBytes: THUMB_TARGET_MAX_BYTES,
+    skipBelowBytes: THUMB_TARGET_MAX_BYTES / 2, // only skip if already tiny
+  });
+  return { full, thumb };
+}
+
+/** Compress a list of files into an array of { full, thumb } objects. */
+export async function compressImagesWithThumbs(files, opts = {}) {
+  return Promise.all(Array.from(files).map((f) => compressImageWithThumb(f, opts)));
 }

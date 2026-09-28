@@ -1,17 +1,30 @@
-import React, { useEffect, useState } from 'react';
-import { View, Text, FlatList, StyleSheet, ActivityIndicator } from 'react-native';
-import { useSelector } from 'react-redux';
+import React, { useEffect, useState, useRef, useCallback } from 'react';
+import { View, Text, FlatList, StyleSheet, ActivityIndicator, Dimensions } from 'react-native';
+import { useSelector, useDispatch } from 'react-redux';
 import supabase from '../../lib/supabase';
 import { selectActiveColor } from '../../store/slices/themeSlice';
+import { selectActiveStore } from '../../store/slices/storeContextSlice';
+import { selectWishlistIds, selectWishlistIdSet, toggleWishlist } from '../../store/slices/wishlistSlice';
 import ProductCard from '../../components/ProductCard';
+import ProductGridSkeleton from '../../components/ProductGridSkeleton';
 import SortFilterBar from '../../components/SortFilterBar';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
-import { fetchHouseStockProducts, mergeWithStoreProducts } from '../../lib/productHelpers';
+import { fetchCatalogProducts, sortByIdOrder } from '../../lib/productHelpers';
+
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const GRID_PADDING = SPACING.lg;
+const CARD_GAP = SPACING.sm;
+const NUM_COLUMNS = 2;
+const CARD_WIDTH = (SCREEN_WIDTH - GRID_PADDING * 2 - CARD_GAP * (NUM_COLUMNS - 1)) / NUM_COLUMNS;
 
 export default function ProductListScreen({ route, navigation }) {
   const { title, source, sectionId } = route.params;
+  const dispatch = useDispatch();
   const activeColor = useSelector(selectActiveColor);
-  const { profile } = useSelector((state) => state.auth);
+  const activeStore = useSelector(selectActiveStore);
+  const { profile, user } = useSelector((state) => state.auth);
+  const userId = user?.id || profile?.id;
+  const wishlistIdSet = useSelector(selectWishlistIdSet);
 
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -22,20 +35,16 @@ export default function ProductListScreen({ route, navigation }) {
   const [sortBy, setSortBy] = useState('relevance');
   const PAGE_SIZE = 20;
 
-  // Placeholder for Wishlist functionality (Phase 4)
-  const [wishlistIds, setWishlistIds] = useState(new Set());
+  const recIdsRef = useRef([]);
+  const requestIdRef = useRef(0);
   
   useEffect(() => {
+    requestIdRef.current++;
     fetchProducts(0, true);
-    if (profile?.id) {
-      supabase.from('wishlists').select('product_id').eq('customer_id', profile.id)
-        .then(({ data }) => {
-          if (data) setWishlistIds(new Set(data.map(d => d.product_id)));
-        });
-    }
-  }, [source, sectionId, profile?.id, sortBy]);
+  }, [source, sectionId, userId, sortBy]);
 
   const fetchProducts = async (pageIndex = 0, isInitial = false) => {
+    const currentRequestId = requestIdRef.current;
     if (!hasMore && !isInitial) return;
     
     if (isInitial) {
@@ -59,97 +68,28 @@ export default function ProductListScreen({ route, navigation }) {
           
         const popIds = (popData || []).map(r => r.product_id);
         if (popIds.length > 0) {
-          const { data: popFull } = await supabase
-            .from('store_products')
-            .select('*, product:products!inner(*, variants:product_variants(*))')
-            .in('product_id', popIds)
-            .eq('is_available', true);
-            
-          data = (popFull || []).map(sp => ({
-            ...sp.product,
-            store_id: sp.store_id,
-            price: sp.price,
-            mrp: sp.mrp,
-            is_available: sp.is_available,
-          }));
-          
-          const houseProducts = await fetchHouseStockProducts({ productIds: popIds, from, to });
-          data = mergeWithStoreProducts(data, houseProducts);
+          data = await fetchCatalogProducts({ storeContext: activeStore, productIds: popIds }).then(p => sortByIdOrder(p, popIds));
         }
       } else if (source === 'recommended') {
-        if (profile?.id) {
-          const { data: recData } = await supabase
-            .rpc('get_recommendations', { p_customer_id: profile.id, p_section_id: sectionId });
-            
-          // RPC doesn't support .range directly in PostgREST unless returning a table we can filter, 
-          // but we can slice the results in memory since recommendations are usually bounded.
-          const recIds = (recData || []).slice(from, from + PAGE_SIZE).map(r => r.product_id);
+        if (userId) {
+          if (pageIndex === 0) {
+            const { data: recData } = await supabase
+              .rpc('get_recommendations', { p_customer_id: userId, p_section_id: sectionId });
+            recIdsRef.current = (recData || []).map(r => r.product_id);
+          }
+          const recIds = recIdsRef.current.slice(from, from + PAGE_SIZE);
           if (recIds.length > 0) {
-            const { data: recFull } = await supabase
-              .from('store_products')
-              .select('*, product:products!inner(*, variants:product_variants(*))')
-              .in('product_id', recIds)
-              .eq('is_available', true);
-              
-            data = (recFull || []).map(sp => ({
-              ...sp.product,
-              store_id: sp.store_id,
-              price: sp.price,
-              mrp: sp.mrp,
-              is_available: sp.is_available,
-            }));
-            
-            const houseProducts = await fetchHouseStockProducts({ productIds: recIds });
-            data = mergeWithStoreProducts(data, houseProducts);
+            data = await fetchCatalogProducts({ storeContext: activeStore, productIds: recIds }).then(p => sortByIdOrder(p, recIds));
           }
         }
       } else if (source === 'latest') {
-        const { data: latestData } = await supabase
-          .from('store_products')
-          .select('*, product:products!inner(*, variants:product_variants(*))')
-          .eq('product.section_id', sectionId)
-          .eq('product.is_active', true)
-          .eq('is_available', true)
-          .order('created_at', { ascending: false })
-          .range(from, to);
-          
-        data = (latestData || []).map(sp => ({
-          ...sp.product,
-          store_id: sp.store_id,
-          price: sp.price,
-          mrp: sp.mrp,
-          is_available: sp.is_available,
-        }));
-        
-        const houseProducts = await fetchHouseStockProducts({ sectionId, from, to, sortBy });
-        data = mergeWithStoreProducts(data, houseProducts);
+        data = await fetchCatalogProducts({ storeContext: activeStore, sectionId, from, to, sortBy });
       } else if (source === 'category') {
         const categoryId = route.params.categoryId;
-        let q = supabase
-          .from('store_products')
-          .select('*, product:products!inner(*, variants:product_variants(*))')
-          .eq('product.category_id', categoryId)
-          .eq('product.is_active', true)
-          .eq('is_available', true)
-          .range(from, to);
-
-        if (sortBy === 'price_asc') q = q.order('price', { ascending: true });
-        else if (sortBy === 'price_desc') q = q.order('price', { ascending: false });
-        else if (sortBy === 'newest') q = q.order('created_at', { ascending: false });
-        else q = q.order('created_at', { ascending: false });
-
-        const { data: catData } = await q;
-        data = (catData || []).map(sp => ({
-          ...sp.product,
-          store_id: sp.store_id,
-          price: sp.price,
-          mrp: sp.mrp,
-          is_available: sp.is_available,
-        }));
-        
-        const houseProducts = await fetchHouseStockProducts({ categoryId, from, to, sortBy });
-        data = mergeWithStoreProducts(data, houseProducts);
+        data = await fetchCatalogProducts({ storeContext: activeStore, categoryId, from, to, sortBy });
       }
+
+      if (currentRequestId !== requestIdRef.current) return;
 
       if (isInitial) {
         setProducts(data);
@@ -181,50 +121,51 @@ export default function ProductListScreen({ route, navigation }) {
   };
 
   // Phase 4 wishlist toggle
-  const toggleWishlist = async (productId) => {
-    if (!profile?.id) return;
-    
-    const newSet = new Set(wishlistIds);
-    const isAdding = !newSet.has(productId);
-    
-    if (isAdding) {
-      newSet.add(productId);
-    } else {
-      newSet.delete(productId);
+  const handleToggleWishlist = useCallback(async (productId) => {
+    if (userId) {
+      dispatch(toggleWishlist({ userId, productId }));
     }
-    setWishlistIds(newSet);
+  }, [dispatch, userId]);
 
-    try {
-      if (isAdding) {
-        await supabase.from('wishlists').insert({ customer_id: profile.id, product_id: productId });
-      } else {
-        await supabase.from('wishlists').delete().eq('customer_id', profile.id).eq('product_id', productId);
-      }
-    } catch (err) {
-      console.error(err);
-      const reverted = new Set(wishlistIds);
-      setWishlistIds(reverted);
-    }
-  };
+  const handleProductPress = useCallback((item) => {
+    navigation.navigate('ProductDetail', { product: item, sectionId, storeId: item.store_id || null, storeName: item.store_name || null });
+  }, [navigation, sectionId]);
 
   if (loading && !refreshing) {
     return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" color={activeColor} />
+      <View style={styles.container}>
+        <View style={{ paddingTop: SPACING.xl }}>
+          <ProductGridSkeleton count={8} />
+        </View>
       </View>
     );
   }
 
   return (
     <View style={styles.container}>
+      {!activeStore.isAdminStore && (
+        <View style={styles.storeBanner}>
+          <Text style={styles.storeBannerText}>Shopping from: {activeStore.name}</Text>
+        </View>
+      )}
       {source === 'category' && (
         <SortFilterBar sortBy={sortBy} onSortChange={setSortBy} themeColor={activeColor} />
       )}
       <FlatList
         data={products}
         numColumns={2}
-        contentContainerStyle={{ padding: SPACING.md }}
-        keyExtractor={(item, index) => `${item.id}-${index}`}
+        contentContainerStyle={{ paddingHorizontal: GRID_PADDING, paddingVertical: SPACING.md }}
+        columnWrapperStyle={{ gap: CARD_GAP, marginBottom: CARD_GAP }}
+        keyExtractor={(item) => item.id}
+        initialNumToRender={8}
+        maxToRenderPerBatch={6}
+        windowSize={5}
+        removeClippedSubviews={true}
+        getItemLayout={(data, index) => ({
+          length: CARD_WIDTH + 140,
+          offset: (CARD_WIDTH + 140) * Math.floor(index / 2),
+          index,
+        })}
         ListEmptyComponent={<Text style={styles.empty}>No products found</Text>}
         refreshing={refreshing}
         onRefresh={onRefresh}
@@ -236,14 +177,14 @@ export default function ProductListScreen({ route, navigation }) {
           ) : null
         }
         renderItem={({ item, index }) => (
-          <View style={{ width: '50%', padding: SPACING.xs }}>
+          <View style={{ width: CARD_WIDTH }}>
             <ProductCard
               product={item}
               themeColor={activeColor}
               index={index}
-              isWishlisted={wishlistIds.has(item.id)}
-              onToggleWishlist={toggleWishlist}
-              onPress={() => navigation.navigate('ProductDetail', { product: item, sectionId, storeId: item.store_id || null, storeName: item.store_name || null })}
+              isWishlisted={wishlistIdSet.has(item.id)}
+              onToggleWishlist={handleToggleWishlist}
+              onPress={handleProductPress}
             />
           </View>
         )}
@@ -256,4 +197,17 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: COLORS.bg },
   empty: { ...FONTS.caption, textAlign: 'center', padding: SPACING.xxl },
+  storeBanner: {
+    backgroundColor: COLORS.surfaceLighter,
+    paddingVertical: SPACING.sm,
+    paddingHorizontal: SPACING.lg,
+    borderBottomWidth: 1,
+    borderColor: COLORS.borderLight,
+    alignItems: 'center',
+  },
+  storeBannerText: {
+    ...FONTS.medium,
+    fontSize: 12,
+    color: COLORS.textSecondary,
+  },
 });

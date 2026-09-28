@@ -15,6 +15,7 @@ export default function StoreList() {
   const [statusFilter, setStatusFilter] = useState('');
   const [modeFilter, setModeFilter] = useState('');
   const [sectionFilter, setSectionFilter] = useState('');
+  const [locationFilter, setLocationFilter] = useState('');
   const [sections, setSections] = useState([]);
   const pageSize = 20;
 
@@ -22,7 +23,7 @@ export default function StoreList() {
     supabase.from('sections').select('id, name').then(({ data }) => setSections(data || []));
   }, []);
 
-  useEffect(() => { fetchStores(); }, [page, statusFilter, modeFilter, sectionFilter]);
+  useEffect(() => { fetchStores(); }, [page, statusFilter, modeFilter, sectionFilter, locationFilter]);
 
   async function fetchStores() {
     setLoading(true);
@@ -30,11 +31,17 @@ export default function StoreList() {
       let query = supabase
         .from('stores')
         .select('*, section:sections(name)', { count: 'exact' })
+        .eq('is_admin_store', false)
         .order('created_at', { ascending: false });
 
       if (statusFilter) query = query.eq('status', statusFilter);
       if (modeFilter) query = query.eq('fulfillment_mode', modeFilter);
       if (sectionFilter) query = query.eq('section_id', sectionFilter);
+      if (locationFilter === 'has_pin') {
+        query = query.not('lat', 'is', null).not('lng', 'is', null);
+      } else if (locationFilter === 'missing_pin') {
+        query = query.is('lat', null);
+      }
 
       const from = (page - 1) * pageSize;
       query = query.range(from, from + pageSize - 1);
@@ -79,6 +86,11 @@ export default function StoreList() {
             <option value="">All Sections</option>
             {sections.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
+          <select value={locationFilter} onChange={(e) => { setLocationFilter(e.target.value); setPage(1); }} className="select min-w-[140px]">
+            <option value="">All Locations</option>
+            <option value="has_pin">Pin Set</option>
+            <option value="missing_pin">Missing Pin</option>
+          </select>
         </div>
       </div>
 
@@ -95,7 +107,9 @@ export default function StoreList() {
                     <th>Section</th>
                     <th>Owner</th>
                     <th>Fulfillment</th>
+                    <th>Delivery</th>
                     <th>Status</th>
+                    <th>Location</th>
                     <th>Client Owned</th>
                     <th>Date</th>
                     <th></th>
@@ -111,7 +125,17 @@ export default function StoreList() {
                         <p className="text-xs text-slate-500">{store.owner_phone}</p>
                       </td>
                       <td><StatusBadge status={store.fulfillment_mode} /></td>
+                      <td>{!store.is_admin_store && <StatusBadge status={store.delivery_mode || 'general'} />}</td>
                       <td><StatusBadge status={store.status} /></td>
+                      <td>
+                        {store.fulfillment_mode === 'commission_only' ? (
+                          <span className="text-slate-400">—</span>
+                        ) : store.lat && store.lng ? (
+                          <span className="badge badge-success">Pin Set</span>
+                        ) : (
+                          <span className="badge badge-warning">No Pin</span>
+                        )}
+                      </td>
                       <td className="text-sm text-slate-500">{store.is_client_owned ? 'Yes' : 'No'}</td>
                       <td className="text-xs text-slate-500">{format(new Date(store.created_at), 'dd MMM yyyy')}</td>
                       <td>

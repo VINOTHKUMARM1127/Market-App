@@ -5,10 +5,6 @@ import { COLORS, SPACING, RADIUS, FONTS } from '../constants/theme';
 import { Star, ArrowRight } from 'lucide-react-native';
 
 export default function ServiceTile({ service, onPress }) {
-  // Mock data for UI aesthetics since these aren't in DB yet
-  const rating = (4 + Math.random()).toFixed(1);
-  const jobs = Math.floor(Math.random() * 200) + 50;
-  const price = Math.floor(Math.random() * 50) + 30;
 
   return (
     <View style={styles.card}>
@@ -23,12 +19,7 @@ export default function ServiceTile({ service, onPress }) {
         <View style={styles.headerRow}>
           <View>
             <Text style={styles.title}>{service.name}</Text>
-            <View style={styles.ratingRow}>
-              <Star size={14} color={COLORS.warning} fill={COLORS.warning} />
-              <Text style={styles.ratingText}>
-                {rating} ({jobs}+ Jobs) • Starts at ${price}
-              </Text>
-            </View>
+            {/* Rating/pricing hidden until real data is available */}
           </View>
           <View style={styles.badge}>
             <Text style={styles.badgeText}>Available</Text>

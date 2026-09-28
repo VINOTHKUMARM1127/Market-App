@@ -47,9 +47,11 @@ const authSlice = createSlice({
     builder
       .addCase(fetchProfile.fulfilled, (state, action) => {
         state.profile = action.payload;
+        state.loading = false;
       })
       .addCase(fetchProfile.rejected, (state, action) => {
         state.error = action.error.message;
+        state.loading = false;
       });
   },
 });

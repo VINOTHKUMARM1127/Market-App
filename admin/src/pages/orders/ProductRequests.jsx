@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import supabase from '../../lib/supabase';
 import { StatusBadge, SectionBadge } from '../../components/shared/StatusBadge';
 import { SkeletonTable, EmptyState } from '../../components/ui/States';
+import { useToast } from '../../components/ui/Toast';
 import { Package, CheckCircle2, Eye } from 'lucide-react';
 import { format } from 'date-fns';
 
@@ -13,10 +14,22 @@ import { format } from 'date-fns';
  * Fulfilling party is always "Owner Stock".
  */
 export default function ProductRequests() {
+  const toast = useToast();
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [adminStoreId, setAdminStoreId] = useState(null);
 
-  useEffect(() => { fetchRequests(); }, []);
+  useEffect(() => {
+    async function loadAdminStoreId() {
+      const { data } = await supabase.rpc('get_admin_store_id');
+      if (data) setAdminStoreId(data);
+    }
+    loadAdminStoreId();
+  }, []);
+
+  useEffect(() => {
+    if (adminStoreId) fetchRequests();
+  }, [adminStoreId]);
 
   async function fetchRequests() {
     setLoading(true);
@@ -28,7 +41,7 @@ export default function ProductRequests() {
           customer:users!orders_customer_id_fkey(name, phone),
           section:sections(name)
         `)
-        .is('store_id', null)
+        .eq('store_id', adminStoreId)
         .eq('status', 'pending')
         .order('created_at', { ascending: false });
 
@@ -43,18 +56,25 @@ export default function ProductRequests() {
 
   async function confirmFulfillment(orderId) {
     try {
-      const { error } = await supabase
+      // 1. Tag the order source as owner_stock (the RPC doesn't handle this field)
+      await supabase
         .from('orders')
-        .update({
-          order_source: 'owner_stock',
-          status: 'confirmed',
-        })
+        .update({ order_source: 'owner_stock' })
         .eq('id', orderId);
 
+      // 2. Use the same RPC the Orders page uses — this enforces the
+      //    Razorpay payment gate and proper transition guards.
+      const { error } = await supabase.rpc('admin_update_order_status', {
+        p_order_id: orderId,
+        p_new_status: 'confirmed'
+      });
+
       if (error) throw error;
+      toast.success('Order confirmed successfully.');
       fetchRequests(); // Refresh
     } catch (err) {
       console.error('Failed to confirm fulfillment:', err);
+      toast.error(err.message || 'Failed to confirm order.');
     }
   }
 

@@ -24,4 +24,10 @@ export {
   XCircle,
   Check,
   Navigation,
+  Crosshair,
+  Settings,
+  Save,
+  RefreshCw,
+  Phone,
+  CheckCircle,
 } from 'lucide-react-native';

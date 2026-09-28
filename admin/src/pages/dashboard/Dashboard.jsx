@@ -68,7 +68,8 @@ export default function Dashboard() {
         supabase
           .from('stores')
           .select('id', { count: 'exact', head: true })
-          .eq('status', 'pending'),
+          .eq('status', 'pending')
+          .eq('is_admin_store', false),
         // Pending delivery approvals
         supabase
           .from('delivery_partners')
@@ -78,7 +79,8 @@ export default function Dashboard() {
         supabase
           .from('stores')
           .select('id', { count: 'exact', head: true })
-          .eq('status', 'approved'),
+          .eq('status', 'approved')
+          .eq('is_admin_store', false),
         // Total customers
         supabase
           .from('users')
@@ -143,13 +145,13 @@ export default function Dashboard() {
       if (sections) {
         const sectionRevenue = [];
         for (const section of sections) {
-          const { data: sectionOrders } = await supabase
-            .from('orders')
-            .select('total')
+          const { data: sectionItems } = await supabase
+            .from('order_items')
+            .select('total_price, order:orders!inner(status)')
             .eq('section_id', section.id)
-            .eq('status', 'delivered');
+            .eq('order.status', 'delivered');
 
-          const total = sectionOrders?.reduce((sum, o) => sum + (parseFloat(o.total) || 0), 0) || 0;
+          const total = sectionItems?.reduce((sum, i) => sum + (parseFloat(i.total_price) || 0), 0) || 0;
           sectionRevenue.push({ name: section.name, revenue: total });
         }
         setRevBySection(sectionRevenue);

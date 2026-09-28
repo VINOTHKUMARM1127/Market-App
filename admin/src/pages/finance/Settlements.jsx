@@ -3,7 +3,9 @@ import supabase from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { StatusBadge } from '../../components/shared/StatusBadge';
 import { SkeletonTable, EmptyState } from '../../components/ui/States';
-import { DollarSign, CheckCircle2, Loader2 } from 'lucide-react';
+import Modal from '../../components/ui/Modal';
+import { useToast } from '../../components/ui/Toast';
+import { DollarSign, CheckCircle2, Loader2, Plus } from 'lucide-react';
 import { format } from 'date-fns';
 
 /**
@@ -12,13 +14,24 @@ import { format } from 'date-fns';
  */
 export default function Settlements() {
   const { profile } = useAuth();
+  const toast = useToast();
   const [settlements, setSettlements] = useState([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('');
 
-  useEffect(() => { fetch(); }, [statusFilter]);
+  // Generate settlement modal state
+  const [showModal, setShowModal] = useState(false);
+  const [allStores, setAllStores] = useState([]);
+  const [generating, setGenerating] = useState(false);
+  const [genForm, setGenForm] = useState({
+    store_id: '',
+    period_start: '',
+    period_end: format(new Date(), 'yyyy-MM-dd')
+  });
 
-  async function fetch() {
+  useEffect(() => { fetchSettlements(); }, [statusFilter]);
+
+  async function fetchSettlements() {
     setLoading(true);
     let query = supabase.from('settlements').select('*, store:stores(name)').order('created_at', { ascending: false });
     if (statusFilter) query = query.eq('status', statusFilter);
@@ -29,13 +42,60 @@ export default function Settlements() {
 
   async function markAsPaid(id) {
     await supabase.from('settlements').update({ status: 'paid', paid_at: new Date().toISOString(), paid_by: profile.id }).eq('id', id);
-    // TODO: Send settlement notice email via Resend Edge Function
-    fetch();
+    toast.success('Settlement marked as paid.');
+    fetchSettlements();
+  }
+
+  async function openGenerateModal() {
+    // Default period_start to the 1st of the current month
+    const now = new Date();
+    const firstOfMonth = format(new Date(now.getFullYear(), now.getMonth(), 1), 'yyyy-MM-dd');
+    setGenForm({
+      store_id: '',
+      period_start: firstOfMonth,
+      period_end: format(now, 'yyyy-MM-dd')
+    });
+    setShowModal(true);
+    // Fetch active stores for the dropdown
+    const { data } = await supabase.from('stores').select('id, name').eq('status', 'active').order('name');
+    setAllStores(data || []);
+  }
+
+  async function handleGenerateSettlement() {
+    if (!genForm.store_id || !genForm.period_start || !genForm.period_end) {
+      toast.error('Please fill in all required fields.');
+      return;
+    }
+
+    setGenerating(true);
+    try {
+      const { error } = await supabase.rpc('generate_settlement', {
+        p_store_id: genForm.store_id,
+        p_period_start: genForm.period_start,
+        p_period_end: genForm.period_end
+      });
+
+      if (error) throw error;
+
+      toast.success('Settlement generated successfully.');
+      setShowModal(false);
+      fetchSettlements();
+    } catch (err) {
+      toast.error(err.message || 'Failed to generate settlement.');
+    } finally {
+      setGenerating(false);
+    }
   }
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <h1 className="text-xl font-bold text-slate-800">Settlements</h1>
+      <div className="flex items-center justify-between">
+        <h1 className="text-xl font-bold text-slate-800">Settlements</h1>
+        <button onClick={openGenerateModal} className="btn-primary">
+          <Plus size={16} />
+          <span>Generate Settlement</span>
+        </button>
+      </div>
       <div className="glass-card p-4">
         <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="select min-w-[140px]">
           <option value="">All</option><option value="pending">Pending</option><option value="paid">Paid</option>
@@ -66,6 +126,61 @@ export default function Settlements() {
           </table>
         )}
       </div>
+
+      {/* Generate Settlement Modal */}
+      <Modal isOpen={showModal} onClose={() => setShowModal(false)} title="Generate Settlement">
+        <div className="space-y-4">
+          <p className="text-sm text-slate-600">
+            This will collect all <strong>accrued</strong> commission rows for the selected store
+            within the date range, create a settlement record, and mark those commissions
+            as <strong>settled</strong>.
+          </p>
+
+          <div>
+            <label className="input-label">Store</label>
+            <select
+              className="select"
+              value={genForm.store_id}
+              onChange={(e) => setGenForm({ ...genForm, store_id: e.target.value })}
+            >
+              <option value="">Select a store...</option>
+              {allStores.map(s => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="input-label">Period Start</label>
+              <input
+                type="date"
+                className="input"
+                value={genForm.period_start}
+                onChange={(e) => setGenForm({ ...genForm, period_start: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className="input-label">Period End</label>
+              <input
+                type="date"
+                className="input"
+                value={genForm.period_end}
+                onChange={(e) => setGenForm({ ...genForm, period_end: e.target.value })}
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-3 pt-4">
+            <button onClick={() => setShowModal(false)} className="btn-secondary" disabled={generating}>
+              Cancel
+            </button>
+            <button onClick={handleGenerateSettlement} className="btn-primary" disabled={generating}>
+              {generating ? <Loader2 size={16} className="animate-spin" /> : 'Generate'}
+            </button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

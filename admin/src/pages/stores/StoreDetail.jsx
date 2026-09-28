@@ -5,10 +5,12 @@ import { StatusBadge, SectionBadge } from '../../components/shared/StatusBadge';
 import { SkeletonDetailPage } from '../../components/ui/States';
 import Modal from '../../components/ui/Modal';
 import { useToast } from '../../components/ui/Toast';
+import ZonePickerMap from '../../components/geography/ZonePickerMap';
+import DeliveryNetworkCard from '../../components/stores/DeliveryNetworkCard';
 import {
   ArrowLeft, Store, Clock, Package, ShoppingCart,
   DollarSign, AlertTriangle, CheckCircle2, XCircle,
-  Plus, Search, Pencil, Trash2, Loader2
+  Plus, Search, Pencil, Trash2, Loader2, MapPin, Save
 } from 'lucide-react';
 import { format } from 'date-fns';
 
@@ -21,9 +23,23 @@ export default function StoreDetail() {
   const [workingHours, setWorkingHours] = useState([]);
   const [storeProducts, setStoreProducts] = useState([]);
   const [orders, setOrders] = useState([]);
+  const [needsDriverCount, setNeedsDriverCount] = useState(0);
   const [agreement, setAgreement] = useState(null);
   const [commissionHistory, setCommissionHistory] = useState([]);
   const [showModeModal, setShowModeModal] = useState(false);
+
+  // Location editing state
+  const [locationCenter, setLocationCenter] = useState(null);
+  const [savingLocation, setSavingLocation] = useState(false);
+
+  // Commission editing state
+  const [showCommissionModal, setShowCommissionModal] = useState(false);
+  const [submittingCommission, setSubmittingCommission] = useState(false);
+  const [commissionForm, setCommissionForm] = useState({
+    rate: '',
+    structure: 'percentage',
+    effective_from: format(new Date(), 'yyyy-MM-dd')
+  });
 
   // Catalog management state (Prompt 6b)
   const [showAddProductModal, setShowAddProductModal] = useState(false);
@@ -44,18 +60,26 @@ export default function StoreDetail() {
   async function fetchStore() {
     setLoading(true);
     try {
-      const [storeRes, hoursRes, productsRes, ordersRes, agreementRes] = await Promise.all([
+      const [storeRes, hoursRes, productsRes, ordersRes, agreementRes, needsDriverRes] = await Promise.all([
         supabase.from('stores').select('*, section:sections(name, theme_color), owner:users(email)').eq('id', id).single(),
         supabase.from('store_working_hours').select('*').eq('store_id', id).order('day_of_week'),
         supabase.from('store_products').select('*, product:products(name, unit)').eq('store_id', id),
         supabase.from('orders').select('id, status, total, created_at, order_source').eq('store_id', id).order('created_at', { ascending: false }).limit(20),
         supabase.from('commission_agreements').select('*').eq('store_id', id).order('created_at', { ascending: false }).limit(1).maybeSingle(),
+        supabase.from('orders').select('id, delivery_assignments!left(id)', { count: 'exact', head: true }).eq('store_id', id).eq('status', 'ready').is('delivery_assignments.id', null),
       ]);
 
       setStore(storeRes.data);
+      // Initialize location center from store data
+      if (storeRes.data?.lat && storeRes.data?.lng) {
+        setLocationCenter([storeRes.data.lat, storeRes.data.lng]);
+      } else {
+        setLocationCenter(null);
+      }
       setWorkingHours(hoursRes.data || []);
       setStoreProducts(productsRes.data || []);
       setOrders(ordersRes.data || []);
+      setNeedsDriverCount(needsDriverRes.count || 0);
       setAgreement(agreementRes.data);
 
       if (agreementRes.data) {
@@ -84,6 +108,54 @@ export default function StoreDetail() {
       toast.success(`Fulfillment mode changed to ${newMode.replace('_', ' ')}.`);
     } catch (err) {
       toast.error(err.message || 'Failed to toggle fulfillment mode.');
+    }
+  }
+
+  async function saveStoreLocation() {
+    if (!locationCenter || !locationCenter[0] || !locationCenter[1]) {
+      toast.error('Please select a location on the map first.');
+      return;
+    }
+    setSavingLocation(true);
+    try {
+      const { error } = await supabase
+        .from('stores')
+        .update({ lat: locationCenter[0], lng: locationCenter[1] })
+        .eq('id', store.id);
+      if (error) throw error;
+      setStore({ ...store, lat: locationCenter[0], lng: locationCenter[1] });
+      toast.success('Store pickup location saved successfully.');
+    } catch (err) {
+      toast.error(err.message || 'Failed to save location.');
+    } finally {
+      setSavingLocation(false);
+    }
+  }
+
+  async function handleCreateAgreement() {
+    if (!commissionForm.rate || !commissionForm.effective_from) {
+      toast.error('Please fill in all required fields.');
+      return;
+    }
+    
+    setSubmittingCommission(true);
+    try {
+      const { error } = await supabase.rpc('create_commission_agreement', {
+        p_store_id: id,
+        p_rate: parseFloat(commissionForm.rate),
+        p_structure: commissionForm.structure,
+        p_effective_from: commissionForm.effective_from
+      });
+
+      if (error) throw error;
+      
+      toast.success('Commission agreement created successfully.');
+      setShowCommissionModal(false);
+      fetchStore(); // Refresh store data and agreements
+    } catch (err) {
+      toast.error(err.message || 'Failed to create agreement.');
+    } finally {
+      setSubmittingCommission(false);
     }
   }
 
@@ -217,13 +289,14 @@ export default function StoreDetail() {
   }
 
   const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  const tabs = [
+  const allTabs = [
     { key: 'profile', label: 'Profile', icon: Store },
     { key: 'hours', label: 'Working Hours', icon: Clock },
     { key: 'catalog', label: 'Catalog', icon: Package },
     { key: 'orders', label: 'Orders', icon: ShoppingCart },
     { key: 'commission', label: 'Commission', icon: DollarSign },
   ];
+  const tabs = store?.is_admin_store ? allTabs.filter(t => t.key === 'profile') : allTabs;
 
   if (loading) return <SkeletonDetailPage />;
   if (!store) return <div className="text-center text-slate-500 py-16">Store not found</div>;
@@ -232,16 +305,31 @@ export default function StoreDetail() {
     <div className="space-y-6 animate-fade-in">
       {/* Header */}
       <div className="flex items-center gap-4">
-        <Link to="/stores" className="btn-ghost btn-sm"><ArrowLeft size={16} /></Link>
+        <Link to={store.is_admin_store ? "/settings" : "/stores"} className="btn-ghost btn-sm"><ArrowLeft size={16} /></Link>
         <div className="flex-1">
           <div className="flex items-center gap-3">
             <h1 className="text-xl font-bold text-slate-800">{store.name}</h1>
             <StatusBadge status={store.status} />
-            <StatusBadge status={store.fulfillment_mode} />
+            {!store.is_admin_store && <StatusBadge status={store.fulfillment_mode} />}
           </div>
-          <p className="text-sm text-slate-500 mt-0.5">{store.section?.name} • {store.address || 'No address'}</p>
+          <p className="text-sm text-slate-500 mt-0.5">
+            {store.is_admin_store ? 'Default pickup point for owner-stock orders' : `${store.section?.name} • ${store.address || 'No address'}`}
+          </p>
         </div>
       </div>
+
+      {/* Header Warning for missing location */}
+      {store.fulfillment_mode === 'self_fulfilled' && store.status === 'approved' && (!store.lat || !store.lng) && (
+        <div className="p-4 rounded-xl bg-danger-500/10 border border-danger-500/20 flex items-start gap-3">
+          <AlertTriangle size={20} className="text-danger-500 shrink-0 mt-0.5" />
+          <div>
+            <p className="text-sm font-semibold text-danger-700">Missing Pickup Location</p>
+            <p className="text-sm text-danger-600 mt-1">
+              This approved self-fulfilled store is missing a pickup location. Delivery partners will not receive accurate distance calculations for its orders. Please set the location immediately.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Tabs */}
       <div className="flex items-center gap-1 border-b border-slate-200 pb-0">
@@ -271,38 +359,95 @@ export default function StoreDetail() {
               <div><p className="text-xs text-slate-500">Section</p>{store.section?.name && <SectionBadge section={store.section.name} />}</div>
               <div><p className="text-xs text-slate-500">Address</p><p className="text-sm text-slate-700">{store.address || '—'}</p></div>
               <div><p className="text-xs text-slate-500">Client Owned</p><p className="text-sm text-slate-700">{store.is_client_owned ? 'Yes' : 'No'}</p></div>
-              <div><p className="text-xs text-slate-500">Latitude</p><p className="text-sm font-mono text-slate-600">{store.lat || '—'}</p></div>
-              <div><p className="text-xs text-slate-500">Longitude</p><p className="text-sm font-mono text-slate-600">{store.lng || '—'}</p></div>
             </div>
           </div>
-          <div className="glass-card p-6 space-y-4">
-            <h3 className="text-sm font-semibold text-slate-700">Owner Details</h3>
-            <div className="space-y-3">
-              <div><p className="text-xs text-slate-500">Name</p><p className="text-sm text-slate-700">{store.owner_name || '—'}</p></div>
-              <div><p className="text-xs text-slate-500">Phone</p><p className="text-sm text-slate-700">{store.owner_phone || '—'}</p></div>
-              <div><p className="text-xs text-slate-500">Email</p><p className="text-sm text-slate-700">{store.owner_email || store.owner?.email || '—'}</p></div>
-            </div>
-          </div>
-          {/* Fulfillment mode toggle — rule 4.2 */}
-          <div className="glass-card p-6 lg:col-span-2">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-semibold text-slate-700">Fulfillment Mode</h3>
-                <p className="text-xs text-slate-500 mt-1">
-                  {store.fulfillment_mode === 'self_fulfilled'
-                    ? 'Store handles its own pick/pack and delivery. Changing to commission_only will remove their order actions.'
-                    : 'Platform fulfills orders attributed to this store. The store acts as a commission ledger only.'
-                  }
-                </p>
+          {!store.is_admin_store && (
+            <div className="glass-card p-6 space-y-4">
+              <h3 className="text-sm font-semibold text-slate-700">Owner Details</h3>
+              <div className="space-y-3">
+                <div><p className="text-xs text-slate-500">Name</p><p className="text-sm text-slate-700">{store.owner_name || '—'}</p></div>
+                <div><p className="text-xs text-slate-500">Phone</p><p className="text-sm text-slate-700">{store.owner_phone || '—'}</p></div>
+                <div><p className="text-xs text-slate-500">Email</p><p className="text-sm text-slate-700">{store.owner_email || store.owner?.email || '—'}</p></div>
               </div>
-              <button onClick={() => setShowModeModal(true)} className="btn-secondary">
-                Change Mode
+            </div>
+          )}
+
+          {/* Pickup Location — editable map picker */}
+          <div className="glass-card p-6 space-y-4 lg:col-span-2">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <MapPin size={16} className="text-slate-400" />
+                <h3 className="text-sm font-semibold text-slate-700">Pickup Location</h3>
+              </div>
+              <button
+                onClick={saveStoreLocation}
+                disabled={savingLocation}
+                className="btn-primary btn-sm"
+              >
+                {savingLocation ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+                <span className="ml-1">{savingLocation ? 'Saving…' : 'Save Location'}</span>
               </button>
             </div>
-            <div className="mt-4 flex items-center gap-3">
-              <StatusBadge status={store.fulfillment_mode} />
+
+            {/* Warning banner when location is not set */}
+            {!store.lat && !store.lng && (
+              <div className="p-3 rounded-xl bg-warning-500/10 border border-warning-500/20 flex items-start gap-3">
+                <AlertTriangle size={18} className="text-warning-400 shrink-0 mt-0.5" />
+                <p className="text-sm text-warning-300">
+                  <span className="font-semibold">No pickup location set</span> — delivery partners will not be matched correctly until this is set.
+                </p>
+              </div>
+            )}
+
+            <div className="bg-slate-50 p-4 rounded-xl border border-slate-200">
+              <ZonePickerMap
+                center={locationCenter}
+                radiusKm={0}
+                onChange={({ lat, lng }) => setLocationCenter([lat, lng])}
+              />
+            </div>
+
+            {/* Resolved coordinates display */}
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <p className="text-xs text-slate-500">Latitude</p>
+                <p className="text-sm font-mono text-slate-600">{locationCenter?.[0]?.toFixed(6) || store.lat || '—'}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-500">Longitude</p>
+                <p className="text-sm font-mono text-slate-600">{locationCenter?.[1]?.toFixed(6) || store.lng || '—'}</p>
+              </div>
             </div>
           </div>
+
+          {/* Fulfillment mode toggle — rule 4.2 */}
+          {!store.is_admin_store && (
+            <div className="glass-card p-6 lg:col-span-2">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-700">Fulfillment Mode</h3>
+                  <p className="text-xs text-slate-500 mt-1">
+                    {store.fulfillment_mode === 'self_fulfilled'
+                      ? 'Store handles its own pick/pack and delivery. Changing to commission_only will remove their order actions.'
+                      : 'Platform fulfills orders attributed to this store. The store acts as a commission ledger only.'
+                    }
+                  </p>
+                </div>
+                <button onClick={() => setShowModeModal(true)} className="btn-secondary">
+                  Change Mode
+                </button>
+              </div>
+              <div className="mt-4 flex items-center gap-3">
+                <StatusBadge status={store.fulfillment_mode} />
+              </div>
+            </div>
+          )}
+
+          {/* General vs Own Delivery Partners toggle + own-network roster */}
+          <DeliveryNetworkCard
+            store={store}
+            onModeChange={(newMode) => setStore({ ...store, delivery_mode: newMode })}
+          />
         </div>
       )}
 
@@ -419,7 +564,15 @@ export default function StoreDetail() {
 
       {activeTab === 'orders' && (
         <div className="glass-card p-6">
-          <h3 className="text-sm font-semibold text-slate-700 mb-4">Recent Orders</h3>
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-sm font-semibold text-slate-700">Recent Orders</h3>
+            {needsDriverCount > 0 && (
+              <span className="badge badge-warning flex items-center gap-1 cursor-help" title="These orders are ready but have no delivery partner assigned yet">
+                <AlertTriangle size={12} />
+                {needsDriverCount} Ready — Needs Driver
+              </span>
+            )}
+          </div>
           {orders.length === 0 ? (
             <p className="text-sm text-slate-500 text-center py-8">No orders yet</p>
           ) : (
@@ -445,6 +598,23 @@ export default function StoreDetail() {
 
       {activeTab === 'commission' && (
         <div className="space-y-6">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-slate-700">Commission Configuration</h3>
+            <button
+              onClick={() => {
+                setCommissionForm({
+                  rate: '',
+                  structure: 'percentage',
+                  effective_from: format(new Date(), 'yyyy-MM-dd')
+                });
+                setShowCommissionModal(true);
+              }}
+              className="btn-primary btn-sm"
+            >
+              <Plus size={14} /> New Agreement
+            </button>
+          </div>
+          
           {agreement ? (
             <div className="glass-card p-6">
               <h3 className="text-sm font-semibold text-slate-700 mb-4">Current Agreement</h3>
@@ -455,7 +625,10 @@ export default function StoreDetail() {
               </div>
             </div>
           ) : (
-            <div className="glass-card p-6 text-center"><p className="text-sm text-slate-500">No commission agreement set</p></div>
+            <div className="glass-card p-6 text-center">
+              <p className="text-sm text-slate-500 mb-3">No commission agreement set</p>
+              <p className="text-xs text-slate-400">Commissions will not accrue until an agreement is created.</p>
+            </div>
           )}
           {commissionHistory.length > 0 && (
             <div className="glass-card p-6">
@@ -480,27 +653,96 @@ export default function StoreDetail() {
       {/* Fulfillment Mode Change Modal */}
       <Modal isOpen={showModeModal} onClose={() => setShowModeModal(false)} title="Change Fulfillment Mode">
         <div className="space-y-4">
-          <div className="p-4 rounded-xl bg-warning-500/10 border border-warning-500/20">
-            <div className="flex items-start gap-3">
-              <AlertTriangle size={20} className="text-warning-400 shrink-0 mt-0.5" />
-              <div>
-                <p className="text-sm text-warning-300 font-medium">Warning</p>
-                <p className="text-sm text-slate-500 mt-1">
-                  {store.fulfillment_mode === 'self_fulfilled'
-                    ? 'Changing to Commission Only will remove the store\'s pick/pack actions. They will no longer be able to process orders directly.'
-                    : 'Changing to Self Fulfilled will give the store full order processing capabilities.'
-                  }
-                </p>
+          {store.fulfillment_mode === 'commission_only' && (!store.lat || !store.lng) ? (
+            <>
+              <div className="p-4 rounded-xl bg-danger-500/10 border border-danger-500/20 flex items-start gap-3">
+                <AlertTriangle size={20} className="text-danger-500 shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-sm text-danger-700 font-medium">Action Blocked</p>
+                  <p className="text-sm text-danger-600 mt-1">
+                    This store has no pickup location set. You must set a pickup location on the map before switching to self-fulfilled.
+                  </p>
+                </div>
               </div>
+              <div className="flex justify-end pt-2">
+                <button onClick={() => setShowModeModal(false)} className="btn-secondary">Close</button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="p-4 rounded-xl bg-warning-500/10 border border-warning-500/20">
+                <div className="flex items-start gap-3">
+                  <AlertTriangle size={20} className="text-warning-400 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-sm text-warning-300 font-medium">Warning</p>
+                    <p className="text-sm text-slate-500 mt-1">
+                      {store.fulfillment_mode === 'self_fulfilled'
+                        ? 'Changing to Commission Only will remove the store\'s pick/pack actions. They will no longer be able to process orders directly.'
+                        : 'Changing to Self Fulfilled will give the store full order processing capabilities.'
+                      }
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <p className="text-sm text-slate-600">
+                Current: <StatusBadge status={store.fulfillment_mode} /><br />
+                New: <StatusBadge status={store.fulfillment_mode === 'self_fulfilled' ? 'commission_only' : 'self_fulfilled'} />
+              </p>
+              <div className="flex justify-end gap-3 pt-2">
+                <button onClick={() => setShowModeModal(false)} className="btn-secondary">Cancel</button>
+                <button onClick={toggleFulfillmentMode} className="btn-danger">Confirm Change</button>
+              </div>
+            </>
+          )}
+        </div>
+      </Modal>
+
+      {/* New Commission Agreement Modal */}
+      <Modal isOpen={showCommissionModal} onClose={() => setShowCommissionModal(false)} title="New Commission Agreement">
+        <div className="space-y-4">
+          <p className="text-sm text-slate-600 mb-2">Creating a new agreement will automatically terminate the currently active one for this store.</p>
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="input-label">Commission Rate</label>
+              <input
+                type="number"
+                step="0.01"
+                className="input"
+                placeholder="e.g. 5"
+                value={commissionForm.rate}
+                onChange={(e) => setCommissionForm({ ...commissionForm, rate: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className="input-label">Structure</label>
+              <select
+                className="select"
+                value={commissionForm.structure}
+                onChange={(e) => setCommissionForm({ ...commissionForm, structure: e.target.value })}
+              >
+                <option value="percentage">Percentage (%)</option>
+                <option value="flat">Flat Amount (₹)</option>
+              </select>
             </div>
           </div>
-          <p className="text-sm text-slate-600">
-            Current: <StatusBadge status={store.fulfillment_mode} /><br />
-            New: <StatusBadge status={store.fulfillment_mode === 'self_fulfilled' ? 'commission_only' : 'self_fulfilled'} />
-          </p>
-          <div className="flex justify-end gap-3 pt-2">
-            <button onClick={() => setShowModeModal(false)} className="btn-secondary">Cancel</button>
-            <button onClick={toggleFulfillmentMode} className="btn-danger">Confirm Change</button>
+
+          <div>
+            <label className="input-label">Effective From</label>
+            <input
+              type="date"
+              className="input"
+              value={commissionForm.effective_from}
+              onChange={(e) => setCommissionForm({ ...commissionForm, effective_from: e.target.value })}
+            />
+          </div>
+
+          <div className="flex justify-end gap-3 pt-4">
+            <button onClick={() => setShowCommissionModal(false)} className="btn-secondary" disabled={submittingCommission}>
+              Cancel
+            </button>
+            <button onClick={handleCreateAgreement} className="btn-primary" disabled={submittingCommission}>
+              {submittingCommission ? <Loader2 size={16} className="animate-spin" /> : 'Create Agreement'}
+            </button>
           </div>
         </div>
       </Modal>

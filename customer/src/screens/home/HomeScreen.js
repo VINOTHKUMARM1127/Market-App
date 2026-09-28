@@ -1,18 +1,99 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef, useCallback, useReducer } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, FlatList, StyleSheet, RefreshControl, Image, Dimensions } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
 import supabase from '../../lib/supabase';
 import { selectSections, selectActiveSectionId, selectActiveColor } from '../../store/slices/themeSlice';
 import { selectCartCount } from '../../store/slices/cartSlice';
+import { selectWishlistIdSet, toggleWishlist } from '../../store/slices/wishlistSlice';
+import { selectActiveStore, fetchAdminStoreInfo } from '../../store/slices/storeContextSlice';
 import SectionSwitcher from '../../components/SectionSwitcher';
 import ProductCard from '../../components/ProductCard';
 import ServiceTile from '../../components/ServiceTile';
 import ImageWithFallback from '../../components/ImageWithFallback';
-import { Bell, ShoppingCart, Search, ArrowRight, Heart } from 'lucide-react-native';
+import ProductGridSkeleton, { ProductRailSkeleton, CategoryRailSkeleton, BannerSkeleton, ServiceListSkeleton } from '../../components/ProductGridSkeleton';
+import { Bell, ShoppingCart, Search, ArrowRight, Heart, Store, AlertCircle, PackageOpen } from 'lucide-react-native';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
-import { fetchHouseStockProducts, mergeWithStoreProducts } from '../../lib/productHelpers';
+import { fetchCatalogProducts, sortByIdOrder } from '../../lib/productHelpers';
+import { thumbnailUrl } from '../../lib/imageUtils';
+import { withTimeout } from '../../lib/fetchWithTimeout';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
+
+/* ─── Grid layout constants ─── */
+const GRID_PADDING = SPACING.lg;
+const CARD_GAP = SPACING.sm;
+const NUM_COLUMNS = 2;
+const CARD_WIDTH = (SCREEN_WIDTH - GRID_PADDING * 2 - CARD_GAP * (NUM_COLUMNS - 1)) / NUM_COLUMNS;
+
+const initialSectionState = {
+  sectionId: null,
+  categories: [],
+  products: [],
+  banners: [],
+  popularProducts: [],
+  recommendedProducts: [],
+  categoriesReady: false,
+  bannersReady: false,
+  productsReady: false,
+  popularReady: false,
+  recommendedReady: false,
+  errors: {
+    categories: null,
+    banners: null,
+    products: null,
+    popular: null,
+    recommended: null,
+  },
+};
+
+function sectionReducer(state, action) {
+  switch (action.type) {
+    case 'RESTORE':
+      return {
+        ...initialSectionState,
+        sectionId: action.payload.sectionId,
+        categories: action.payload.data.categories,
+        banners: action.payload.data.banners,
+        products: action.payload.data.products,
+        popularProducts: action.payload.data.popularProducts,
+        recommendedProducts: action.payload.data.recommendedProducts,
+        categoriesReady: true,
+        bannersReady: true,
+        productsReady: true,
+        popularReady: true,
+        recommendedReady: true,
+      };
+    case 'RESET':
+      return { ...initialSectionState, sectionId: action.payload };
+    case 'SET_CATEGORIES':
+      return { ...state, categories: action.payload, categoriesReady: true, errors: { ...state.errors, categories: null } };
+    case 'SET_BANNERS':
+      return { ...state, banners: action.payload, bannersReady: true, errors: { ...state.errors, banners: null } };
+    case 'SET_PRODUCTS':
+      return { ...state, products: action.payload, productsReady: true, errors: { ...state.errors, products: null } };
+    case 'SET_POPULAR':
+      return { ...state, popularProducts: action.payload, popularReady: true, errors: { ...state.errors, popular: null } };
+    case 'SET_RECOMMENDED':
+      return { ...state, recommendedProducts: action.payload, recommendedReady: true, errors: { ...state.errors, recommended: null } };
+    case 'SET_ERROR':
+      return { 
+        ...state, 
+        errors: { ...state.errors, ...action.payload },
+      };
+    case 'SET_CATEGORIES_READY':
+      return { ...state, categoriesReady: action.payload };
+    case 'SET_BANNERS_READY':
+      return { ...state, bannersReady: action.payload };
+    case 'SET_PRODUCTS_READY':
+      return { ...state, productsReady: action.payload };
+    case 'SET_POPULAR_READY':
+      return { ...state, popularReady: action.payload };
+    case 'SET_RECOMMENDED_READY':
+      return { ...state, recommendedReady: action.payload };
+    default:
+      return state;
+  }
+}
 
 export default function HomeScreen({ navigation }) {
   const dispatch = useDispatch();
@@ -20,14 +101,42 @@ export default function HomeScreen({ navigation }) {
   const activeSectionId = useSelector(selectActiveSectionId);
   const activeColor = useSelector(selectActiveColor);
   const cartCount = useSelector(selectCartCount);
-  const { profile } = useSelector((state) => state.auth);
+  const activeStore = useSelector(selectActiveStore);
+  const { profile, user } = useSelector((state) => state.auth);
+  const userId = user?.id || profile?.id;
+  const wishlistIdSet = useSelector(selectWishlistIdSet);
 
-  const [categories, setCategories] = useState([]);
-  const [products, setProducts] = useState([]);
-  const [banners, setBanners] = useState([]);
-  const [popularProducts, setPopularProducts] = useState([]);
-  const [recommendedProducts, setRecommendedProducts] = useState([]);
+  const [sectionState, dispatchSection] = useReducer(sectionReducer, initialSectionState);
+  const {
+    categories,
+    products,
+    banners,
+    popularProducts,
+    recommendedProducts,
+    categoriesReady,
+    bannersReady,
+    productsReady,
+    popularReady,
+    recommendedReady,
+    sectionError,
+  } = sectionState;
+
   const [refreshing, setRefreshing] = useState(false);
+
+  // Request guard: increments on every fetch so stale responses are discarded
+  const requestIdRef = useRef(0);
+  const sectionCacheRef = useRef(new Map());
+  const recCacheRef = useRef(new Map());
+  const [restoredFromCache, setRestoredFromCache] = useState(false);
+  
+  // Keep a ref that always points to the latest activeStore
+  const activeStoreRef = useRef(activeStore);
+  activeStoreRef.current = activeStore;
+
+  const activeSectionIdRef = useRef(activeSectionId);
+  activeSectionIdRef.current = activeSectionId;
+  
+  const abortControllerRef = useRef(null);
 
   const activeSection = sections.find((s) => s.id === activeSectionId);
   const sectionName = activeSection?.name?.toLowerCase() || '';
@@ -38,97 +147,220 @@ export default function HomeScreen({ navigation }) {
   const isServices = sectionName === 'services';
 
   useEffect(() => {
-    if (activeSectionId) fetchData();
-  }, [activeSectionId]);
-
-  async function fetchData() {
-    const [catRes, prodRes, bannerRes, popRes] = await Promise.all([
-      supabase.from('categories').select('*').eq('section_id', activeSectionId).eq('is_active', true).is('parent_id', null).order('sort_order'),
-      supabase.from('store_products')
-        .select('*, product:products!inner(*, variants:product_variants(*))')
-        .eq('product.section_id', activeSectionId)
-        .eq('product.is_active', true)
-        .eq('is_available', true)
-        .order('created_at', { ascending: false })
-        .limit(10),
-      supabase.from('banners')
-        .select('*')
-        .eq('is_active', true)
-        .or(`section_id.is.null,section_id.eq.${activeSectionId}`)
-        .order('sort_order'),
-      supabase.from('popular_products')
-        .select('product_id')
-        .eq('section_id', activeSectionId)
-        .limit(10)
-    ]);
-    setCategories(catRes.data || []);
-    setBanners(bannerRes.data || []);
-    
-    const mappedProducts = (prodRes.data || []).map(sp => ({
-      ...sp.product,
-      store_id: sp.store_id,
-      price: sp.price,
-      mrp: sp.mrp,
-      is_available: sp.is_available,
-    }));
-    
-    // Fetch house stock products
-    const houseProducts = await fetchHouseStockProducts({ sectionId: activeSectionId, limit: 10 });
-    setProducts(mergeWithStoreProducts(mappedProducts, houseProducts));
-
-    // Fetch popular full details
-    const popIds = (popRes.data || []).map(r => r.product_id);
-    if (popIds.length > 0) {
-      const { data: popFull } = await supabase.from('store_products')
-        .select('*, product:products!inner(*, variants:product_variants(*))')
-        .in('product_id', popIds)
-        .eq('is_available', true);
-      
-      const popMapped = (popFull || []).map(sp => ({
-        ...sp.product,
-        store_id: sp.store_id,
-        price: sp.price,
-        mrp: sp.mrp,
-        is_available: sp.is_available,
-      }));
-      
-      const housePopProducts = await fetchHouseStockProducts({ productIds: popIds });
-      setPopularProducts(mergeWithStoreProducts(popMapped, housePopProducts));
-    } else {
-      setPopularProducts([]);
+    if (!activeStore.id) {
+      dispatch(fetchAdminStoreInfo());
     }
+  }, [dispatch, activeStore.id]);
 
-    // Fetch recommendations if user is logged in
-    if (profile?.id) {
-      const { data: recData } = await supabase.rpc('get_recommendations', { p_customer_id: profile.id, p_section_id: activeSectionId });
-      const recIds = (recData || []).map(r => r.product_id);
-      if (recIds.length > 0) {
-        const { data: recFull } = await supabase.from('store_products')
-          .select('*, product:products!inner(*, variants:product_variants(*))')
-          .in('product_id', recIds)
-          .eq('is_available', true);
-        
-        const recMapped = (recFull || []).map(sp => ({
-          ...sp.product,
-          store_id: sp.store_id,
-          price: sp.price,
-          mrp: sp.mrp,
-          is_available: sp.is_available,
-        }));
-        
-        const houseRecProducts = await fetchHouseStockProducts({ productIds: recIds });
-        setRecommendedProducts(mergeWithStoreProducts(recMapped, houseRecProducts));
-      } else {
-        setRecommendedProducts([]);
+  const handleProductPress = useCallback((item) => {
+    navigation.navigate('ProductDetail', { product: item, sectionId: activeSectionId });
+  }, [navigation, activeSectionId]);
+
+  const handleToggleWishlist = useCallback((productId) => {
+    if (userId) {
+      dispatch(toggleWishlist({ userId, productId }));
+    }
+  }, [dispatch, userId]);
+
+  const fetchData = useCallback(async () => {
+    // Increment request counter; capture the current value
+    const currentRequestId = ++requestIdRef.current;
+    const storeCtx = activeStoreRef.current;
+    const currentSectionId = activeSectionIdRef.current;
+
+    try {
+      // Batch 1: all independent lookups in parallel
+      const [catRes, bannerRes, popRes, latestProducts] = await withTimeout(Promise.all([
+        supabase.from('categories').select('*').eq('section_id', currentSectionId).eq('is_active', true).is('parent_id', null).order('sort_order').abortSignal(abortControllerRef.current?.signal),
+        supabase.from('banners').select('*').eq('is_active', true).or(`section_id.is.null,section_id.eq.${currentSectionId}`).order('sort_order').abortSignal(abortControllerRef.current?.signal),
+        supabase.from('popular_products').select('product_id').eq('section_id', currentSectionId).limit(10).abortSignal(abortControllerRef.current?.signal),
+        fetchCatalogProducts({ storeContext: storeCtx, sectionId: currentSectionId, limit: 10 }),
+      ]), 15000);
+
+      // Guard: if the user already switched to another section, drop this response
+      if (currentRequestId !== requestIdRef.current) return;
+
+      dispatchSection({ type: 'SET_CATEGORIES', payload: catRes.data || [] });
+      dispatchSection({ type: 'SET_BANNERS', payload: bannerRes.data || [] });
+      dispatchSection({ type: 'SET_PRODUCTS', payload: latestProducts });
+
+      // Batch 2: detail lookups that depend on IDs from batch 1
+      const popIds = (popRes.data || []).map(r => r.product_id);
+
+      const [popProds] = await withTimeout(Promise.all([
+        popIds.length > 0 ? fetchCatalogProducts({ storeContext: storeCtx, productIds: popIds }).then(p => sortByIdOrder(p, popIds)) : Promise.resolve([]),
+      ]), 15000);
+
+      if (currentRequestId !== requestIdRef.current) return;
+
+      dispatchSection({ type: 'SET_POPULAR', payload: popProds });
+      
+      const cachedRec = recCacheRef.current.get(currentSectionId);
+      
+      sectionCacheRef.current.set(currentSectionId, {
+        categories: catRes.data || [],
+        banners: bannerRes.data || [],
+        products: latestProducts,
+        popularProducts: popProds,
+        recommendedProducts: cachedRec ? cachedRec.data : [],
+      });
+
+      dispatchSection({ type: 'SET_ERROR', payload: null });
+    } catch (err) {
+      if (err.name === 'AbortError') return;
+      // Only apply error state if this is still the active request
+      if (currentRequestId === requestIdRef.current) {
+        dispatchSection({ 
+          type: 'SET_ERROR', 
+          payload: {
+            categories: !sectionState.categoriesReady ? 'Failed' : null,
+            banners: !sectionState.bannersReady ? 'Failed' : null,
+            products: !sectionState.productsReady ? 'Failed' : null,
+          } 
+        });
       }
     }
-  }
+  }, [activeSectionId]);
+
+  const fetchRecommendations = useCallback(async () => {
+    if (!userId) {
+      dispatchSection({ type: 'SET_RECOMMENDED', payload: [] });
+      return;
+    }
+    const currentSectionId = activeSectionIdRef.current;
+    const storeCtx = activeStoreRef.current;
+    
+    const cached = recCacheRef.current.get(currentSectionId);
+    if (cached && Date.now() - cached.timestamp < 5 * 60 * 1000) {
+      dispatchSection({ type: 'SET_RECOMMENDED', payload: cached.data });
+      const mainCache = sectionCacheRef.current.get(currentSectionId);
+      if (mainCache) mainCache.recommendedProducts = cached.data;
+      return;
+    }
+
+    try {
+      const { data } = await supabase.rpc('get_recommendations', { p_customer_id: userId, p_section_id: currentSectionId });
+      const recIds = (data || []).map(r => r.product_id);
+      let recProds = [];
+      if (recIds.length > 0) {
+        recProds = await fetchCatalogProducts({ storeContext: storeCtx, productIds: recIds });
+        recProds = sortByIdOrder(recProds, recIds);
+      }
+      dispatchSection({ type: 'SET_RECOMMENDED', payload: recProds });
+      
+      recCacheRef.current.set(currentSectionId, { data: recProds, timestamp: Date.now() });
+      const mainCache = sectionCacheRef.current.get(currentSectionId);
+      if (mainCache) mainCache.recommendedProducts = recProds;
+    } catch {
+      dispatchSection({ type: 'SET_RECOMMENDED', payload: [] });
+    }
+  }, [userId, activeSectionId]);
+
+  // When section changes → immediately clear old data & show skeleton
+  useEffect(() => {
+    // Don't fetch data if we're still using a fallback section ID
+    // (wait for fetchSections to resolve with real DB IDs)
+    const isFallbackId = typeof activeSectionId === 'string' && activeSectionId.startsWith('fallback_');
+    if (activeSectionId && activeStore.id && !isFallbackId) {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+      abortControllerRef.current = new AbortController();
+
+      const cached = sectionCacheRef.current.get(activeSectionId);
+      if (cached) {
+        setRestoredFromCache(true);
+        dispatchSection({ type: 'RESTORE', payload: { sectionId: activeSectionId, data: cached } });
+        fetchData();
+        fetchRecommendations();
+      } else {
+        setRestoredFromCache(false);
+        // Clear previous section data immediately
+        dispatchSection({ type: 'RESET', payload: activeSectionId });
+        fetchData();
+        fetchRecommendations();
+      }
+    }
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+    };
+  }, [activeSectionId, activeStore.id, fetchData, fetchRecommendations]);
+
+
 
   async function onRefresh() {
     setRefreshing(true);
-    await fetchData();
+    sectionCacheRef.current.delete(activeSectionId);
+    recCacheRef.current.delete(activeSectionId);
+    setRestoredFromCache(false);
+    dispatchSection({ type: 'RESET', payload: activeSectionId });
+    dispatchSection({ type: 'SET_ERROR', payload: null });
+    await Promise.all([fetchData(), fetchRecommendations()]);
     setRefreshing(false);
   }
+
+  /* ─── Error state ─── */
+  const renderErrorState = () => (
+    <View style={styles.stateContainer}>
+      <AlertCircle size={48} color={COLORS.danger} />
+      <Text style={styles.stateTitle}>Something went wrong</Text>
+      <Text style={styles.stateSubtitle}>We're having trouble loading this section</Text>
+      <TouchableOpacity
+        style={[styles.retryBtn, { backgroundColor: activeColor }]}
+        onPress={() => {
+          dispatchSection({ type: 'RESET', payload: activeSectionId });
+          fetchData();
+        }}
+      >
+        <Text style={styles.retryBtnText}>Try Again</Text>
+      </TouchableOpacity>
+    </View>
+  );
+
+  /* ─── Empty state ─── */
+  const renderEmptyState = () => (
+    <View style={styles.stateContainer}>
+      <PackageOpen size={48} color={COLORS.textMuted} />
+      <Text style={styles.stateTitle}>No products yet</Text>
+      <Text style={styles.stateSubtitle}>
+        Check back later — we're stocking up on {sectionName || 'items'}!
+      </Text>
+    </View>
+  );
+
+  /* ─── Section skeleton ─── */
+  const renderSectionSkeleton = () => {
+    if (isServices) return <ServiceListSkeleton count={3} />;
+
+    // Meat, Clothing, Groceries, and Legacy all now share the same layout shape:
+    //   CategoryRail → Banner → Titled ProductRail → Titled ProductRail → Titled ProductGrid
+    return (
+      <>
+        <CategoryRailSkeleton count={5} variant={isClothing ? 'round' : 'square'} />
+        <BannerSkeleton />
+        <View style={[styles.section, { marginTop: SPACING.xl }]}>
+          <View style={styles.sectionHeader}>
+            <View style={styles.skeletonTitleBlock} />
+          </View>
+          <ProductRailSkeleton count={3} />
+        </View>
+        <View style={styles.section}>
+          <View style={styles.sectionHeader}>
+            <View style={styles.skeletonTitleBlock} />
+          </View>
+          <ProductRailSkeleton count={3} />
+        </View>
+        <View style={styles.suggestedContainer}>
+          <View style={styles.sectionHeader}>
+            <View style={styles.skeletonTitleBlock} />
+          </View>
+          <ProductGridSkeleton count={6} />
+        </View>
+      </>
+    );
+  };
 
   const renderBannerRail = () => {
     if (!banners || banners.length === 0) return null;
@@ -150,13 +382,7 @@ export default function HomeScreen({ navigation }) {
                 }
               }}
             >
-              <Image source={{ uri: banner.image_url }} style={styles.heroImg} />
-              {(banner.title || banner.subtitle) && (
-                <View style={[styles.heroOverlay, { justifyContent: 'flex-end', paddingBottom: SPACING.lg }]}>
-                  {banner.subtitle && <Text style={styles.heroLabel}>{banner.subtitle}</Text>}
-                  <Text style={styles.heroTitle}>{banner.title}</Text>
-                </View>
-              )}
+              <ImageWithFallback uri={thumbnailUrl(banner.image_url)} style={styles.heroImg} />
             </TouchableOpacity>
           ))}
         </ScrollView>
@@ -177,7 +403,14 @@ export default function HomeScreen({ navigation }) {
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: SPACING.lg, gap: SPACING.md }}>
           {data.map(item => (
             <View key={item.id} style={{ width: 160 }}>
-              <ProductCard product={item} themeColor={activeColor} onPress={() => navigation.navigate('ProductDetail', { product: item, sectionId: activeSectionId })} />
+              <ProductCard 
+                product={item} 
+                themeColor={activeColor} 
+                onPress={handleProductPress} 
+                isWishlisted={wishlistIdSet.has(item.id)}
+                onToggleWishlist={handleToggleWishlist}
+                skipEntrance={restoredFromCache}
+              />
             </View>
           ))}
         </ScrollView>
@@ -185,214 +418,178 @@ export default function HomeScreen({ navigation }) {
     );
   };
 
-  const renderGroceriesLayout = () => (
-    <>
-      {/* Quick Links / Categories Box (Negative margin to overlap header) */}
-      {categories.length > 0 && (
-        <View style={[styles.section, { paddingTop: SPACING.lg }]}>
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Categories</Text>
-            <TouchableOpacity onPress={() => navigation.navigate('CategoriesTab', { screen: 'AllCategories' })}>
-              <Text style={[styles.viewAllText, { color: activeColor }]}>View All</Text>
-            </TouchableOpacity>
-          </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: SPACING.lg, gap: SPACING.lg }}>
-            {categories.map((cat) => (
-              <TouchableOpacity key={cat.id} style={styles.groceryCatItem} onPress={() => navigation.navigate('CategoriesTab', { screen: 'AllCategories', params: { preselectCategoryId: cat.id } })}>
-                <View style={styles.groceryCatIcon}>
-                  {cat.image_url ? (
-                    <Image source={{ uri: cat.image_url }} style={{ width: '100%', height: '100%', borderRadius: RADIUS.md }} />
-                  ) : (
-                    <Text style={{ fontSize: 24, fontWeight: 'bold', color: activeColor }}>{cat.name.charAt(0)}</Text>
-                  )}
-                </View>
-                <Text style={styles.groceryCatText} numberOfLines={2}>{cat.name}</Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
+  /* ─── Aligned 2-column product grid ─── */
+  const renderProductGrid = (items) => (
+    <View style={styles.productGrid}>
+      {items.map((item, idx) => (
+        <View key={item.id} style={styles.productGridItem}>
+          <ProductCard
+            product={item}
+            themeColor={activeColor}
+            index={idx}
+            onPress={handleProductPress}
+            isWishlisted={wishlistIdSet.has(item.id)}
+            onToggleWishlist={handleToggleWishlist}
+            skipEntrance={restoredFromCache}
+          />
         </View>
-      )}
+      ))}
+    </View>
+  );
 
-      {renderBannerRail()}
-
-      {renderProductRail('Popular Right Now', popularProducts, 'popular')}
-      {renderProductRail('Recommended For You', recommendedProducts.length > 0 ? recommendedProducts : popularProducts, 'recommended')}
-
-      {/* Suggested For You (Recent/All) */}
-      {products.length > 0 && (
-        <View style={styles.suggestedContainer}>
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Suggested For You</Text>
-            <TouchableOpacity style={styles.arrowBtn} onPress={() => navigation.navigate('ProductList', { title: 'Suggested For You', source: 'latest', sectionId: activeSectionId })}>
-              <ArrowRight size={20} color={COLORS.textPrimary} />
+  /* ─── Category rail (shared) ─── */
+  const renderCategoryRail = (title = 'Categories') => {
+    if (categories.length === 0) return null;
+    return (
+      <View style={[styles.section, { paddingTop: SPACING.lg }]}>
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitle}>{title}</Text>
+          <TouchableOpacity onPress={() => navigation.navigate('CategoriesTab', { screen: 'AllCategories' })}>
+            <Text style={[styles.viewAllText, { color: activeColor }]}>View All</Text>
+          </TouchableOpacity>
+        </View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: SPACING.lg, gap: SPACING.lg }}>
+          {categories.map((cat) => (
+            <TouchableOpacity key={cat.id} style={styles.groceryCatItem} onPress={() => navigation.navigate('CategoriesTab', { screen: 'AllCategories', params: { preselectCategoryId: cat.id } })}>
+              <View style={isClothing ? styles.clothingCatIconBox : styles.groceryCatIcon}>
+                {cat.image_url ? (
+                  <ImageWithFallback uri={thumbnailUrl(cat.image_url)} style={isClothing ? styles.clothingCatImg : { width: '100%', height: '100%', borderRadius: RADIUS.md }} />
+                ) : (
+                  <Text style={{ fontSize: 24, fontWeight: 'bold', color: activeColor }}>{cat.name.charAt(0)}</Text>
+                )}
+              </View>
+              <Text style={isClothing ? styles.clothingCatText : styles.groceryCatText} numberOfLines={2}>{cat.name}</Text>
             </TouchableOpacity>
+          ))}
+        </ScrollView>
+      </View>
+    );
+  };
+
+  /* ─── Suggested-for-you grid section ─── */
+  const renderSuggestedGrid = (containerStyle) => {
+    if (products.length === 0) return null;
+    return (
+      <View style={containerStyle || styles.suggestedContainer}>
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitle}>Suggested For You</Text>
+          <TouchableOpacity style={styles.arrowBtn} onPress={() => navigation.navigate('ProductList', { title: 'Suggested For You', source: 'latest', sectionId: activeSectionId })}>
+            <ArrowRight size={20} color={COLORS.textPrimary} />
+          </TouchableOpacity>
+        </View>
+        {renderProductGrid(products)}
+      </View>
+    );
+  };
+
+  const getSectionConfig = (sectionName) => {
+    const base = {
+      categoryTitle: 'Categories',
+      categoryVariant: 'square',
+      showPopularRail: false,
+      suggestedContainerStyle: styles.section,
+    };
+
+    switch (sectionName) {
+      case 'groceries':
+        return { ...base, showPopularRail: true, suggestedContainerStyle: styles.suggestedContainer };
+      case 'clothing':
+        return { ...base, categoryVariant: 'round' };
+      case 'meat':
+      default:
+        return base;
+    }
+  };
+
+  const renderSectionLayout = () => {
+    const config = getSectionConfig(sectionName);
+
+    return (
+      <>
+        {/* 1. Categories — always first */}
+        {categoriesReady
+          ? renderCategoryRail(config.categoryTitle)
+          : <CategoryRailSkeleton count={5} variant={config.categoryVariant} />}
+
+        {/* 2. Banner — always second */}
+        {bannersReady ? renderBannerRail() : <BannerSkeleton />}
+
+        {/* 3. Popular rail — Groceries only */}
+        {config.showPopularRail && (
+          popularReady
+            ? renderProductRail('Popular Right Now', popularProducts, 'popular')
+            : <View style={styles.section}>
+                <View style={styles.sectionHeader}><View style={styles.skeletonTitleBlock} /></View>
+                <ProductRailSkeleton count={3} />
+              </View>
+        )}
+
+        {/* 4. Recommended rail */}
+        {recommendedReady
+          ? renderProductRail('Recommended For You', recommendedProducts.length > 0 ? recommendedProducts : popularProducts, 'recommended')
+          : <View style={styles.section}>
+              <View style={styles.sectionHeader}><View style={styles.skeletonTitleBlock} /></View>
+              <ProductRailSkeleton count={3} />
+            </View>}
+
+        {/* 5. Suggested grid */}
+        {productsReady
+          ? renderSuggestedGrid(config.suggestedContainerStyle)
+          : <View style={config.suggestedContainerStyle}>
+              <View style={styles.sectionHeader}><View style={styles.skeletonTitleBlock} /></View>
+              <ProductGridSkeleton count={6} />
+            </View>}
+      </>
+    );
+  };
+
+  /* ─── Decide what to render for the body ─── */
+  const renderBody = () => {
+    // If reducer data belongs to a different section, treat as "nothing ready"
+    const sectionMismatch = sectionState.sectionId !== activeSectionId;
+    const nothingReady = sectionMismatch || (!categoriesReady && !bannersReady && !productsReady && !popularReady && !recommendedReady);
+    const hasAnyError = Object.values(sectionState.errors).some(e => e !== null);
+
+    // Show error state if fetch failed and we have nothing to show
+    if (hasAnyError && nothingReady) {
+      return renderErrorState();
+    }
+
+    // Full skeleton only if NOTHING has loaded yet
+    if (nothingReady && !hasAnyError) {
+      return renderSectionSkeleton();
+    }
+
+    // For non-services: show empty state if no products AND no categories
+    if (!isServices && products.length === 0 && categories.length === 0 && categoriesReady && productsReady) {
+      return renderEmptyState();
+    }
+
+    if (isServices) {
+      return (
+        <View style={styles.section}>
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>Available Services</Text>
+            {categories.length > 4 && (
+              <TouchableOpacity onPress={() => navigation.navigate('ServiceCategories')}>
+                <Text style={[styles.viewAllText, { color: activeColor }]}>View all</Text>
+              </TouchableOpacity>
+            )}
           </View>
-          <View style={styles.productGrid}>
-            {products.map(item => (
-              <View key={item.id} style={{ width: '50%', padding: SPACING.xs }}>
-                <ProductCard product={item} themeColor={activeColor} onPress={() => navigation.navigate('ProductDetail', { product: item, sectionId: activeSectionId })} />
+          <View style={styles.serviceList}>
+            {categories.slice(0, 4).map((svc) => (
+              <View key={svc.id}>
+                <ServiceTile service={svc} onPress={() => navigation.navigate('ServiceRequest', { service: svc })} />
               </View>
             ))}
           </View>
+          {categories.length === 0 && <Text style={styles.empty}>No services available in this section</Text>}
         </View>
-      )}
-    </>
-  );
+      );
+    }
 
-  const renderMeatLayout = () => (
-    <>
-      {/* Hero Section */}
-      {renderBannerRail()}
-
-      {/* Category Items */}
-      {categories.length > 0 && (
-        <View style={styles.section}>
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Categories</Text>
-            <TouchableOpacity onPress={() => navigation.navigate('CategoriesTab', { screen: 'AllCategories' })}>
-              <Text style={[styles.viewAllText, { color: activeColor }]}>View All</Text>
-            </TouchableOpacity>
-          </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: SPACING.lg, gap: SPACING.lg }}>
-            {categories.map((cat) => (
-              <TouchableOpacity key={cat.id} style={styles.groceryCatItem} onPress={() => navigation.navigate('CategoriesTab', { screen: 'AllCategories', params: { preselectCategoryId: cat.id } })}>
-                <View style={styles.groceryCatIcon}>
-                  {cat.image_url ? (
-                    <Image source={{ uri: cat.image_url }} style={{ width: '100%', height: '100%', borderRadius: RADIUS.md }} />
-                  ) : (
-                    <Text style={{ fontSize: 24, fontWeight: 'bold', color: activeColor }}>{cat.name.charAt(0)}</Text>
-                  )}
-                </View>
-                <Text style={styles.groceryCatText} numberOfLines={2}>{cat.name}</Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
-        </View>
-      )}
-
-      {renderProductRail('Recommended For You', recommendedProducts.length > 0 ? recommendedProducts : popularProducts, 'recommended')}
-
-      {/* Featured Products */}
-      {products.length > 0 && (
-        <View style={styles.section}>
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Suggested For You</Text>
-            <TouchableOpacity style={styles.viewAllBtn} onPress={() => navigation.navigate('ProductList', { title: 'Suggested For You', source: 'latest', sectionId: activeSectionId })}>
-              <Text style={styles.viewAllText}>View All</Text>
-              <ArrowRight size={16} color={COLORS.warning} />
-            </TouchableOpacity>
-          </View>
-          <View style={styles.productGrid}>
-            {products.map(item => (
-              <View key={item.id} style={{ width: '50%', padding: SPACING.xs }}>
-                <ProductCard product={item} themeColor={activeColor} onPress={() => navigation.navigate('ProductDetail', { product: item, sectionId: activeSectionId })} />
-              </View>
-            ))}
-          </View>
-        </View>
-      )}
-    </>
-  );
-
-  const renderClothingLayout = () => (
-    <>
-      {/* Bento Banners */}
-      {renderBannerRail()}
-
-      {/* Shop by Category */}
-      {categories.length > 0 && (
-        <View style={styles.section}>
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Shop by Category</Text>
-            <TouchableOpacity onPress={() => navigation.navigate('CategoriesTab', { screen: 'AllCategories' })}>
-              <Text style={[styles.viewAllText, { color: activeColor }]}>View All</Text>
-            </TouchableOpacity>
-          </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: SPACING.lg, gap: SPACING.lg }}>
-            {categories.map((cat) => (
-              <TouchableOpacity key={cat.id} style={styles.clothingCatItem} onPress={() => navigation.navigate('CategoriesTab', { screen: 'AllCategories', params: { preselectCategoryId: cat.id } })}>
-                <View style={styles.clothingCatIconBox}>
-                  {cat.image_url ? (
-                    <Image source={{ uri: cat.image_url }} style={styles.clothingCatImg} />
-                  ) : (
-                    <Text style={{ fontSize: 24, fontWeight: 'bold', color: activeColor }}>{cat.name.charAt(0)}</Text>
-                  )}
-                </View>
-                <Text style={styles.clothingCatText} numberOfLines={2}>{cat.name}</Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
-        </View>
-      )}
-
-      {renderProductRail('Recommended For You', recommendedProducts.length > 0 ? recommendedProducts : popularProducts, 'recommended')}
-
-      {/* Trending Fits */}
-      {products.length > 0 && (
-        <View style={styles.section}>
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Suggested For You</Text>
-            <TouchableOpacity onPress={() => navigation.navigate('ProductList', { title: 'Suggested For You', source: 'latest', sectionId: activeSectionId })}>
-              <Text style={[styles.viewAllText, { color: activeColor }]}>See All</Text>
-            </TouchableOpacity>
-          </View>
-          <View style={styles.productGrid}>
-            {products.map(item => (
-              <View key={item.id} style={{ width: '50%', padding: SPACING.xs }}>
-                <ProductCard product={item} themeColor={activeColor} onPress={() => navigation.navigate('ProductDetail', { product: item, sectionId: activeSectionId })} />
-              </View>
-            ))}
-          </View>
-        </View>
-      )}
-    </>
-  );
-
-  const renderLegacyCategoriesAndProducts = () => (
-    <>
-      {renderBannerRail()}
-      {categories.length > 0 && (
-        <View style={styles.section}>
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Categories</Text>
-            <TouchableOpacity onPress={() => navigation.navigate('CategoriesTab', { screen: 'AllCategories' })}>
-              <Text style={[styles.viewAllText, { color: activeColor }]}>View All</Text>
-            </TouchableOpacity>
-          </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: SPACING.lg, gap: SPACING.lg }}>
-            {categories.map((cat) => (
-              <TouchableOpacity key={cat.id} style={styles.groceryCatItem} onPress={() => navigation.navigate('CategoriesTab', { screen: 'AllCategories', params: { preselectCategoryId: cat.id } })}>
-                <View style={styles.groceryCatIcon}>
-                  {cat.image_url ? (
-                    <Image source={{ uri: cat.image_url }} style={{ width: '100%', height: '100%', borderRadius: RADIUS.md }} />
-                  ) : (
-                    <Text style={{ fontSize: 24, fontWeight: 'bold', color: activeColor }}>{cat.name.charAt(0)}</Text>
-                  )}
-                </View>
-                <Text style={styles.groceryCatText} numberOfLines={2}>{cat.name}</Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
-        </View>
-      )}
-      {renderProductRail('Recommended For You', recommendedProducts.length > 0 ? recommendedProducts : popularProducts, 'recommended')}
-      {products.length > 0 && (
-        <View style={styles.section}>
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Suggested For You</Text>
-            <TouchableOpacity style={styles.arrowBtn} onPress={() => navigation.navigate('ProductList', { title: 'Suggested For You', source: 'latest', sectionId: activeSectionId })}>
-              <ArrowRight size={20} color={COLORS.textPrimary} />
-            </TouchableOpacity>
-          </View>
-          <FlatList data={products} numColumns={2} scrollEnabled={false} contentContainerStyle={{ paddingHorizontal: SPACING.xs }} keyExtractor={(item) => item.id} renderItem={({ item }) => (
-              <View style={{ width: '50%', padding: SPACING.xs }}>
-                <ProductCard product={item} themeColor={activeColor} onPress={() => navigation.navigate('ProductDetail', { product: item, sectionId: activeSectionId })} />
-              </View>
-            )} />
-        </View>
-      )}
-    </>
-  );
+    return renderSectionLayout();
+  };
 
   return (
     <View style={styles.container}>
@@ -403,6 +600,9 @@ export default function HomeScreen({ navigation }) {
           <TouchableOpacity style={styles.searchBar} onPress={() => navigation.navigate('Search', { sectionId: activeSectionId })} activeOpacity={0.7}>
             <Search size={18} color={COLORS.textMuted} style={{ marginRight: 8 }} />
             <Text style={styles.searchText}>Search for {sectionName || 'products'}...</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => navigation.navigate('Search', { sectionId: activeSectionId, initialMode: 'stores' })} style={[styles.iconBtn, { backgroundColor: 'rgba(255,255,255,0.2)', borderRadius: RADIUS.md }]}>
+            <Store size={20} color={COLORS.white} />
           </TouchableOpacity>
           
           <View style={styles.headerActions}>
@@ -423,32 +623,15 @@ export default function HomeScreen({ navigation }) {
           </View>
         </View>
       </View>
+      
+      {!activeStore.isAdminStore && (
+        <View style={styles.storeBanner}>
+          <Text style={styles.storeBannerText}>Shopping from: {activeStore.name}</Text>
+        </View>
+      )}
 
-      <ScrollView showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={activeColor} />}>
-        {isGroceries ? renderGroceriesLayout() :
-         isMeat ? renderMeatLayout() :
-         isClothing ? renderClothingLayout() :
-         isServices ? (
-          <View style={styles.section}>
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Available Services</Text>
-              {categories.length > 4 && (
-                <TouchableOpacity onPress={() => navigation.navigate('ServiceCategories')}>
-                  <Text style={[styles.viewAllText, { color: activeColor }]}>View all</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-            <View style={styles.serviceList}>
-              {categories.slice(0, 4).map((svc) => (
-                <View key={svc.id}>
-                  <ServiceTile service={svc} onPress={() => navigation.navigate('ServiceRequest', { service: svc })} />
-                </View>
-              ))}
-            </View>
-            {categories.length === 0 && <Text style={styles.empty}>No services available in this section</Text>}
-          </View>
-         ) : renderLegacyCategoriesAndProducts()}
-        
+      <ScrollView key={activeSectionId} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={activeColor} />}>
+        {renderBody()}
         <View style={{ height: 100 }} />
       </ScrollView>
     </View>
@@ -464,6 +647,19 @@ const styles = StyleSheet.create({
     borderBottomRightRadius: RADIUS.xl,
     zIndex: 10,
     elevation: 4,
+  },
+  storeBanner: {
+    backgroundColor: COLORS.surfaceLighter,
+    paddingVertical: SPACING.sm,
+    paddingHorizontal: SPACING.lg,
+    borderBottomWidth: 1,
+    borderColor: COLORS.borderLight,
+    alignItems: 'center',
+  },
+  storeBannerText: {
+    ...FONTS.medium,
+    fontSize: 12,
+    color: COLORS.textSecondary,
   },
   searchRow: {
     flexDirection: 'row',
@@ -491,24 +687,7 @@ const styles = StyleSheet.create({
   cartBadge: { position: 'absolute', top: 0, right: 0, backgroundColor: COLORS.danger, borderRadius: 10, minWidth: 18, height: 18, justifyContent: 'center', alignItems: 'center' },
   cartBadgeText: { ...FONTS.small, color: COLORS.white, fontSize: 10, fontWeight: '700' },
   
-  groceryCatsContainer: {
-    marginTop: -20,
-    zIndex: 20,
-    paddingHorizontal: SPACING.lg,
-  },
-  groceryCatsScroll: {
-    backgroundColor: COLORS.white,
-    borderRadius: RADIUS.lg,
-    padding: SPACING.md,
-    flexDirection: 'row',
-    gap: SPACING.lg,
-    shadowColor: '#000',
-    shadowOpacity: 0.05,
-    shadowRadius: 10,
-    elevation: 3,
-    borderWidth: 1,
-    borderColor: COLORS.borderLight,
-  },
+
   groceryCatItem: {
     alignItems: 'center',
     gap: SPACING.xs,
@@ -534,7 +713,7 @@ const styles = StyleSheet.create({
   },
   heroCard: {
     width: SCREEN_WIDTH - (SPACING.lg * 2),
-    height: 192,
+    aspectRatio: 21 / 9,
     borderRadius: RADIUS.lg,
     overflow: 'hidden',
   },
@@ -542,78 +721,13 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
-  heroOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0,0,0,0.3)',
-    justifyContent: 'center',
-    padding: SPACING.lg,
-  },
-  heroLabel: {
-    ...FONTS.bold,
-    fontSize: 12,
-    color: COLORS.brandLight,
-    marginBottom: SPACING.xs,
-    textTransform: 'uppercase',
-  },
-  heroTitle: {
-    ...FONTS.h1,
-    color: COLORS.white,
-    marginBottom: SPACING.sm,
-  },
-  heroBtn: {
-    paddingHorizontal: SPACING.lg,
-    paddingVertical: SPACING.sm,
-    borderRadius: RADIUS.md,
-    alignSelf: 'flex-start',
-  },
-  heroBtnText: {
-    ...FONTS.bold,
-    color: COLORS.white,
-  },
-  paginationDots: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    marginTop: SPACING.sm,
-  },
-  dot: {
-    width: 8,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: COLORS.surfaceDim,
-  },
+
 
   section: { marginTop: SPACING.xl },
   sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: SPACING.lg, marginBottom: SPACING.md },
-  sectionTitle: { ...FONTS.h3, paddingHorizontal: SPACING.lg, marginBottom: SPACING.md },
+  sectionTitle: { ...FONTS.h3 },
   
-  restockItem: {
-    alignItems: 'center',
-    gap: SPACING.sm,
-    width: 96,
-  },
-  restockImgBox: {
-    width: 80,
-    height: 80,
-    borderRadius: RADIUS.lg,
-    backgroundColor: COLORS.surfaceLighter,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: SPACING.sm,
-  },
-  restockImg: {
-    width: '100%',
-    height: '100%',
-    resizeMode: 'contain',
-  },
-  restockText: {
-    ...FONTS.bold,
-    fontSize: 12,
-    textAlign: 'center',
-  },
+
 
   suggestedContainer: {
     marginTop: SPACING.xl,
@@ -632,110 +746,25 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+
+  /* ─── Fixed product grid ─── */
   productGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    paddingHorizontal: SPACING.sm,
+    paddingHorizontal: GRID_PADDING,
+    gap: CARD_GAP,
+  },
+  productGridItem: {
+    width: CARD_WIDTH,
   },
 
-  brandCard: {
-    width: 160,
-    height: 192,
-    borderRadius: RADIUS.lg,
-    overflow: 'hidden',
-  },
-  brandImg: {
-    width: '100%',
-    height: '100%',
-  },
-  brandOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-    justifyContent: 'flex-end',
-    padding: SPACING.sm,
-  },
-  brandBadge: {
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: 2,
-    borderRadius: RADIUS.sm,
-    alignSelf: 'flex-start',
-    marginBottom: SPACING.xs,
-  },
-  brandBadgeText: {
-    ...FONTS.bold,
-    fontSize: 10,
-    color: COLORS.white,
-  },
-  brandTitle: {
-    ...FONTS.bold,
-    color: COLORS.white,
-  },
+
 
   categoryChip: { paddingHorizontal: SPACING.lg, paddingVertical: SPACING.sm, borderRadius: RADIUS.full, borderWidth: 1, backgroundColor: COLORS.surfaceLight },
   categoryText: { ...FONTS.medium, fontSize: 13 },
   serviceList: { paddingHorizontal: SPACING.lg },
   empty: { ...FONTS.caption, textAlign: 'center', padding: SPACING.xxl },
 
-  meatHeroContainer: {
-    paddingHorizontal: SPACING.lg,
-    marginTop: SPACING.md,
-  },
-  meatHeroCard: {
-    width: '100%',
-    height: 200,
-    borderRadius: RADIUS.lg,
-    overflow: 'hidden',
-  },
-  meatHeroImg: {
-    width: '100%',
-    height: '100%',
-  },
-  meatHeroOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-    justifyContent: 'flex-end',
-    padding: SPACING.lg,
-  },
-  meatHeroBadge: {
-    backgroundColor: COLORS.warning,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: 4,
-    borderRadius: RADIUS.sm,
-    alignSelf: 'flex-start',
-    marginBottom: SPACING.sm,
-  },
-  meatHeroBadgeText: {
-    ...FONTS.bold,
-    fontSize: 10,
-    color: COLORS.white,
-    textTransform: 'uppercase',
-  },
-  meatHeroTitle: {
-    ...FONTS.h1,
-    color: COLORS.white,
-    marginBottom: 4,
-  },
-  meatHeroSubtitle: {
-    ...FONTS.medium,
-    fontSize: 12,
-    color: COLORS.surfaceLighter,
-  },
-  meatCategoriesContainer: {
-    marginTop: SPACING.xl,
-    marginBottom: SPACING.md,
-  },
-  meatCategoryChip: {
-    paddingHorizontal: SPACING.xl,
-    paddingVertical: SPACING.md,
-    borderRadius: RADIUS.full,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.surface,
-  },
-  meatCategoryText: {
-    ...FONTS.bold,
-    color: COLORS.textSecondary,
-  },
   viewAllBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -748,81 +777,6 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
   },
 
-  clothingBentoContainer: {
-    paddingHorizontal: SPACING.lg,
-    paddingTop: SPACING.xl,
-    gap: SPACING.md,
-  },
-  clothingBentoMain: {
-    width: '100%',
-    height: 160,
-    borderRadius: RADIUS.lg,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: COLORS.borderLight,
-  },
-  clothingBentoImg: {
-    width: '100%',
-    height: '100%',
-  },
-  clothingBentoMainOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0,0,0,0.3)',
-    justifyContent: 'center',
-    padding: SPACING.lg,
-  },
-  clothingBentoBadge: {
-    backgroundColor: COLORS.brand,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: 4,
-    borderRadius: RADIUS.sm,
-    alignSelf: 'flex-start',
-    marginBottom: SPACING.sm,
-  },
-  clothingBentoBadgeText: {
-    ...FONTS.bold,
-    fontSize: 10,
-    color: COLORS.white,
-    textTransform: 'uppercase',
-  },
-  clothingBentoMainTitle: {
-    ...FONTS.h1,
-    color: COLORS.white,
-  },
-  clothingBentoMainSub: {
-    ...FONTS.medium,
-    color: 'rgba(255,255,255,0.9)',
-    marginTop: 4,
-  },
-  clothingBentoRow: {
-    flexDirection: 'row',
-    gap: SPACING.md,
-  },
-  clothingBentoSmall: {
-    flex: 1,
-    height: 128,
-    borderRadius: RADIUS.lg,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: COLORS.borderLight,
-  },
-  clothingBentoSmallOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0,0,0,0.3)',
-    justifyContent: 'flex-end',
-    padding: SPACING.md,
-  },
-  clothingBentoSmallTitle: {
-    ...FONTS.h3,
-    color: COLORS.white,
-    lineHeight: 20,
-  },
-  clothingBentoSmallSub: {
-    ...FONTS.bold,
-    fontSize: 12,
-    color: COLORS.brandLight,
-    marginTop: 2,
-  },
   clothingCatGrid: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -851,5 +805,43 @@ const styles = StyleSheet.create({
     ...FONTS.bold,
     fontSize: 12,
     color: COLORS.textSecondary,
+  },
+
+  /* ─── Loading / Error / Empty states ─── */
+  stateContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: SPACING.xxxl * 2,
+    paddingHorizontal: SPACING.xl,
+    gap: SPACING.md,
+  },
+  stateTitle: {
+    ...FONTS.h3,
+    textAlign: 'center',
+    marginTop: SPACING.sm,
+  },
+  stateSubtitle: {
+    ...FONTS.caption,
+    textAlign: 'center',
+    maxWidth: 260,
+  },
+  retryBtn: {
+    marginTop: SPACING.md,
+    paddingHorizontal: SPACING.xl,
+    paddingVertical: SPACING.md,
+    borderRadius: RADIUS.full,
+  },
+  retryBtnText: {
+    ...FONTS.bold,
+    color: COLORS.white,
+    fontSize: 14,
+  },
+
+  /* ─── Skeleton title placeholder ─── */
+  skeletonTitleBlock: {
+    width: 140,
+    height: 18,
+    borderRadius: 6,
+    backgroundColor: COLORS.surfaceLighter,
   },
 });

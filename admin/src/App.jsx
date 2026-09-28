@@ -44,6 +44,8 @@ const CallLogs = lazy(() => import('./pages/telecalling/CallLogs'));
 const FormFieldConfig = lazy(() => import('./pages/settings/FormFieldConfig'));
 const AppSettings = lazy(() => import('./pages/settings/AppSettings'));
 const ThemeSettings = lazy(() => import('./pages/settings/ThemeSettings'));
+const AdminStoreRedirect = lazy(() => import('./pages/settings/AdminStoreRedirect'));
+const WarehouseSettings = lazy(() => import('./pages/settings/WarehouseSettings'));
 const RevenueReport = lazy(() => import('./pages/reports/RevenueReport'));
 const StorePerformance = lazy(() => import('./pages/reports/StorePerformance'));
 const CustomerGrowth = lazy(() => import('./pages/reports/CustomerGrowth'));
@@ -135,6 +137,8 @@ function AppRoutes() {
 
         {/* Settings */}
         <Route path="settings" element={<ProtectedRoute requiredRole="super_admin"><Suspense fallback={<PageLoading />}><AppSettings /></Suspense></ProtectedRoute>} />
+        <Route path="settings/admin-store-location" element={<ProtectedRoute requiredRole="super_admin"><Suspense fallback={<PageLoading />}><AdminStoreRedirect /></Suspense></ProtectedRoute>} />
+        <Route path="settings/warehouse" element={<ProtectedRoute requiredRole="super_admin"><Suspense fallback={<PageLoading />}><WarehouseSettings /></Suspense></ProtectedRoute>} />
         <Route path="settings/form-fields" element={<ProtectedRoute requiredRole="super_admin"><Suspense fallback={<PageLoading />}><FormFieldConfig /></Suspense></ProtectedRoute>} />
         <Route path="settings/themes" element={<ProtectedRoute requiredRole="super_admin"><Suspense fallback={<PageLoading />}><ThemeSettings /></Suspense></ProtectedRoute>} />
 

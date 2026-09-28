@@ -2,6 +2,18 @@ import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import supabase from '../../lib/supabase';
 
 /**
+ * Hardcoded fallback sections — matches the 4 seeded sections in 012_seed_data.sql.
+ * Used for first-frame rendering before fetchSections() resolves.
+ * IDs are placeholder strings (prefixed with 'fallback_') so we can detect them.
+ */
+const FALLBACK_SECTIONS = [
+  { id: 'fallback_groceries',  name: 'Groceries', theme_color: '#22c55e', icon: 'shopping-basket', sort_order: 1 },
+  { id: 'fallback_meat',       name: 'Meat',      theme_color: '#ef4444', icon: 'beef',            sort_order: 2 },
+  { id: 'fallback_clothing',   name: 'Clothing',  theme_color: '#8b5cf6', icon: 'shirt',           sort_order: 3 },
+  { id: 'fallback_services',   name: 'Services',  theme_color: '#3b82f6', icon: 'wrench',          sort_order: 4 },
+];
+
+/**
  * Theme slice — reads sections from DB so that colors/icons
  * update live when admin edits ThemeSettings, with zero app code changes.
  */
@@ -21,9 +33,9 @@ export const fetchSections = createAsyncThunk(
 const themeSlice = createSlice({
   name: 'theme',
   initialState: {
-    sections: [],
-    activeSectionId: null,
-    activeColor: '#6366f1', // fallback
+    sections: FALLBACK_SECTIONS,
+    activeSectionId: FALLBACK_SECTIONS[0].id,
+    activeColor: FALLBACK_SECTIONS[0].theme_color,
     loading: false,
   },
   reducers: {
@@ -41,12 +53,25 @@ const themeSlice = createSlice({
         state.loading = true;
       })
       .addCase(fetchSections.fulfilled, (state, action) => {
-        state.sections = action.payload;
         state.loading = false;
-        // Default to first section if none active
-        if (!state.activeSectionId && action.payload.length > 0) {
-          state.activeSectionId = action.payload[0].id;
-          state.activeColor = action.payload[0].theme_color;
+        const liveData = action.payload;
+        if (liveData.length === 0) return; // safety: don't clear if DB returned nothing
+
+        // Find which section the user was viewing (by name, since fallback IDs differ)
+        const currentSection = state.sections.find(s => s.id === state.activeSectionId);
+        const currentName = currentSection?.name?.toLowerCase();
+
+        state.sections = liveData;
+
+        // Try to preserve the user's active section by matching name
+        const matchByName = liveData.find(s => s.name?.toLowerCase() === currentName);
+        if (matchByName) {
+          state.activeSectionId = matchByName.id;
+          state.activeColor = matchByName.theme_color;
+        } else {
+          // Fallback to first live section
+          state.activeSectionId = liveData[0].id;
+          state.activeColor = liveData[0].theme_color;
         }
       })
       .addCase(fetchSections.rejected, (state) => {

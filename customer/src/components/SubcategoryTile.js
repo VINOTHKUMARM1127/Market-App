@@ -2,6 +2,7 @@ import React from 'react';
 import { TouchableOpacity, Text, View, StyleSheet, Dimensions } from 'react-native';
 import ImageWithFallback from './ImageWithFallback';
 import { COLORS, SPACING, RADIUS, FONTS } from '../constants/theme';
+import { thumbnailUrl } from '../lib/imageUtils';
 
 export default function SubcategoryTile({ category, onPress, themeColor }) {
   return (
@@ -12,7 +13,7 @@ export default function SubcategoryTile({ category, onPress, themeColor }) {
     >
       <View style={styles.imageContainer}>
         {category.image_url ? (
-          <ImageWithFallback uri={category.image_url} style={styles.image} />
+          <ImageWithFallback uri={thumbnailUrl(category.image_url, 150, 80)} style={styles.image} />
         ) : (
           <View style={[styles.avatarFallback, { backgroundColor: themeColor + '20' }]}>
             <Text style={[styles.avatarText, { color: themeColor }]}>

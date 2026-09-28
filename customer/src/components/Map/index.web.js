@@ -1,101 +1,86 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
+import { MAP_STYLE_URL } from '../../constants/mapConfig';
 
 export const Marker = () => null;
 
 export const MapView = ({ style, region, initialRegion, onPress, children }) => {
   const targetRegion = region || initialRegion;
-  
-  if (targetRegion && targetRegion.latitude && targetRegion.longitude) {
-    const lat = targetRegion.latitude;
-    const lng = targetRegion.longitude;
-    const iframeRef = useRef(null);
+  const mapContainerRef = useRef(null);
+  const mapRef = useRef(null);
+  const markerRef = useRef(null);
+  // Default to true if already loaded, else false
+  const [maplibreLoaded, setMaplibreLoaded] = useState(typeof window !== 'undefined' && !!window.maplibregl);
+
+  const onPressRef = useRef(onPress);
+  useEffect(() => {
+    onPressRef.current = onPress;
+  }, [onPress]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || window.maplibregl) {
+      if (!maplibreLoaded) setMaplibreLoaded(true);
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = 'https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.js';
+    script.async = true;
+    script.onload = () => setMaplibreLoaded(true);
+    document.head.appendChild(script);
+
+    const link = document.createElement('link');
+    link.href = 'https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.css';
+    link.rel = 'stylesheet';
+    document.head.appendChild(link);
+  }, []);
+
+  useEffect(() => {
+    if (!maplibreLoaded || !targetRegion?.latitude || !targetRegion?.longitude || !mapContainerRef.current) return;
     
-    const htmlContent = `
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-          <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-          <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-          <style>
-            body { padding: 0; margin: 0; }
-            html, body, #map { height: 100%; width: 100%; }
-          </style>
-        </head>
-        <body>
-          <div id="map"></div>
-          <script>
-            var map = L.map('map').setView([${lat}, ${lng}], 15);
-            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-              attribution: '&copy; OpenStreetMap'
-            }).addTo(map);
-            
-            var customIcon = L.icon({
-              iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
-              iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
-              shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
-              iconSize: [25, 41],
-              iconAnchor: [12, 41],
-            });
-            
-            var marker = L.marker([${lat}, ${lng}], { icon: customIcon }).addTo(map);
+    if (!mapRef.current) {
+      mapRef.current = new window.maplibregl.Map({
+        container: mapContainerRef.current,
+        style: MAP_STYLE_URL,
+        center: [targetRegion.longitude, targetRegion.latitude],
+        zoom: 15
+      });
 
-            ${onPress ? `
-              map.on('click', function(e) {
-                marker.setLatLng(e.latlng);
-                window.parent.postMessage({ type: 'MAP_CLICK', lat: e.latlng.lat, lng: e.latlng.lng }, '*');
-              });
-            ` : ''}
+      markerRef.current = new window.maplibregl.Marker({ draggable: true })
+        .setLngLat([targetRegion.longitude, targetRegion.latitude])
+        .addTo(mapRef.current);
 
-            window.addEventListener('message', function(event) {
-              if (event.data && event.data.type === 'UPDATE_LOCATION') {
-                var newLat = event.data.lat;
-                var newLng = event.data.lng;
-                map.flyTo([newLat, newLng], map.getZoom());
-                marker.setLatLng([newLat, newLng]);
-              }
-            });
-          </script>
-        </body>
-      </html>
-    `;
-
-    useEffect(() => {
-      const handleMessage = (event) => {
-        if (event.data && event.data.type === 'MAP_CLICK' && onPress) {
-          onPress({
-            nativeEvent: {
-              coordinate: { latitude: event.data.lat, longitude: event.data.lng }
-            }
-          });
+      markerRef.current.on('dragend', () => {
+        const lngLat = markerRef.current.getLngLat();
+        if (onPressRef.current) {
+           onPressRef.current({ nativeEvent: { coordinate: { latitude: lngLat.lat, longitude: lngLat.lng } } });
         }
-      };
-      window.addEventListener('message', handleMessage);
-      return () => window.removeEventListener('message', handleMessage);
-    }, [onPress]);
+      });
 
-    useEffect(() => {
-      if (iframeRef.current && iframeRef.current.contentWindow) {
-        iframeRef.current.contentWindow.postMessage({ type: 'UPDATE_LOCATION', lat, lng }, '*');
-      }
-    }, [lat, lng]);
+      mapRef.current.on('click', (e) => {
+        if (onPressRef.current) {
+           markerRef.current.setLngLat(e.lngLat);
+           onPressRef.current({ nativeEvent: { coordinate: { latitude: e.lngLat.lat, longitude: e.lngLat.lng } } });
+        }
+      });
+    } else {
+      mapRef.current.flyTo({ center: [targetRegion.longitude, targetRegion.latitude] });
+      markerRef.current.setLngLat([targetRegion.longitude, targetRegion.latitude]);
+    }
+  }, [maplibreLoaded, targetRegion?.latitude, targetRegion?.longitude]);
 
+  if (!targetRegion?.latitude || !targetRegion?.longitude) {
     return (
-      <View style={style}>
-        <iframe
-          ref={iframeRef}
-          srcDoc={htmlContent}
-          style={{ width: '100%', height: '100%', border: 0, position: 'absolute' }}
-        />
-        <View style={{ display: 'none' }}>{children}</View>
+      <View style={[style, { backgroundColor: '#f1f5f9', justifyContent: 'center', alignItems: 'center' }]}>
+        <span style={{color: '#94a3b8', fontSize: '13px', fontFamily: 'sans-serif'}}>Location not set</span>
       </View>
     );
   }
 
   return (
-    <View style={[style, { backgroundColor: '#f1f5f9', justifyContent: 'center', alignItems: 'center' }]}>
-      <span style={{color: '#94a3b8', fontSize: '13px', fontFamily: 'sans-serif'}}>Location not set</span>
+    <View style={style}>
+      <div ref={mapContainerRef} style={{ width: '100%', height: '100%', position: 'absolute' }} />
+      <View style={{ display: 'none' }}>{children}</View>
     </View>
   );
 };

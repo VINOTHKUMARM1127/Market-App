@@ -104,15 +104,47 @@ Deno.serve(async (req) => {
     });
   }
 
+  // Double-check with Razorpay API
+  try {
+    const rzpResponse = await fetch(`https://api.razorpay.com/v1/payments/${razorpay_payment_id}`, {
+      headers: {
+        Authorization: "Basic " + btoa(`${Deno.env.get("RAZORPAY_KEY_ID")!}:${RAZORPAY_KEY_SECRET}`),
+      }
+    });
+
+    if (!rzpResponse.ok) {
+      console.error(`Razorpay API verification failed for ${razorpay_payment_id}`);
+      return new Response(JSON.stringify({ error: "Could not verify payment status with Razorpay" }), {
+        status: 502,
+        headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+      });
+    }
+
+    const rzpPayment = await rzpResponse.json();
+    if (rzpPayment.status !== "captured") {
+       console.warn(`Payment ${razorpay_payment_id} is not captured, status: ${rzpPayment.status}`);
+       return new Response(JSON.stringify({ error: "Payment is not captured" }), {
+          status: 400,
+          headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+       });
+    }
+  } catch (err) {
+      console.error("Error communicating with Razorpay API:", err);
+      return new Response(JSON.stringify({ error: "Internal error checking payment" }), {
+          status: 500,
+          headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+      });
+  }
+
   const adminClient = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
-  const { error: captureErr } = await adminClient.rpc("capture_razorpay_payment", {
+  const { error: captureErr } = await adminClient.rpc("confirm_razorpay_payment", {
     p_order_id: order_id,
     p_gateway_order_id: razorpay_order_id,
     p_gateway_payment_id: razorpay_payment_id,
   });
 
   if (captureErr) {
-    console.error("capture_razorpay_payment failed:", captureErr.message);
+    console.error("confirm_razorpay_payment failed:", captureErr.message);
     return new Response(JSON.stringify({ error: captureErr.message }), {
       status: 409,
       headers: { ...CORS_HEADERS, "Content-Type": "application/json" },

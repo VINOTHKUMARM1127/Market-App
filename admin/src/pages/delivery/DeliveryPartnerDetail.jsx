@@ -5,6 +5,27 @@ import { StatusBadge } from '../../components/shared/StatusBadge';
 import { SkeletonDetailPage } from '../../components/ui/States';
 import { ArrowLeft, Truck, FileCheck, MapPin, CheckCircle2, XCircle } from 'lucide-react';
 import { format } from 'date-fns';
+import { useSignedKycUrl } from '../../hooks/useSignedKycUrl';
+
+function DocumentLink({ source, label }) {
+  const { url, loading, error } = useSignedKycUrl(source);
+
+  if (!source) return null;
+
+  if (loading) {
+    return <span className="flex items-center gap-2 text-sm text-slate-400"><FileCheck size={14} /> Loading {label}...</span>;
+  }
+
+  if (error || !url) {
+    return <span className="flex items-center gap-2 text-sm text-danger-500"><FileCheck size={14} /> Failed to load {label}</span>;
+  }
+
+  return (
+    <a href={url} target="_blank" rel="noopener" className="flex items-center gap-2 text-sm text-brand-400 hover:underline">
+      <FileCheck size={14} /> View {label}
+    </a>
+  );
+}
 
 export default function DeliveryPartnerDetail() {
   const { id } = useParams();
@@ -53,8 +74,8 @@ export default function DeliveryPartnerDetail() {
             <div className="flex items-center gap-2">{partner.location_sharing_active ? <CheckCircle2 size={16} className="text-success-400" /> : <XCircle size={16} className="text-danger-400" />}<span className="text-sm">{partner.location_sharing_active ? 'Location Sharing Active' : 'Location Sharing Inactive'}</span></div>
           </div>
           <h3 className="text-sm font-semibold text-slate-700 pt-4">Documents</h3>
-          {partner.aadhar_url && <a href={partner.aadhar_url} target="_blank" rel="noopener" className="flex items-center gap-2 text-sm text-brand-400 hover:underline"><FileCheck size={14} /> View Aadhar</a>}
-          {partner.license_url && <a href={partner.license_url} target="_blank" rel="noopener" className="flex items-center gap-2 text-sm text-brand-400 hover:underline"><FileCheck size={14} /> View License</a>}
+          {partner.aadhar_url && <DocumentLink source={partner.aadhar_url} label="Aadhar" />}
+          {partner.license_url && <DocumentLink source={partner.license_url} label="License" />}
         </div>
 
         <div className="lg:col-span-2 glass-card p-6">

@@ -40,13 +40,17 @@ export default function PaymentPendingScreen({ route, navigation }) {
     // Also check immediately in case it changed before subscription
     checkStatus();
 
-    // Start countdown timer
+    // Start countdown timer and polling
     timerRef.current = setInterval(() => {
       setSecondsLeft((prev) => {
         if (prev <= 1) {
           clearInterval(timerRef.current);
           if (status === 'checking') setStatus('timeout');
           return 0;
+        }
+        // Poll every 5 seconds
+        if (prev % 5 === 0) {
+          checkStatus();
         }
         return prev - 1;
       });
@@ -116,7 +120,7 @@ export default function PaymentPendingScreen({ route, navigation }) {
             
             <TouchableOpacity 
               style={[styles.btnPrimary, { backgroundColor: activeColor, marginTop: SPACING.xl }]}
-              onPress={() => navigation.navigate('HomeTab', { screen: 'Cart' })}
+              onPress={() => navigation.navigate('CartTab', { screen: 'Cart' })}
             >
               <Text style={styles.btnTextPrimary}>Return to Cart</Text>
             </TouchableOpacity>

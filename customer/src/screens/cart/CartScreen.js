@@ -1,12 +1,15 @@
 import React from 'react';
 import { View, Text, FlatList, TouchableOpacity, StyleSheet } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
-import { selectCartItems, selectCartTotal, updateQuantity, removeFromCart, clearCart } from '../../store/slices/cartSlice';
+import { selectCartItems, selectCartTotal, updateQuantityWithSync, adjustQuantityWithSync, clearCartWithSync, removeUnavailableItems } from '../../store/slices/cartSlice';
 import { selectActiveColor } from '../../store/slices/themeSlice';
+import { selectStore, resetToAdminStore } from '../../store/slices/storeContextSlice';
 import ImageWithFallback from '../../components/ImageWithFallback';
 import { MapPin, Package, ShoppingCart } from 'lucide-react-native';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import supabase from '../../lib/supabase';
+import { validateCartItems } from '../../lib/cartValidation';
+import { Alert, ActivityIndicator } from 'react-native';
 
 export default function CartScreen({ navigation }) {
   const dispatch = useDispatch();
@@ -15,6 +18,8 @@ export default function CartScreen({ navigation }) {
   const activeColor = useSelector(selectActiveColor);
   const storeId = useSelector((state) => state.cart.storeId);
   const storeName = useSelector((state) => state.cart.storeName);
+  const { profile } = useSelector((state) => state.auth);
+  const [validating, setValidating] = React.useState(false);
 
   if (items.length === 0) {
     return (
@@ -34,37 +39,49 @@ export default function CartScreen({ navigation }) {
 
   function renderItem({ item }) {
     const handleProductPress = async () => {
-      let productData = null;
+      try {
+        let productData = null;
 
-      if (item.storeId) {
-        const { data } = await supabase
-          .from('store_products')
-          .select('*, product:products(*, variants:product_variants(*))')
-          .eq('store_id', item.storeId)
-          .eq('product_id', item.productId)
-          .single();
-        if (data && data.product) {
-          productData = { ...data.product, price: data.price, mrp: data.mrp };
+        if (item.storeId) {
+          const { data, error } = await supabase
+            .from('store_products')
+            .select('*, product:products(*, variants:product_variants(*))')
+            .eq('store_id', item.storeId)
+            .eq('product_id', item.productId)
+            .maybeSingle();
+          if (error) throw error;
+          if (data && data.product) {
+            productData = { ...data.product, price: data.price, mrp: data.mrp };
+          }
+        } else {
+          const { data, error } = await supabase
+            .from('products')
+            .select('*, variants:product_variants(*)')
+            .eq('id', item.productId)
+            .maybeSingle();
+          if (error) throw error;
+          if (data) productData = data;
         }
-      } else {
-        const { data } = await supabase
-          .from('products')
-          .select('*, variants:product_variants(*)')
-          .eq('id', item.productId)
-          .single();
-        if (data) productData = data;
-      }
 
-      if (productData) {
-        navigation.navigate('HomeTab', {
-          screen: 'ProductDetail',
-          params: {
-            product: productData,
-            sectionId: item.sectionId,
-            storeId: item.storeId,
-            storeName: item.storeName,
-          },
-        });
+        if (productData) {
+          if (item.storeId) {
+            dispatch(selectStore({ id: item.storeId, name: item.storeName, sectionId: item.sectionId }));
+          } else {
+            dispatch(resetToAdminStore());
+          }
+          
+          navigation.navigate('HomeTab', {
+            screen: 'ProductDetail',
+            params: {
+              product: productData,
+              sectionId: item.sectionId,
+            },
+          });
+        } else {
+          Alert.alert('Product Unavailable', 'This product may have been removed.');
+        }
+      } catch (err) {
+        Alert.alert('Error', 'Could not load product details.');
       }
     };
 
@@ -83,14 +100,14 @@ export default function CartScreen({ navigation }) {
         <View style={styles.qControls}>
           <TouchableOpacity
             style={styles.qBtn}
-            onPress={() => dispatch(updateQuantity({ id: item.id, quantity: item.quantity - 1 }))}
+            onPress={() => dispatch(adjustQuantityWithSync({ userId: profile?.id, id: item.id, delta: -1 }))}
           >
             <Text style={styles.qBtnText}>−</Text>
           </TouchableOpacity>
           <Text style={styles.qValue}>{item.quantity}</Text>
           <TouchableOpacity
             style={[styles.qBtn, { backgroundColor: activeColor }]}
-            onPress={() => dispatch(updateQuantity({ id: item.id, quantity: item.quantity + 1 }))}
+            onPress={() => dispatch(adjustQuantityWithSync({ userId: profile?.id, id: item.id, delta: 1 }))}
           >
             <Text style={[styles.qBtnText, { color: COLORS.white }]}>+</Text>
           </TouchableOpacity>
@@ -111,6 +128,13 @@ export default function CartScreen({ navigation }) {
         </View>
       </View>
 
+      {validating && (
+        <View style={styles.validatingOverlay}>
+          <ActivityIndicator size="large" color={activeColor} />
+          <Text style={styles.validatingText}>Validating items...</Text>
+        </View>
+      )}
+
       <FlatList
         data={items}
         keyExtractor={(item) => item.id}
@@ -121,7 +145,12 @@ export default function CartScreen({ navigation }) {
 
       {/* Footer */}
       <View style={styles.footer}>
-        <TouchableOpacity onPress={() => dispatch(clearCart())} style={styles.clearBtn}>
+        <TouchableOpacity onPress={() => {
+          Alert.alert('Clear Cart', 'Remove all items from your cart?', [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Clear', style: 'destructive', onPress: () => dispatch(clearCartWithSync(profile?.id)) },
+          ]);
+        }} style={styles.clearBtn}>
           <Text style={styles.clearText}>Clear Cart</Text>
         </TouchableOpacity>
         <View style={styles.totalRow}>
@@ -129,9 +158,31 @@ export default function CartScreen({ navigation }) {
           <Text style={[styles.totalValue, { color: activeColor }]}>₹{total.toLocaleString('en-IN')}</Text>
         </View>
         <TouchableOpacity
-          style={[styles.checkoutBtn, { backgroundColor: activeColor }]}
-          onPress={() => navigation.navigate('Checkout')}
+          style={[styles.checkoutBtn, { backgroundColor: activeColor }, validating && { opacity: 0.7 }]}
+          onPress={async () => {
+            if (validating) return;
+            setValidating(true);
+            try {
+              const result = await validateCartItems(items, storeId);
+              if (!result.valid) {
+                dispatch(removeUnavailableItems(result.unavailableIds));
+                Alert.alert(
+                  'Items Removed',
+                  'Some items in your cart are no longer available or have no purchasable price:\n\n' +
+                  result.messages.join('\n')
+                );
+              } else {
+                navigation.navigate('Checkout');
+              }
+            } catch (err) {
+              console.error('Validation error:', err);
+              Alert.alert('Error', 'Failed to validate cart items. Please try again.');
+            } finally {
+              setValidating(false);
+            }
+          }}
           activeOpacity={0.7}
+          disabled={validating}
         >
           <Text style={styles.checkoutText}>Proceed to Checkout</Text>
         </TouchableOpacity>
@@ -181,4 +232,6 @@ const styles = StyleSheet.create({
   totalValue: { ...FONTS.bold, fontSize: 20 },
   checkoutBtn: { paddingVertical: 14, borderRadius: RADIUS.md, alignItems: 'center' },
   checkoutText: { ...FONTS.semibold, color: COLORS.white, fontSize: 15 },
+  validatingOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(255,255,255,0.7)', zIndex: 10, justifyContent: 'center', alignItems: 'center' },
+  validatingText: { ...FONTS.medium, marginTop: SPACING.md },
 });

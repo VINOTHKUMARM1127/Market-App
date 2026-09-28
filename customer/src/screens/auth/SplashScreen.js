@@ -21,7 +21,7 @@ export default function SplashScreen() {
       <Animated.View style={[styles.iconContainer, animatedStyle]}>
         <ShoppingCart size={56} color={COLORS.brand} style={styles.logo} />
       </Animated.View>
-      <Text style={styles.title}>Maket</Text>
+      <Text style={styles.title}>Doorly</Text>
       <Text style={styles.subtitle}>Your local market, delivered</Text>
       <ActivityIndicator size="large" color={COLORS.brand} style={styles.loader} />
     </View>

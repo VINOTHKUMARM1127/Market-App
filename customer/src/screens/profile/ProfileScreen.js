@@ -1,25 +1,80 @@
-import React, { useState } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, TextInput, StyleSheet, Alert, ActivityIndicator } from 'react-native';
+import React, { useState, useCallback } from 'react';
+import {
+  View,
+  Text,
+  ScrollView,
+  TouchableOpacity,
+  TextInput,
+  StyleSheet,
+  Alert,
+  ActivityIndicator,
+  Dimensions,
+} from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
-import { CheckCircle, Clock, Edit3, MapPin, Bell, MessageSquare, Globe } from 'lucide-react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import {
+  CheckCircle,
+  Clock,
+  Edit3,
+  MapPin,
+  Bell,
+  MessageSquare,
+  Globe,
+  Heart,
+  ShoppingBag,
+  ChevronRight,
+  LogOut,
+  User,
+  Phone,
+  Mail,
+  Shield,
+  Star,
+} from 'lucide-react-native';
 import supabase from '../../lib/supabase';
 import { clearAuth, fetchProfile } from '../../store/slices/authSlice';
 import { selectActiveColor } from '../../store/slices/themeSlice';
-import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
+import { selectWishlistIds } from '../../store/slices/wishlistSlice';
+import { COLORS, SPACING, RADIUS, FONTS, SHADOWS } from '../../constants/theme';
+import Animated, {
+  useSharedValue,
+  useAnimatedStyle,
+  withSpring,
+  withTiming,
+  FadeIn,
+  FadeInDown,
+  SlideInRight,
+} from 'react-native-reanimated';
+
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
 export default function ProfileScreen({ navigation }) {
   const dispatch = useDispatch();
   const { profile, user } = useSelector((state) => state.auth);
   const activeColor = useSelector(selectActiveColor);
+  const wishlistIds = useSelector(selectWishlistIds);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(profile?.name || '');
   const [phone, setPhone] = useState(profile?.phone || '');
   const [saving, setSaving] = useState(false);
 
+  // Refresh profile data when screen comes into focus
+  useFocusEffect(
+    useCallback(() => {
+      if (profile?.id) {
+        dispatch(fetchProfile(profile.id));
+      }
+    }, [dispatch, profile?.id])
+  );
+
   async function handleSave() {
+    if (!name.trim()) {
+      Alert.alert('Required', 'Please enter your name.');
+      return;
+    }
     setSaving(true);
     try {
-      const { error } = await supabase.from('users')
+      const { error } = await supabase
+        .from('users')
         .update({ name: name.trim(), phone: phone.trim() })
         .eq('id', profile.id);
       if (error) throw error;
@@ -33,116 +88,610 @@ export default function ProfileScreen({ navigation }) {
   }
 
   async function handleLogout() {
-    await supabase.auth.signOut();
-    dispatch(clearAuth());
+    Alert.alert(
+      'Log Out',
+      'Are you sure you want to log out?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Log Out',
+          style: 'destructive',
+          onPress: async () => {
+            await supabase.auth.signOut();
+            dispatch(clearAuth());
+          },
+        },
+      ]
+    );
   }
 
-  return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
-      {/* Avatar */}
-      <View style={styles.avatarSection}>
-        <View style={[styles.avatar, { backgroundColor: activeColor + '20' }]}>
-          <Text style={[styles.avatarText, { color: activeColor }]}>
-            {(profile?.name || 'U').charAt(0).toUpperCase()}
-          </Text>
-        </View>
-        <Text style={styles.name}>{profile?.name || 'User'}</Text>
-        <Text style={styles.email}>{user?.email}</Text>
+  const initials = (profile?.name || 'U')
+    .split(' ')
+    .map((w) => w.charAt(0).toUpperCase())
+    .slice(0, 2)
+    .join('');
 
-        {/* Verification badge — read-only */}
-        <View style={[styles.verificationBadge, { backgroundColor: profile?.verification_status === 'verified' ? COLORS.success + '20' : COLORS.warning + '20' }]}>
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            {profile?.verification_status === 'verified' ? (
-              <CheckCircle size={14} color={COLORS.success} style={{ marginRight: 4 }} />
+  const isVerified = profile?.verification_status === 'verified';
+
+  return (
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.scroll}
+      showsVerticalScrollIndicator={false}
+    >
+      {/* ──── Profile Header Card ──── */}
+      <Animated.View
+        entering={FadeIn.duration(400)}
+        style={[styles.headerCard, { borderColor: activeColor + '18' }]}
+      >
+        {/* Background accent */}
+        <View style={[styles.headerAccent, { backgroundColor: activeColor }]} />
+
+        <View style={styles.headerContent}>
+          {/* Avatar */}
+          <View style={[styles.avatarOuter, { borderColor: activeColor + '30' }]}>
+            <View style={[styles.avatar, { backgroundColor: activeColor + '15' }]}>
+              <Text style={[styles.avatarText, { color: activeColor }]}>
+                {initials}
+              </Text>
+            </View>
+          </View>
+
+          {/* Name and email */}
+          <View style={styles.headerInfo}>
+            <Text style={styles.name} numberOfLines={1}>
+              {profile?.name || 'User'}
+            </Text>
+            <View style={styles.emailRow}>
+              <Mail size={13} color={COLORS.textMuted} />
+              <Text style={styles.email} numberOfLines={1}>
+                {user?.email || '—'}
+              </Text>
+            </View>
+            {profile?.phone ? (
+              <View style={styles.phoneRow}>
+                <Phone size={13} color={COLORS.textMuted} />
+                <Text style={styles.phone} numberOfLines={1}>
+                  {profile.phone}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+        </View>
+
+        {/* Verification badge */}
+        <View style={styles.badgeRow}>
+          <View
+            style={[
+              styles.verificationBadge,
+              {
+                backgroundColor: isVerified
+                  ? COLORS.success + '14'
+                  : COLORS.warning + '14',
+                borderColor: isVerified
+                  ? COLORS.success + '30'
+                  : COLORS.warning + '30',
+              },
+            ]}
+          >
+            {isVerified ? (
+              <CheckCircle size={14} color={COLORS.success} />
             ) : (
-              <Clock size={14} color={COLORS.warning} style={{ marginRight: 4 }} />
+              <Clock size={14} color={COLORS.warning} />
             )}
-            <Text style={[styles.verificationText, { color: profile?.verification_status === 'verified' ? COLORS.success : COLORS.warning }]}>
-              {profile?.verification_status === 'verified' ? 'Verified' : 'Not Verified'}
+            <Text
+              style={[
+                styles.verificationText,
+                { color: isVerified ? COLORS.success : COLORS.warning },
+              ]}
+            >
+              {isVerified ? 'Verified Account' : 'Not Verified'}
             </Text>
           </View>
-        </View>
-      </View>
 
-      {/* Edit profile */}
-      {editing ? (
-        <View style={styles.editSection}>
-          <Text style={styles.label}>Name</Text>
-          <TextInput style={styles.input} value={name} onChangeText={setName} placeholderTextColor={COLORS.textMuted} />
-          <Text style={styles.label}>Phone</Text>
-          <TextInput style={styles.input} value={phone} onChangeText={setPhone} keyboardType="phone-pad" placeholderTextColor={COLORS.textMuted} />
+          {/* Edit button */}
+          <TouchableOpacity
+            style={[styles.editBadge, { backgroundColor: activeColor + '12', borderColor: activeColor + '28' }]}
+            onPress={() => {
+              setName(profile?.name || '');
+              setPhone(profile?.phone || '');
+              setEditing(true);
+            }}
+            activeOpacity={0.7}
+          >
+            <Edit3 size={14} color={activeColor} />
+            <Text style={[styles.editBadgeText, { color: activeColor }]}>Edit</Text>
+          </TouchableOpacity>
+        </View>
+      </Animated.View>
+
+      {/* ──── Edit Profile Modal ──── */}
+      {editing && (
+        <Animated.View
+          entering={FadeInDown.duration(300).springify()}
+          style={styles.editCard}
+        >
+          <Text style={styles.editTitle}>Edit Profile</Text>
+
+          <View style={styles.inputGroup}>
+            <Text style={styles.inputLabel}>Full Name</Text>
+            <View style={[styles.inputWrapper, { borderColor: activeColor + '40' }]}>
+              <User size={18} color={COLORS.textMuted} style={styles.inputIcon} />
+              <TextInput
+                style={styles.input}
+                value={name}
+                onChangeText={setName}
+                placeholder="Enter your name"
+                placeholderTextColor={COLORS.textMuted}
+              />
+            </View>
+          </View>
+
+          <View style={styles.inputGroup}>
+            <Text style={styles.inputLabel}>Phone Number</Text>
+            <View style={[styles.inputWrapper, { borderColor: activeColor + '40' }]}>
+              <Phone size={18} color={COLORS.textMuted} style={styles.inputIcon} />
+              <TextInput
+                style={styles.input}
+                value={phone}
+                onChangeText={setPhone}
+                placeholder="Enter your phone number"
+                placeholderTextColor={COLORS.textMuted}
+                keyboardType="phone-pad"
+              />
+            </View>
+          </View>
+
           <View style={styles.editActions}>
-            <TouchableOpacity style={styles.cancelBtn} onPress={() => setEditing(false)}>
+            <TouchableOpacity
+              style={styles.cancelBtn}
+              onPress={() => setEditing(false)}
+              activeOpacity={0.7}
+            >
               <Text style={styles.cancelText}>Cancel</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={[styles.saveBtn, { backgroundColor: activeColor }]} onPress={handleSave} disabled={saving}>
-              {saving ? <ActivityIndicator color={COLORS.white} size="small" /> : <Text style={styles.saveText}>Save</Text>}
+            <TouchableOpacity
+              style={[styles.saveBtn, { backgroundColor: activeColor }]}
+              onPress={handleSave}
+              disabled={saving}
+              activeOpacity={0.8}
+            >
+              {saving ? (
+                <ActivityIndicator color={COLORS.white} size="small" />
+              ) : (
+                <Text style={styles.saveText}>Save Changes</Text>
+              )}
             </TouchableOpacity>
           </View>
-        </View>
-      ) : (
-        <TouchableOpacity style={styles.menuItem} onPress={() => setEditing(true)}>
-          <Edit3 size={20} color={COLORS.textSecondary} style={styles.menuIcon} />
-          <Text style={styles.menuText}>Edit Profile</Text>
-          <Text style={styles.menuArrow}>›</Text>
-        </TouchableOpacity>
+        </Animated.View>
       )}
 
-      {/* Menu items */}
-      <View style={styles.menu}>
-        <TouchableOpacity style={styles.menuItem} onPress={() => navigation.navigate('Addresses')}>
-          <MapPin size={20} color={COLORS.textSecondary} style={styles.menuIcon} />
-          <Text style={styles.menuText}>My Addresses</Text>
-          <Text style={styles.menuArrow}>›</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.menuItem} onPress={() => navigation.navigate('OrdersTab', { screen: 'Notifications' })}>
-          <Bell size={20} color={COLORS.textSecondary} style={styles.menuIcon} />
-          <Text style={styles.menuText}>Notifications</Text>
-          <Text style={styles.menuArrow}>›</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.menuItem} onPress={() => navigation.navigate('Support')}>
-          <MessageSquare size={20} color={COLORS.textSecondary} style={styles.menuIcon} />
-          <Text style={styles.menuText}>Support</Text>
-          <Text style={styles.menuArrow}>›</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.menuItem} onPress={() => navigation.navigate('Language')}>
-          <Globe size={20} color={COLORS.textSecondary} style={styles.menuIcon} />
-          <Text style={styles.menuText}>Language</Text>
-          <Text style={styles.menuArrow}>›</Text>
-        </TouchableOpacity>
-      </View>
+      {/* ──── Quick Actions ──── */}
+      <Animated.View entering={FadeInDown.delay(100).duration(400)}>
+        <Text style={styles.sectionTitle}>My Activity</Text>
+        <View style={styles.quickActionsRow}>
+          <TouchableOpacity
+            style={styles.quickAction}
+            onPress={() => navigation.navigate('OrdersTab', { screen: 'Orders' })}
+            activeOpacity={0.7}
+          >
+            <View style={[styles.quickActionIcon, { backgroundColor: '#E8F5E9' }]}>
+              <ShoppingBag size={22} color={activeColor} />
+            </View>
+            <Text style={styles.quickActionLabel}>Orders</Text>
+          </TouchableOpacity>
 
-      {/* Logout */}
-      <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout}>
-        <Text style={styles.logoutText}>Log Out</Text>
-      </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.quickAction}
+            onPress={() => navigation.navigate('HomeTab', { screen: 'Wishlist' })}
+            activeOpacity={0.7}
+          >
+            <View style={[styles.quickActionIcon, { backgroundColor: '#FCE4EC' }]}>
+              <Heart size={22} color="#E91E63" />
+            </View>
+            <Text style={styles.quickActionLabel}>Wishlist</Text>
+            {wishlistIds.length > 0 && (
+              <View style={[styles.quickActionBadge, { backgroundColor: activeColor }]}>
+                <Text style={styles.quickActionBadgeText}>{wishlistIds.length}</Text>
+              </View>
+            )}
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.quickAction}
+            onPress={() => navigation.navigate('Addresses')}
+            activeOpacity={0.7}
+          >
+            <View style={[styles.quickActionIcon, { backgroundColor: '#E3F2FD' }]}>
+              <MapPin size={22} color="#1976D2" />
+            </View>
+            <Text style={styles.quickActionLabel}>Addresses</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.quickAction}
+            onPress={() => navigation.navigate('OrdersTab', { screen: 'Orders' })}
+            activeOpacity={0.7}
+          >
+            <View style={[styles.quickActionIcon, { backgroundColor: '#FFF3E0' }]}>
+              <Star size={22} color="#F57C00" />
+            </View>
+            <Text style={styles.quickActionLabel}>Reviews</Text>
+          </TouchableOpacity>
+        </View>
+      </Animated.View>
+
+      {/* ──── Menu Section ──── */}
+      <Animated.View entering={FadeInDown.delay(200).duration(400)}>
+        <Text style={styles.sectionTitle}>Settings</Text>
+        <View style={styles.menuCard}>
+          <MenuItem
+            icon={<Bell size={20} color={activeColor} />}
+            label="Notifications"
+            onPress={() => navigation.navigate('OrdersTab', { screen: 'Notifications' })}
+          />
+          <View style={styles.menuDivider} />
+          <MenuItem
+            icon={<MessageSquare size={20} color={activeColor} />}
+            label="Help & Support"
+            onPress={() => navigation.navigate('Support')}
+          />
+          <View style={styles.menuDivider} />
+          <MenuItem
+            icon={<Globe size={20} color={activeColor} />}
+            label="Language"
+            onPress={() => navigation.navigate('Language')}
+          />
+          <View style={styles.menuDivider} />
+          <MenuItem
+            icon={<Shield size={20} color={activeColor} />}
+            label="Privacy & Security"
+            subtitle="Manage your data preferences"
+          />
+        </View>
+      </Animated.View>
+
+      {/* ──── Logout ──── */}
+      <Animated.View entering={FadeInDown.delay(300).duration(400)}>
+        <TouchableOpacity
+          style={styles.logoutBtn}
+          onPress={handleLogout}
+          activeOpacity={0.7}
+        >
+          <LogOut size={20} color={COLORS.danger} />
+          <Text style={styles.logoutText}>Log Out</Text>
+        </TouchableOpacity>
+      </Animated.View>
+
+      {/* App version */}
+      <Text style={styles.versionText}>Doorly v1.0.0</Text>
+
+      {/* Bottom safe spacing */}
+      <View style={{ height: 32 }} />
     </ScrollView>
   );
 }
 
+/* ─── Reusable MenuItem Component ─── */
+function MenuItem({ icon, label, subtitle, onPress }) {
+  return (
+    <TouchableOpacity
+      style={styles.menuItem}
+      onPress={onPress}
+      activeOpacity={0.6}
+      disabled={!onPress}
+    >
+      <View style={styles.menuItemIconBox}>{icon}</View>
+      <View style={styles.menuItemContent}>
+        <Text style={styles.menuItemLabel}>{label}</Text>
+        {subtitle ? (
+          <Text style={styles.menuItemSubtitle}>{subtitle}</Text>
+        ) : null}
+      </View>
+      <ChevronRight size={18} color={COLORS.textMuted} />
+    </TouchableOpacity>
+  );
+}
+
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.bg },
-  scroll: { padding: SPACING.xl, paddingTop: 20 },
-  avatarSection: { alignItems: 'center', marginBottom: SPACING.xxl },
-  avatar: { width: 80, height: 80, borderRadius: 40, justifyContent: 'center', alignItems: 'center', marginBottom: SPACING.md },
-  avatarText: { fontSize: 32, fontWeight: '700' },
-  name: { ...FONTS.h2 },
-  email: { ...FONTS.caption, marginTop: 4 },
-  verificationBadge: { marginTop: SPACING.md, paddingHorizontal: SPACING.lg, paddingVertical: SPACING.xs, borderRadius: RADIUS.full },
-  verificationText: { ...FONTS.small, fontWeight: '700' },
-  editSection: { backgroundColor: COLORS.surfaceLight, borderRadius: RADIUS.lg, padding: SPACING.xl, marginBottom: SPACING.xl },
-  label: { ...FONTS.medium, fontSize: 13, color: COLORS.textSecondary, marginBottom: SPACING.xs, marginTop: SPACING.md },
-  input: { backgroundColor: COLORS.surface, borderRadius: RADIUS.md, paddingHorizontal: SPACING.lg, paddingVertical: 12, color: COLORS.textPrimary, borderWidth: 1, borderColor: COLORS.border },
-  editActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: SPACING.md, marginTop: SPACING.xl },
-  cancelBtn: { paddingHorizontal: SPACING.xl, paddingVertical: 10 },
-  cancelText: { ...FONTS.medium, color: COLORS.textMuted },
-  saveBtn: { paddingHorizontal: SPACING.xl, paddingVertical: 10, borderRadius: RADIUS.md },
-  saveText: { ...FONTS.semibold, color: COLORS.white },
-  menu: { gap: 1, marginBottom: SPACING.xxl },
-  menuItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: SPACING.lg, borderBottomWidth: 1, borderBottomColor: COLORS.border },
-  menuIcon: { marginRight: SPACING.md },
-  menuText: { ...FONTS.medium, flex: 1 },
-  menuArrow: { ...FONTS.h2, color: COLORS.textMuted },
-  logoutBtn: { paddingVertical: 14, borderRadius: RADIUS.md, borderWidth: 1, borderColor: COLORS.danger, alignItems: 'center', marginTop: SPACING.md },
-  logoutText: { ...FONTS.semibold, color: COLORS.danger },
+  container: {
+    flex: 1,
+    backgroundColor: COLORS.bg,
+  },
+  scroll: {
+    paddingHorizontal: SPACING.lg,
+    paddingTop: 12,
+  },
+
+  /* ── Header Card ── */
+  headerCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.lg + 4,
+    overflow: 'hidden',
+    marginBottom: SPACING.xl,
+    borderWidth: 1,
+    ...SHADOWS.interactive,
+  },
+  headerAccent: {
+    height: 56,
+    borderBottomLeftRadius: 28,
+    borderBottomRightRadius: 28,
+    opacity: 0.9,
+  },
+  headerContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: SPACING.lg,
+    marginTop: -28,
+  },
+  avatarOuter: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    borderWidth: 3,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: COLORS.surface,
+  },
+  avatar: {
+    width: 62,
+    height: 62,
+    borderRadius: 31,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  avatarText: {
+    fontSize: 26,
+    fontFamily: 'PlusJakartaSans_700Bold',
+  },
+  headerInfo: {
+    flex: 1,
+    marginLeft: SPACING.md,
+    paddingTop: 28,
+  },
+  name: {
+    ...FONTS.h2,
+    marginBottom: 2,
+  },
+  emailRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 2,
+  },
+  email: {
+    ...FONTS.caption,
+    flex: 1,
+  },
+  phoneRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 2,
+  },
+  phone: {
+    ...FONTS.caption,
+    flex: 1,
+  },
+  badgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: SPACING.lg,
+    paddingBottom: SPACING.lg,
+    paddingTop: SPACING.md,
+    gap: SPACING.sm,
+  },
+  verificationBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: RADIUS.full,
+    borderWidth: 1,
+  },
+  verificationText: {
+    ...FONTS.small,
+    fontWeight: '700',
+  },
+  editBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: RADIUS.full,
+    borderWidth: 1,
+  },
+  editBadgeText: {
+    ...FONTS.small,
+    fontWeight: '600',
+  },
+
+  /* ── Edit Card ── */
+  editCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.lg,
+    padding: SPACING.xl,
+    marginBottom: SPACING.xl,
+    ...SHADOWS.interactive,
+  },
+  editTitle: {
+    ...FONTS.h3,
+    marginBottom: SPACING.lg,
+  },
+  inputGroup: {
+    marginBottom: SPACING.lg,
+  },
+  inputLabel: {
+    ...FONTS.small,
+    color: COLORS.textSecondary,
+    marginBottom: 6,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  inputWrapper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.bg,
+    borderRadius: RADIUS.md,
+    borderWidth: 1.5,
+    paddingHorizontal: SPACING.md,
+  },
+  inputIcon: {
+    marginRight: SPACING.sm,
+  },
+  input: {
+    flex: 1,
+    paddingVertical: 12,
+    ...FONTS.regular,
+    color: COLORS.textPrimary,
+  },
+  editActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: SPACING.md,
+    marginTop: SPACING.sm,
+  },
+  cancelBtn: {
+    paddingHorizontal: SPACING.xl,
+    paddingVertical: 11,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.bg,
+  },
+  cancelText: {
+    ...FONTS.medium,
+    color: COLORS.textMuted,
+  },
+  saveBtn: {
+    paddingHorizontal: SPACING.xl,
+    paddingVertical: 11,
+    borderRadius: RADIUS.md,
+    minWidth: 120,
+    alignItems: 'center',
+  },
+  saveText: {
+    ...FONTS.semibold,
+    color: COLORS.white,
+  },
+
+  /* ── Section Titles ── */
+  sectionTitle: {
+    ...FONTS.small,
+    color: COLORS.textMuted,
+    textTransform: 'uppercase',
+    letterSpacing: 0.8,
+    marginBottom: SPACING.md,
+    marginLeft: 4,
+  },
+
+  /* ── Quick Actions ── */
+  quickActionsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: SPACING.xl,
+  },
+  quickAction: {
+    alignItems: 'center',
+    flex: 1,
+    position: 'relative',
+  },
+  quickActionIcon: {
+    width: 52,
+    height: 52,
+    borderRadius: 16,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  quickActionLabel: {
+    ...FONTS.caption,
+    color: COLORS.textSecondary,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  quickActionBadge: {
+    position: 'absolute',
+    top: -4,
+    right: '20%',
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 4,
+  },
+  quickActionBadgeText: {
+    color: COLORS.white,
+    fontSize: 10,
+    fontWeight: '800',
+  },
+
+  /* ── Menu Card ── */
+  menuCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.lg,
+    marginBottom: SPACING.xl,
+    overflow: 'hidden',
+    ...SHADOWS.interactive,
+  },
+  menuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 15,
+    paddingHorizontal: SPACING.lg,
+  },
+  menuItemIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: COLORS.bg,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: SPACING.md,
+  },
+  menuItemContent: {
+    flex: 1,
+  },
+  menuItemLabel: {
+    ...FONTS.medium,
+  },
+  menuItemSubtitle: {
+    ...FONTS.caption,
+    fontSize: 11,
+    marginTop: 1,
+  },
+  menuDivider: {
+    height: 1,
+    backgroundColor: COLORS.borderLight,
+    marginLeft: 64,
+  },
+
+  /* ── Logout ── */
+  logoutBtn: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    paddingVertical: 15,
+    borderRadius: RADIUS.lg,
+    backgroundColor: COLORS.danger + '08',
+    borderWidth: 1,
+    borderColor: COLORS.danger + '20',
+  },
+  logoutText: {
+    ...FONTS.semibold,
+    color: COLORS.danger,
+    fontSize: 15,
+  },
+
+  /* ── Version ── */
+  versionText: {
+    ...FONTS.caption,
+    textAlign: 'center',
+    marginTop: SPACING.xl,
+    color: COLORS.textMuted + '80',
+    fontSize: 11,
+  },
 });

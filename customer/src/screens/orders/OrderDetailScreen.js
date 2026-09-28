@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { View, Text, ScrollView, StyleSheet, ActivityIndicator, TouchableOpacity } from 'react-native';
+import React, { useEffect, useState, useCallback } from 'react';
+import { View, Text, ScrollView, StyleSheet, ActivityIndicator, TouchableOpacity, RefreshControl } from 'react-native';
 import { useSelector } from 'react-redux';
 import supabase from '../../lib/supabase';
 import { selectActiveColor } from '../../store/slices/themeSlice';
@@ -14,21 +14,29 @@ export default function OrderDetailScreen({ route, navigation }) {
   const [items, setItems] = useState([]);
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const fetchOrder = useCallback(async () => {
+    const [orderRes, itemsRes, historyRes] = await Promise.all([
+      supabase.from('orders').select('*').eq('id', orderId).single(),
+      supabase.from('order_items').select('*').eq('order_id', orderId),
+      supabase.from('order_status_history').select('*').eq('order_id', orderId).order('created_at'),
+    ]);
+    setOrder(orderRes.data);
+    setItems(itemsRes.data || []);
+    setHistory(historyRes.data || []);
+    setLoading(false);
+  }, [orderId]);
+
+  async function onRefresh() {
+    setRefreshing(true);
+    await fetchOrder();
+    setRefreshing(false);
+  }
 
   useEffect(() => {
-    async function fetch() {
-      const [orderRes, itemsRes, historyRes] = await Promise.all([
-        supabase.from('orders').select('*').eq('id', orderId).single(),
-        supabase.from('order_items').select('*').eq('order_id', orderId),
-        supabase.from('order_status_history').select('*').eq('order_id', orderId).order('created_at'),
-      ]);
-      setOrder(orderRes.data);
-      setItems(itemsRes.data || []);
-      setHistory(historyRes.data || []);
-      setLoading(false);
-    }
-    fetch();
-  }, [orderId]);
+    fetchOrder();
+  }, [fetchOrder]);
 
   if (loading) return <View style={styles.center}><ActivityIndicator size="large" color={activeColor} /></View>;
   if (!order) return <View style={styles.center}><Text style={styles.error}>Order not found</Text></View>;
@@ -36,7 +44,9 @@ export default function OrderDetailScreen({ route, navigation }) {
   const grandTotal = parseFloat(order.total) + parseFloat(order.delivery_charge) + parseFloat(order.platform_fee);
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
+    <ScrollView style={styles.container} contentContainerStyle={styles.scroll}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={activeColor} />}
+    >
       {/* Order header */}
       <View style={styles.header}>
         <Text style={styles.orderId}>#{order.id.slice(0, 8).toUpperCase()}</Text>
@@ -52,14 +62,14 @@ export default function OrderDetailScreen({ route, navigation }) {
       </View>
 
       {/* Driver tracking (if active) */}
-      {order.status === 'out_for_delivery' && (
+      {order.status !== 'delivered' && order.status !== 'cancelled' && (
         <TouchableOpacity
           style={[styles.trackBtn, { backgroundColor: activeColor, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }]}
           onPress={() => navigation.navigate('OrderTracking', { orderId: order.id })}
           activeOpacity={0.7}
         >
           <Truck size={20} color={COLORS.white} style={{ marginRight: 8 }} />
-          <Text style={styles.trackText}>Track Delivery Driver</Text>
+          <Text style={styles.trackText}>{order.status === 'out_for_delivery' ? 'Track Delivery Driver' : 'Track Order'}</Text>
         </TouchableOpacity>
       )}
 

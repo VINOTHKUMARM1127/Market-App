@@ -1,41 +1,45 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import { View, StyleSheet } from 'react-native';
+import { Image } from 'expo-image';
 import { ImageOff } from 'lucide-react-native';
-import Animated, { useSharedValue, useAnimatedStyle, withRepeat, withTiming, withSequence, Easing, FadeIn } from 'react-native-reanimated';
-import { LinearGradient } from 'expo-linear-gradient';
 import { COLORS, RADIUS } from '../constants/theme';
 
-const AnimatedLinearGradient = Animated.createAnimatedComponent(LinearGradient);
-const AnimatedImage = Animated.createAnimatedComponent(require('react-native').Image);
+const blurhash = '|rF?hV%2WCj[ayj[a|j[az_NaeWBj@ayfRayfQfQM{M|azj[azf6fQfQfQIpWXofj[ayj[j[fQayWCoeoeayj[ay';
+
+/**
+ * Derive the original (full-size) URL from a "-thumb" URL.
+ * Returns null if the URL doesn't contain "-thumb".
+ */
+function getFullSizeUrl(thumbUrl) {
+  if (!thumbUrl || typeof thumbUrl !== 'string') return null;
+  const idx = thumbUrl.lastIndexOf('-thumb.');
+  if (idx === -1) return null;
+  return thumbUrl.slice(0, idx) + thumbUrl.slice(idx + 6); // remove "-thumb"
+}
 
 export default function ImageWithFallback({ uri, style, ...props }) {
-  const [failed, setFailed] = useState(false);
-  const [loaded, setLoaded] = useState(false);
   const hasUri = uri && typeof uri === 'string' && uri.trim() !== '';
+  const fullSizeUrl = hasUri ? getFullSizeUrl(uri) : null;
+  const [source, setSource] = useState(uri);
+  const [failed, setFailed] = useState(false);
 
-  const shimmerTranslate = useSharedValue(-100);
-  const imageOpacity = useSharedValue(0);
-
+  // Sync state if uri prop changes
   useEffect(() => {
-    shimmerTranslate.value = withRepeat(
-      withTiming(200, { duration: 1500, easing: Easing.linear }),
-      -1,
-      false
-    );
-  }, []);
+    setSource(uri);
+    setFailed(false);
+  }, [uri]);
 
-  const shimmerStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: shimmerTranslate.value + '%' }],
-  }));
-
-  const imgStyle = useAnimatedStyle(() => ({
-    opacity: imageOpacity.value,
-  }));
+  const handleError = useCallback(() => {
+    if (fullSizeUrl && source !== fullSizeUrl) {
+      // Thumb failed (likely a pre-change image) - try the full-size URL
+      setSource(fullSizeUrl);
+    } else {
+      // Both thumb and full failed, or this wasn't a thumb URL
+      setFailed(true);
+    }
+  }, [fullSizeUrl, source]);
 
   if (!hasUri || failed) {
-    if (!hasUri) {
-      console.warn('[ImageWithFallback] Missing image URL — flagged for admin review');
-    }
     return (
       <View style={[styles.placeholder, style]} {...props}>
         <View style={styles.placeholderIcon}>
@@ -46,53 +50,21 @@ export default function ImageWithFallback({ uri, style, ...props }) {
   }
 
   return (
-    <View style={[styles.container, style]}>
-      {!loaded && (
-        <View style={styles.shimmerContainer}>
-          <AnimatedLinearGradient
-            colors={[COLORS.surfaceLighter, COLORS.surfaceLight, COLORS.surfaceLighter]}
-            start={{ x: 0, y: 0.5 }}
-            end={{ x: 1, y: 0.5 }}
-            style={[StyleSheet.absoluteFill, shimmerStyle]}
-          />
-        </View>
-      )}
-      <AnimatedImage
-        source={{ uri }}
-        style={[styles.image, style, imgStyle]}
-        onLoad={() => {
-          setLoaded(true);
-          imageOpacity.value = withTiming(1, { duration: 300 });
-        }}
-        onError={() => {
-          console.warn(`[ImageWithFallback] Failed to load: ${uri}`);
-          setFailed(true);
-        }}
-        {...props}
-      />
-    </View>
+    <Image
+      key={source}
+      source={{ uri: source }}
+      style={[styles.image, style]}
+      placeholder={{ blurhash }}
+      contentFit={props.contentFit || "cover"}
+      transition={300}
+      cachePolicy="memory-disk"
+      onError={handleError}
+      {...props}
+    />
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    overflow: 'hidden',
-    backgroundColor: COLORS.surfaceLighter,
-    borderRadius: RADIUS.md,
-  },
-  image: {
-    borderRadius: RADIUS.md,
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-  },
-  shimmerContainer: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: COLORS.surfaceLighter,
-    overflow: 'hidden',
-  },
   placeholder: {
     borderRadius: RADIUS.md,
     backgroundColor: COLORS.surfaceLight,
@@ -107,5 +79,8 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surfaceLighter,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  image: {
+    borderRadius: RADIUS.md,
   },
 });

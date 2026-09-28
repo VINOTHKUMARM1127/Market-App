@@ -10,6 +10,8 @@ import {
 } from 'lucide-react';
 import { format } from 'date-fns';
 
+import { useSignedKycUrl } from '../../hooks/useSignedKycUrl';
+
 /**
  * Delivery Partner Approval Queue — rule 4.4
  * VISUALLY AND FUNCTIONALLY SEPARATE from store approvals.
@@ -30,6 +32,31 @@ const REASON_TYPES = [
   { value: 'location_issue', label: 'Location inaccurate / needs resubmission' },
   { value: 'other', label: 'Other' },
 ];
+
+function DocumentThumbnail({ source, label, onClick }) {
+  const { url, loading, error } = useSignedKycUrl(source);
+  
+  if (!source) return null;
+
+  return (
+    <button onClick={() => onClick(url)} className="text-left group" disabled={loading || !url}>
+      <span className="text-xs text-brand-400 mb-1 flex items-center gap-1">
+        <FileCheck size={12} /> {label}
+      </span>
+      {loading ? (
+        <div className="h-16 w-24 rounded-md border border-white/10 flex items-center justify-center bg-white/5">
+          <Loader2 size={16} className="animate-spin text-slate-400" />
+        </div>
+      ) : error ? (
+        <div className="h-16 w-24 rounded-md border border-danger-500/50 flex items-center justify-center bg-danger-500/10 text-danger-500 text-[10px] text-center p-1">
+          Failed
+        </div>
+      ) : (
+        <img src={url} alt={label} className="h-16 w-24 object-cover rounded-md border border-white/10 group-hover:border-brand-500 transition-colors" />
+      )}
+    </button>
+  );
+}
 
 export default function DeliveryApprovalQueue() {
   const [partners, setPartners] = useState([]);
@@ -180,16 +207,18 @@ export default function DeliveryApprovalQueue() {
                     {/* Document links -> Inline Previews */}
                     <div className="flex gap-4 mt-2">
                       {partner.aadhar_url && (
-                        <button onClick={() => setPreviewImage(partner.aadhar_url)} className="text-left group">
-                          <span className="text-xs text-brand-400 mb-1 flex items-center gap-1"><FileCheck size={12} /> Aadhar</span>
-                          <img src={partner.aadhar_url} alt="Aadhar" className="h-16 w-24 object-cover rounded-md border border-white/10 group-hover:border-brand-500 transition-colors" />
-                        </button>
+                        <DocumentThumbnail 
+                          source={partner.aadhar_url} 
+                          label="Aadhar" 
+                          onClick={setPreviewImage} 
+                        />
                       )}
                       {partner.license_url && (
-                        <button onClick={() => setPreviewImage(partner.license_url)} className="text-left group">
-                          <span className="text-xs text-brand-400 mb-1 flex items-center gap-1"><FileCheck size={12} /> License</span>
-                          <img src={partner.license_url} alt="License" className="h-16 w-24 object-cover rounded-md border border-white/10 group-hover:border-brand-500 transition-colors" />
-                        </button>
+                        <DocumentThumbnail 
+                          source={partner.license_url} 
+                          label="License" 
+                          onClick={setPreviewImage} 
+                        />
                       )}
                     </div>
                   </div>

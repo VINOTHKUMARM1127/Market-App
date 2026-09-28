@@ -1,18 +1,22 @@
 {
   "expo": {
-    "name": "customer",
+    "name": "Doorly",
     "slug": "customer",
-    "scheme": "maketcustomer",
+    "scheme": "doorlycustomer",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
+    "splash": {
+      "backgroundColor": "#f7faf8",
+      "resizeMode": "contain"
+    },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.market.customer"
+      "bundleIdentifier": "com.doorly.customer"
     },
     "android": {
-      "package": "com.market.customer",
+      "package": "com.doorly.customer",
       "adaptiveIcon": {
         "backgroundColor": "#F7F8FC",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -25,7 +29,15 @@
     },
     "plugins": [
       "expo-font",
-      "expo-secure-store"
-    ]
+      "expo-secure-store",
+      "expo-web-browser",
+      "expo-build-properties"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "dee31d7d-3142-4ace-a28d-3faea4f1af50"
+      }
+    },
+    "owner": "vinothkumarm1127"
   }
 }

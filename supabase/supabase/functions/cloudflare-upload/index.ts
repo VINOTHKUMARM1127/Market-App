@@ -71,10 +71,15 @@ Deno.serve(async (req) => {
   const fileName = typeof body.fileName === "string" ? body.fileName : "file";
   const folderRaw = typeof body.folder === "string" ? body.folder : "uploads";
   const folder = folderRaw.replace(/[^a-zA-Z0-9/_-]/g, "") || "uploads";
+  const providedKey = typeof body.key === "string" ? body.key : null;
 
   const extMatch = fileName.match(/\.([a-zA-Z0-9]+)$/);
   const ext = (extMatch ? extMatch[1] : "bin").toLowerCase();
-  const key = `${folder}/${crypto.randomUUID()}.${ext}`;
+  
+  let key = `${folder}/${crypto.randomUUID()}.${ext}`;
+  if (providedKey && !providedKey.includes("..") && providedKey.startsWith(`${folder}/`)) {
+    key = providedKey;
+  }
 
   try {
     const objectUrl = new URL(
@@ -91,7 +96,7 @@ Deno.serve(async (req) => {
 
     return json({
       uploadURL: signed.url,
-      publicURL: `${R2_PUBLIC_URL}/${key}`,
+      publicURL: folder === "kyc-docs" ? null : `${R2_PUBLIC_URL}/${key}`,
       key,
     });
   } catch (err) {

@@ -1,10 +1,12 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator, RefreshControl, Image, Alert } from 'react-native';
+import { View, Text, SectionList, TouchableOpacity, StyleSheet, ActivityIndicator, RefreshControl, Alert } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
 import { useFocusEffect } from '@react-navigation/native';
 import supabase from '../../lib/supabase';
 import { selectActiveColor } from '../../store/slices/themeSlice';
-import { addToCart } from '../../store/slices/cartSlice';
+import { addToCartWithSync } from '../../store/slices/cartSlice';
+import { fetchCatalogProducts } from '../../lib/productHelpers';
+import ImageWithFallback from '../../components/ImageWithFallback';
 import { ClipboardList, Truck, CheckCircle, MapPin, RotateCcw, AlertTriangle } from 'lucide-react-native';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
@@ -24,13 +26,52 @@ export default function OrdersScreen({ navigation }) {
 
   const fetchOrders = useCallback(async () => {
     if (!profile) { setLoading(false); return; }
-    const { data } = await supabase
-      .from('orders')
-      .select('*, section:sections(name, theme_color), order_items(*), payments(status, method)')
-      .eq('customer_id', profile.id)
-      .order('created_at', { ascending: false });
-    setOrders(data || []);
-    setLoading(false);
+    
+    try {
+      const [ordersRes, servicesRes] = await Promise.all([
+        supabase
+          .from('orders')
+          .select('*, section:sections(name, theme_color), order_items(*), payments(status, method)')
+          .eq('customer_id', profile.id)
+          .order('created_at', { ascending: false })
+          .limit(50),
+        supabase
+          .from('service_requests')
+          .select('*, service:service_categories(name, image_url)')
+          .eq('customer_id', profile.id)
+          .order('created_at', { ascending: false })
+          .limit(50)
+      ]);
+
+      const productOrders = ordersRes.data || [];
+      const serviceRequests = servicesRes.data || [];
+
+      const mappedServices = serviceRequests.map(sr => ({
+        id: sr.id,
+        created_at: sr.created_at,
+        status: sr.status,
+        total: 0,
+        section: { name: 'Services', theme_color: null },
+        order_items: [{
+          product_id: sr.service_id,
+          product_name: sr.service?.name || 'Service Request',
+          images: sr.service?.image_url ? [sr.service.image_url] : [],
+          product_image: sr.service?.image_url ? [sr.service.image_url] : [],
+          quantity: 1,
+        }],
+        isServiceRequest: true
+      }));
+
+      const allOrders = [...productOrders, ...mappedServices].sort(
+        (a, b) => new Date(b.created_at) - new Date(a.created_at)
+      );
+
+      setOrders(allOrders);
+    } catch (err) {
+      console.error('Error fetching orders:', err);
+    } finally {
+      setLoading(false);
+    }
   }, [profile]);
 
   useFocusEffect(useCallback(() => { fetchOrders(); }, [fetchOrders]));
@@ -43,6 +84,14 @@ export default function OrdersScreen({ navigation }) {
         event: '*',
         schema: 'public',
         table: 'orders',
+        filter: `customer_id=eq.${profile.id}`
+      }, () => {
+        fetchOrders();
+      })
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table: 'service_requests',
         filter: `customer_id=eq.${profile.id}`
       }, () => {
         fetchOrders();
@@ -60,23 +109,50 @@ export default function OrdersScreen({ navigation }) {
     setRefreshing(false);
   }
 
-  function handleReorder(order) {
+  async function handleReorder(order) {
+    if (order.isServiceRequest) {
+      Alert.alert('Cannot reorder', 'Service requests cannot be reordered directly. Please create a new service request.');
+      return;
+    }
     const orderItems = order.order_items || [];
     if (orderItems.length === 0) {
       Alert.alert('Nothing to reorder', "This order doesn't have any items on record.");
       return;
     }
-    orderItems.forEach((oi) => {
-      dispatch(addToCart({
-        productId: oi.product_id,
-        productName: oi.product_name,
-        unitPrice: parseFloat(oi.unit_price),
-        quantity: oi.quantity || 1,
-        storeId: order.store_id || null,
-        sectionId: order.section_id || null,
-      }));
+    
+    // Fetch current prices and variant info
+    const productIds = orderItems.map(oi => oi.product_id);
+    const currentProducts = await fetchCatalogProducts({
+      storeContext: order.store_id
+        ? { id: order.store_id, isAdminStore: false }
+        : { isAdminStore: true },
+      productIds,
     });
-    navigation.navigate('HomeTab', { screen: 'Cart' });
+    const productMap = new Map(currentProducts.map(p => [p.id, p]));
+
+    for (const oi of orderItems) {
+      const current = productMap.get(oi.product_id);
+      if (!current) continue; // Product no longer available
+      const variant = current.variants?.find(v => v.id === oi.variant_id) ||
+                      current.variants?.find(v => v.is_default) ||
+                      current.variants?.[0];
+      dispatch(addToCartWithSync({
+        userId: profile?.id,
+        item: {
+          productId: oi.product_id,
+          productName: current.name,
+          unitPrice: variant?.price ?? current.price ?? 0,
+          quantity: oi.quantity || 1,
+          images: current.images,
+          unit: variant?.label || '',
+          variantId: variant?.id || oi.variant_id || null,
+          storeId: order.store_id || null,
+          storeName: order.store_name || null,
+          sectionId: order.section_id || null,
+        }
+      }));
+    }
+    navigation.navigate('CartTab', { screen: 'Cart' });
   }
 
   if (!profile) {
@@ -102,8 +178,16 @@ export default function OrdersScreen({ navigation }) {
     );
   }
 
-  const activeOrders = orders.filter(o => o.status !== 'delivered' && o.status !== 'cancelled');
-  const pastOrders = orders.filter(o => o.status === 'delivered' || o.status === 'cancelled');
+  // Filter by tab: 'store' shows non-service orders, 'service' shows service orders
+  const isServiceOrder = (o) => o.section?.name?.toLowerCase() === 'services';
+  const tabFiltered = orders.filter(o => activeTab === 'service' ? isServiceOrder(o) : !isServiceOrder(o));
+  const activeOrders = tabFiltered.filter(o => o.status !== 'delivered' && o.status !== 'cancelled');
+  const pastOrders = tabFiltered.filter(o => o.status === 'delivered' || o.status === 'cancelled');
+
+  const sections = [
+    { title: 'Active Orders', data: activeOrders },
+    { title: 'Past Orders', data: pastOrders },
+  ].filter(s => s.data.length > 0);
 
   function renderOrderCard(item, isActive) {
     // Determine the first product name/image
@@ -116,7 +200,8 @@ export default function OrdersScreen({ navigation }) {
     }
 
     // Fallback images if no order items data or no images (we'll just use a placeholder)
-    const imgUrl = "https://lh3.googleusercontent.com/aida-public/AB6AXuCOnj6_0WlOUfnQbMyHsozfJqjOKw0Pr6KPtUyUs6TlchmC3DZAlckCk6vJDrZRLvy7f4Lp3bVpUNogBtyRuDVVGS_PIGgbJhRz8C9hvJ4t0y_Tjvm9mnituVGNljGRs7e9E6pgtXEPDC6XslGBBG1wIXAj2abm7tfkKYeAFSvc5d-WlxQSGjFbTzJHchzWaUoZ0EoBnPM2G05oyAHbQ9g0pV17hb-Bcne29okBKOeDb7ViZ7RJE2v6";
+    const firstItem = item.order_items?.[0];
+    const imgUrl = firstItem?.product_image?.[0] || firstItem?.images?.[0] || null;
 
     // Status logic
     let displayStatus = item.status.replace(/_/g, ' ').toUpperCase();
@@ -152,7 +237,12 @@ export default function OrdersScreen({ navigation }) {
       <TouchableOpacity
         key={item.id}
         style={styles.card}
-        activeOpacity={0.7}
+        activeOpacity={item.isServiceRequest ? 1 : 0.7}
+        onPress={() => {
+          if (!item.isServiceRequest) {
+            navigation.navigate('OrderDetail', { orderId: item.id });
+          }
+        }}
       >
         {/* Header */}
         <View style={styles.cardHeader}>
@@ -173,8 +263,8 @@ export default function OrdersScreen({ navigation }) {
 
         {/* Body */}
         <View style={styles.cardBody}>
-          <Image 
-            source={{ uri: imgUrl }} 
+          <ImageWithFallback 
+            uri={imgUrl} 
             style={[styles.thumbnail, !isActive && { opacity: 0.7 }]} 
           />
           <View style={styles.cardDetails}>
@@ -190,87 +280,84 @@ export default function OrdersScreen({ navigation }) {
         </View>
 
         {/* Footer Actions */}
-        <View style={styles.cardFooter}>
-          {isActive ? (
-            <TouchableOpacity 
-              style={[styles.actionBtnPrimary, { backgroundColor: activeColor }]}
-              onPress={() => navigation.navigate('OrderTracking', { orderId: item.id })}
-            >
-              <MapPin size={16} color={COLORS.white} />
-              <Text style={styles.actionBtnTextPrimary}>Track Order</Text>
-            </TouchableOpacity>
-          ) : (
-            <View style={styles.pastActionsRow}>
+        {!item.isServiceRequest && (
+          <View style={styles.cardFooter}>
+            {isActive ? (
               <TouchableOpacity 
-                style={styles.actionBtnSecondary}
-                onPress={() => navigation.navigate('OrderDetail', { orderId: item.id })}
+                style={[styles.actionBtnPrimary, { backgroundColor: activeColor }]}
+                onPress={() => navigation.navigate('OrderTracking', { orderId: item.id })}
               >
-                <Text style={styles.actionBtnTextSecondary}>Details</Text>
+                <MapPin size={16} color={COLORS.white} />
+                <Text style={styles.actionBtnTextPrimary}>Track Order</Text>
               </TouchableOpacity>
-              <TouchableOpacity 
-                style={styles.actionBtnPrimaryLow}
-                onPress={() => handleReorder(item)}
-              >
-                <RotateCcw size={16} color={COLORS.textPrimary} />
-                <Text style={styles.actionBtnTextPrimaryLow}>Reorder</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-        </View>
+            ) : (
+              <View style={styles.pastActionsRow}>
+                <TouchableOpacity 
+                  style={styles.actionBtnSecondary}
+                  onPress={() => navigation.navigate('OrderDetail', { orderId: item.id })}
+                >
+                  <Text style={styles.actionBtnTextSecondary}>Details</Text>
+                </TouchableOpacity>
+                <TouchableOpacity 
+                  style={styles.actionBtnPrimaryLow}
+                  onPress={() => handleReorder(item)}
+                >
+                  <RotateCcw size={16} color={COLORS.textPrimary} />
+                  <Text style={styles.actionBtnTextPrimaryLow}>Reorder</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
+        )}
       </TouchableOpacity>
     );
   }
 
   return (
     <View style={styles.container}>
-      <ScrollView
+      <SectionList
+        style={styles.sectionsContainer}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={activeColor} />}
-      >
-        {/* Top Segmented Control */}
-        <View style={styles.tabContainer}>
-          <View style={styles.tabBg}>
-            <TouchableOpacity 
-              style={[styles.tab, activeTab === 'store' && { backgroundColor: activeColor }]} 
-              onPress={() => setActiveTab('store')}
-            >
-              <Text style={[styles.tabText, activeTab === 'store' && styles.tabTextActive]}>Store</Text>
-            </TouchableOpacity>
-            <TouchableOpacity 
-              style={[styles.tab, activeTab === 'service' && { backgroundColor: activeColor }]} 
-              onPress={() => setActiveTab('service')}
-            >
-              <Text style={[styles.tabText, activeTab === 'service' && styles.tabTextActive]}>Service</Text>
-            </TouchableOpacity>
+        sections={sections}
+        keyExtractor={(item) => item.id}
+        ListHeaderComponent={
+          <View style={styles.tabContainer}>
+            <View style={styles.tabBg}>
+              <TouchableOpacity 
+                style={[styles.tab, activeTab === 'store' && { backgroundColor: activeColor }]} 
+                onPress={() => setActiveTab('store')}
+              >
+                <Text style={[styles.tabText, activeTab === 'store' && styles.tabTextActive]}>Store</Text>
+              </TouchableOpacity>
+              <TouchableOpacity 
+                style={[styles.tab, activeTab === 'service' && { backgroundColor: activeColor }]} 
+                onPress={() => setActiveTab('service')}
+              >
+                <Text style={[styles.tabText, activeTab === 'service' && styles.tabTextActive]}>Service</Text>
+              </TouchableOpacity>
+            </View>
           </View>
-        </View>
-
-        {orders.length === 0 ? (
-          <View style={styles.empty}>
-            <ClipboardList size={48} color={COLORS.textMuted} />
-            <Text style={styles.emptyTitle}>No orders yet</Text>
-          </View>
-        ) : (
-          <View style={styles.sectionsContainer}>
-            {/* Active Orders Section */}
-            {activeOrders.length > 0 && (
-              <View style={styles.section}>
-                <Text style={styles.sectionTitle}>Active Orders</Text>
-                {activeOrders.map(item => renderOrderCard(item, true))}
-              </View>
-            )}
-
-            {/* Past Orders Section */}
-            {pastOrders.length > 0 && (
-              <View style={styles.section}>
-                <Text style={styles.sectionTitle}>Past Orders</Text>
-                {pastOrders.map(item => renderOrderCard(item, false))}
-              </View>
-            )}
-          </View>
+        }
+        ListEmptyComponent={
+          orders.length === 0 ? (
+            <View style={styles.empty}>
+              <ClipboardList size={48} color={COLORS.textMuted} />
+              <Text style={styles.emptyTitle}>No orders yet</Text>
+            </View>
+          ) : (
+            <View style={styles.empty}>
+              <ClipboardList size={48} color={COLORS.textMuted} />
+              <Text style={styles.emptyTitle}>No {activeTab} orders</Text>
+            </View>
+          )
+        }
+        renderItem={({ item, section }) => renderOrderCard(item, section.title === 'Active Orders')}
+        renderSectionHeader={({ section }) => (
+          <Text style={styles.sectionTitle}>{section.title}</Text>
         )}
-      </ScrollView>
+      />
     </View>
   );
 }

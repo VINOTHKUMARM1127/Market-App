@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, StyleSheet, Dimensions } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, StyleSheet, Dimensions, Alert } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
-import { addToCart, selectCartStoreId } from '../../store/slices/cartSlice';
+import { addToCartWithSync, selectCartStoreId } from '../../store/slices/cartSlice';
 import { selectActiveColor } from '../../store/slices/themeSlice';
+import { selectActiveStore } from '../../store/slices/storeContextSlice';
+import { selectWishlistIdSet, toggleWishlist } from '../../store/slices/wishlistSlice';
 import ImageWithFallback from '../../components/ImageWithFallback';
 import supabase from '../../lib/supabase';
 import { MapPin, Package, AlertTriangle, Heart, Share2, Star, Info, ChevronDown, ChevronUp, Home, Truck, ShieldCheck, CreditCard, ArrowRight } from 'lucide-react-native';
@@ -14,10 +16,12 @@ const { width } = Dimensions.get('window');
 
 
 export default function ProductDetailScreen({ route, navigation }) {
-  const { product, sectionId, storeId = null, storeName = null } = route.params;
+  const { product, sectionId } = route.params;
   const dispatch = useDispatch();
   const activeColor = useSelector(selectActiveColor);
   const cartStoreId = useSelector(selectCartStoreId);
+  const activeStore = useSelector(selectActiveStore);
+  
   const [quantity, setQuantity] = useState(1);
   const [selectedPackIndex, setSelectedPackIndex] = useState(0);
   const [highlightsOpen, setHighlightsOpen] = useState(false);
@@ -25,10 +29,13 @@ export default function ProductDetailScreen({ route, navigation }) {
   const [reviews, setReviews] = useState([]);
   const [reviewsLoading, setReviewsLoading] = useState(true);
   const [similarProducts, setSimilarProducts] = useState([]);
-  const [isWishlisted, setIsWishlisted] = useState(false);
   const [variants, setVariants] = useState([]);
   const [variantsLoading, setVariantsLoading] = useState(true);
-  const { profile } = useSelector((state) => state.auth);
+  const { profile, user } = useSelector((state) => state.auth);
+  const userId = user?.id || profile?.id;
+  
+  const wishlistIdSet = useSelector(selectWishlistIdSet);
+  const isWishlisted = wishlistIdSet.has(product.id);
 
   useEffect(() => {
     async function fetchRating() {
@@ -48,18 +55,8 @@ export default function ProductDetailScreen({ route, navigation }) {
       setReviews(data || []);
       setReviewsLoading(false);
     }
-    async function checkWishlist() {
-      if (!profile?.id) return;
-      const { data } = await supabase
-        .from('wishlists')
-        .select('id')
-        .eq('customer_id', profile.id)
-        .eq('product_id', product.id);
-      setIsWishlisted(data && data.length > 0);
-    }
     fetchRating();
     fetchReviews();
-    checkWishlist();
   }, [product.id, profile?.id]);
 
   const images = product.images || [];
@@ -68,7 +65,7 @@ export default function ProductDetailScreen({ route, navigation }) {
     let cancelled = false;
     async function fetchVariants() {
       // MVP: If it's a partner store, they don't have variants
-      if (storeId) {
+      if (!activeStore.isAdminStore) {
         if (!cancelled) {
           setVariants([{ id: null, label: product.unit || '1 Pack', price: product.price, mrp: product.mrp }]);
           setVariantsLoading(false);
@@ -89,7 +86,7 @@ export default function ProductDetailScreen({ route, navigation }) {
     }
     fetchVariants();
     return () => { cancelled = true; };
-  }, [product.id, storeId]);
+  }, [product.id, activeStore]);
 
   const selectedPack = variants[selectedPackIndex] || variants[0] || {};
   const currentPriceNum = selectedPack.price != null ? parseFloat(selectedPack.price) : (product.price != null ? parseFloat(product.price) : 0);
@@ -116,12 +113,12 @@ export default function ProductDetailScreen({ route, navigation }) {
   React.useEffect(() => {
     let cancelled = false;
     async function fetchSimilar() {
-      if (storeId) {
+      if (!activeStore.isAdminStore) {
         // Store/partner products live in store_products, not products
         const { data, error } = await supabase
           .from('store_products')
           .select('*, product:products!inner(*)')
-          .eq('store_id', storeId)
+          .eq('store_id', activeStore.id)
           .neq('product_id', product.id)
           .eq('is_available', true)
           .limit(6);
@@ -149,46 +146,55 @@ export default function ProductDetailScreen({ route, navigation }) {
     }
     fetchSimilar();
     return () => { cancelled = true; };
-  }, [product.id, sectionId, storeId]);
+  }, [product.id, sectionId, activeStore]);
 
   function handleAddToCart() {
-    dispatch(addToCart({
-      productId: product.id,
-      productName: product.name,
-      quantity,
-      unitPrice: currentPriceNum,
-      images: product.images,
-      unit: selectedPack.label,
-      storeId,
-      storeName,
-      sectionId,
-      variantId: selectedPack.id,
+    if (switchingPaths) {
+      Alert.alert(
+        'Switch Store?',
+        'Adding this item will clear your current cart from a different store.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Continue', onPress: doAddToCart },
+        ]
+      );
+      return;
+    }
+    doAddToCart();
+  }
+
+  function doAddToCart() {
+    dispatch(addToCartWithSync({
+      userId,
+      item: {
+        productId: product.id,
+        productName: product.name,
+        quantity,
+        unitPrice: currentPriceNum,
+        images: product.images,
+        unit: selectedPack.label,
+        storeId: activeStore.isAdminStore ? null : activeStore.id,
+        storeName: activeStore.isAdminStore ? null : activeStore.name,
+        sectionId,
+        variantId: selectedPack.id,
+      }
     }));
     navigation.navigate('CartTab', { screen: 'Cart' });
   }
 
   function handleSelectSimilarProduct(item) {
-    navigation.push('ProductDetail', { product: item, sectionId, storeId, storeName });
+    navigation.push('ProductDetail', { product: item, sectionId });
   }
 
-  const handleToggleWishlist = async () => {
-    if (!profile?.id) return;
-    const newState = !isWishlisted;
-    setIsWishlisted(newState);
-    try {
-      if (newState) {
-        await supabase.from('wishlists').insert({ customer_id: profile.id, product_id: product.id });
-      } else {
-        await supabase.from('wishlists').delete().eq('customer_id', profile.id).eq('product_id', product.id);
-      }
-    } catch (err) {
-      console.error(err);
-      setIsWishlisted(!newState);
+  const handleToggleWishlist = () => {
+    if (userId) {
+      dispatch(toggleWishlist({ userId, productId: product.id }));
     }
   };
 
   // Warn if switching paths
-  const switchingPaths = cartStoreId !== null && cartStoreId !== storeId;
+  const currentStoreId = activeStore.isAdminStore ? null : activeStore.id;
+  const switchingPaths = cartStoreId !== null && cartStoreId !== currentStoreId;
 
   return (
     <View style={styles.container}>
@@ -196,15 +202,14 @@ export default function ProductDetailScreen({ route, navigation }) {
         
         {/* Product Image Gallery */}
         <View style={styles.heroSection}>
-          <View style={styles.badgeTopLeft}>
-            <Text style={styles.bestsellerText}>Bestseller</Text>
-          </View>
+          {product.is_bestseller && (
+            <View style={styles.badgeTopLeft}>
+              <Text style={styles.bestsellerText}>Bestseller</Text>
+            </View>
+          )}
           <View style={styles.actionTopRight}>
             <TouchableOpacity style={styles.iconBtn} onPress={handleToggleWishlist}>
               <Heart size={20} color={isWishlisted ? COLORS.danger : COLORS.textPrimary} fill={isWishlisted ? COLORS.danger : 'transparent'} />
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.iconBtn}>
-              <Share2 size={20} color={COLORS.textPrimary} />
             </TouchableOpacity>
           </View>
 
@@ -216,7 +221,7 @@ export default function ProductDetailScreen({ route, navigation }) {
           </View>
           <View style={styles.titlePriceSection}>
             <Text style={styles.title}>{product.name}</Text>
-            <Text style={styles.brand}>By GENERIC</Text>
+            {product.brand ? <Text style={styles.brand}>By {product.brand}</Text> : null}
 
             <View style={styles.priceRow}>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -251,9 +256,11 @@ export default function ProductDetailScreen({ route, navigation }) {
           <Text style={styles.name}>{product.name}</Text>
           <Text style={styles.subtitle}>Sourced directly from local farmers</Text>
           
-          <View style={styles.specialBadge}>
-            <Text style={styles.specialBadgeText}>Special Price</Text>
-          </View>
+          {hasDiscount && (
+            <View style={styles.specialBadge}>
+              <Text style={styles.specialBadgeText}>Special Price</Text>
+            </View>
+          )}
           
           <View style={styles.priceRow}>
             {hasDiscount && <Text style={styles.originalPrice}>{originalPrice}</Text>}
@@ -288,11 +295,11 @@ export default function ProductDetailScreen({ route, navigation }) {
           )}
 
           {/* Owner Stock / Store Badge */}
-          {storeId ? (
+          {!activeStore.isAdminStore ? (
             <View style={styles.guaranteeBox}>
               <MapPin size={20} color={activeColor} style={{ marginTop: 2 }} />
               <View style={styles.guaranteeTextCol}>
-                <Text style={styles.guaranteeTitle}>From {storeName || 'Store'}</Text>
+                <Text style={styles.guaranteeTitle}>From {activeStore.name}</Text>
                 <Text style={styles.guaranteeDesc}>Delivered from local partner store.</Text>
               </View>
             </View>
@@ -329,18 +336,6 @@ export default function ProductDetailScreen({ route, navigation }) {
             <View style={styles.accordionContent}>
               <View style={styles.highlightsGrid}>
                 <View style={styles.highlightItem}>
-                  <Text style={styles.highlightLabel}>Type</Text>
-                  <Text style={styles.highlightValue}>Groceries</Text>
-                </View>
-                <View style={styles.highlightItem}>
-                  <Text style={styles.highlightLabel}>Dietary Preference</Text>
-                  <Text style={styles.highlightValue}>Vegetarian</Text>
-                </View>
-                <View style={styles.highlightItem}>
-                  <Text style={styles.highlightLabel}>Shelf Life</Text>
-                  <Text style={styles.highlightValue}>6 Months</Text>
-                </View>
-                <View style={styles.highlightItem}>
                   <Text style={styles.highlightLabel}>Form Factor</Text>
                   <Text style={styles.highlightValue}>{product.unit || 'Pack'}</Text>
                 </View>
@@ -358,19 +353,11 @@ export default function ProductDetailScreen({ route, navigation }) {
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Delivery details</Text>
           <View style={styles.deliveryCard}>
-            <View style={styles.deliveryCardHeader}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Home size={18} color={COLORS.textSecondary} />
-                <Text style={styles.deliveryAddressType}>Home</Text>
-                <Text style={styles.deliveryAddressText} numberOfLines={1}>123, Main Street, Area...</Text>
-              </View>
-              <ArrowRight size={18} color={COLORS.textSecondary} />
-            </View>
             <View style={styles.deliveryCardBody}>
               <Truck size={20} color={activeColor} style={{ marginTop: 2 }} />
               <View>
-                <Text style={styles.deliveryETA}><Text style={{ fontStyle: 'italic', fontWeight: 'bold' }}>EXPRESS</Text> Delivery by Tomorrow</Text>
-                <Text style={styles.deliverySubtext}>Order within 2 hrs 30 mins</Text>
+                <Text style={styles.deliveryETA}>Delivery details at checkout</Text>
+                <Text style={styles.deliverySubtext}>Add items to cart to see delivery estimate</Text>
               </View>
             </View>
           </View>
@@ -434,9 +421,6 @@ export default function ProductDetailScreen({ route, navigation }) {
           <View style={styles.section}>
             <View style={styles.similarHeader}>
               <Text style={styles.sectionTitle}>Similar Products</Text>
-              <TouchableOpacity style={styles.similarArrowBtn}>
-                <ArrowRight size={16} color={COLORS.surface} />
-              </TouchableOpacity>
             </View>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.similarScroll}>
               {similarProducts.map((item, index) => (

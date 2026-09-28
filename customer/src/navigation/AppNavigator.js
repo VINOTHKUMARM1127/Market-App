@@ -1,8 +1,10 @@
 import React, { useEffect } from 'react';
 import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
 import { useSelector, useDispatch } from 'react-redux';
-import { setSession, setLoading, fetchProfile } from '../store/slices/authSlice';
+import { setSession, setLoading, fetchProfile, clearAuth } from '../store/slices/authSlice';
 import { fetchSections } from '../store/slices/themeSlice';
+import { fetchWishlist } from '../store/slices/wishlistSlice';
+import { fetchCart } from '../store/slices/cartSlice';
 import supabase from '../lib/supabase';
 import AuthStack from './AuthStack';
 import MainTabs from './MainTabs';
@@ -30,18 +32,27 @@ export default function AppNavigator() {
     // Check initial session
     supabase.auth.getSession().then(({ data: { session: s } }) => {
       dispatch(setSession(s));
-      if (s?.user) {
-        dispatch(fetchProfile(s.user.id));
-      }
-      dispatch(setLoading(false));
+      // Don't hide splash yet — wait for profile fetch triggered by onAuthStateChange.
+      // If there's no session, we can safely hide splash now.
+      if (!s) dispatch(setLoading(false));
     });
 
     // Listen for auth changes
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (_event, newSession) => {
+      (event, newSession) => {
         dispatch(setSession(newSession));
-        if (newSession?.user) {
+        // Fetch data on sign-in, initial session, or token refresh
+        if ((event === 'SIGNED_IN' || event === 'INITIAL_SESSION') && newSession?.user) {
           dispatch(fetchProfile(newSession.user.id));
+          dispatch(fetchWishlist(newSession.user.id));
+          dispatch(fetchCart(newSession.user.id));
+        }
+        // Re-sync wishlist from DB on token refresh to stay current
+        if (event === 'TOKEN_REFRESHED' && newSession?.user) {
+          dispatch(fetchWishlist(newSession.user.id));
+        }
+        if (event === 'SIGNED_OUT') {
+          dispatch(clearAuth());
         }
       }
     );

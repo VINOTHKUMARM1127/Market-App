@@ -14,7 +14,7 @@ export default function StorePerformance() {
     setLoading(true);
     // Aggregate store performance (simplified version, ideally done via a DB view or Edge Function)
     const [storesRes, ordersRes] = await Promise.all([
-      supabase.from('stores').select('id, name, status, fulfillment_mode, section:sections(name)').eq('status', 'approved'),
+      supabase.from('stores').select('id, name, status, fulfillment_mode, section:sections(name)').eq('status', 'approved').eq('is_admin_store', false),
       supabase.from('orders').select('store_id, total').eq('status', 'delivered').not('store_id', 'is', null)
     ]);
 

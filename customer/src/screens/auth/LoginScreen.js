@@ -103,7 +103,7 @@ export default function LoginScreen({ navigation }) {
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <View style={styles.header}>
           <ShoppingCart size={56} color={COLORS.brand} style={styles.logo} />
-          <Text style={styles.title}>Welcome to Maket</Text>
+          <Text style={styles.title}>Welcome to Doorly</Text>
           <Text style={styles.subtitle}>Sign in to continue</Text>
         </View>
 

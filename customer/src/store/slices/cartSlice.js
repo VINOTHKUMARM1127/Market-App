@@ -1,20 +1,235 @@
-import { createSlice } from '@reduxjs/toolkit';
+import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
+import { clearAuth } from './authSlice';
+import supabase from '../../lib/supabase';
 
-/**
- * Cart slice — enforces Path A/B separation:
- *  - Path A items have storeId = null (master catalog / owner stock)
- *  - Path B items have a specific storeId
- *  - You cannot mix Path A and Path B items in the same cart
- */
+// Helper function to calculate item ID
+const getItemId = (item) => `${item.productId}_${item.variantId || 'default'}_${item.storeId || 'owner'}`;
+
+// Module-level write queue to serialize DB writes per cart item
+const cartSyncQueue = new Map(); // itemId -> Promise
+
+function enqueueCartSync(itemId, syncFn) {
+  const prev = cartSyncQueue.get(itemId) || Promise.resolve();
+  const next = prev.then(syncFn, syncFn); // always chain, even on error
+  cartSyncQueue.set(itemId, next);
+  return next;
+}
+
+export const fetchCart = createAsyncThunk(
+  'cart/fetchCart',
+  async (userId, { rejectWithValue }) => {
+    try {
+      const { data, error } = await supabase
+        .from('cart_items')
+        .select('*, product:products(name, images)')
+        .eq('customer_id', userId);
+
+      if (error) throw error;
+
+      if (!data || data.length === 0) {
+        return { items: [], storeId: null, storeName: null, sectionId: null };
+      }
+
+      // Map DB data to Redux state format
+      const items = data.map((row) => ({
+        id: getItemId({
+          productId: row.product_id,
+          variantId: row.variant_id,
+          storeId: row.store_id
+        }),
+        productId: row.product_id,
+        productName: row.product?.name || 'Unknown Product',
+        quantity: Number(row.quantity),
+        unitPrice: Number(row.unit_price),
+        images: row.product?.images || [],
+        unit: row.unit || '',
+        storeId: row.store_id,
+        storeName: row.store_name,
+        sectionId: row.section_id,
+        variantId: row.variant_id,
+      }));
+
+      // Assume all items in a valid cart have the same storeId/sectionId
+      return {
+        items,
+        storeId: items[0].storeId,
+        storeName: items[0].storeName,
+        sectionId: items[0].sectionId,
+      };
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const addToCartWithSync = createAsyncThunk(
+  'cart/addToCartWithSync',
+  async ({ userId, item }, { dispatch, getState, rejectWithValue }) => {
+    // If store switched, clear old store's items from DB
+    const prevStoreId = getState().cart.storeId;
+    const newStoreId = item.storeId || null;
+    if (prevStoreId !== newStoreId && getState().cart.items.length > 0) {
+      if (userId) {
+        await supabase.from('cart_items').delete().eq('customer_id', userId);
+      }
+    }
+
+    // 1. Optimistic UI update
+    dispatch(addToCart(item));
+
+    if (!userId) return; // Allow anonymous cart if no user, though persistence won't happen
+
+    const state = getState();
+    // Get the exact item state after it was added to redux
+    const currentItem = state.cart.items.find(i => i.id === getItemId(item));
+    
+    // Check if we need to clear other store items in DB because of Path A/B switch
+    // If the cart was cleared by addToCart (because storeId changed), we should clear the DB too.
+    // For simplicity, we just UPSERT the new item. A more robust implementation would clear old DB cart.
+    
+    try {
+      await enqueueCartSync(currentItem.id, async () => {
+        // Delete existing item to avoid constraint issues with nulls
+        let deleteQuery = supabase.from('cart_items').delete().eq('customer_id', userId).eq('product_id', item.productId);
+        if (item.variantId) deleteQuery = deleteQuery.eq('variant_id', item.variantId);
+        else deleteQuery = deleteQuery.is('variant_id', null);
+        if (item.storeId) deleteQuery = deleteQuery.eq('store_id', item.storeId);
+        else deleteQuery = deleteQuery.is('store_id', null);
+        await deleteQuery;
+
+        const { error } = await supabase
+          .from('cart_items')
+          .insert({
+            customer_id: userId,
+            product_id: item.productId,
+            variant_id: item.variantId || null,
+            store_id: item.storeId || null,
+            store_name: item.storeName || null,
+            section_id: item.sectionId || null,
+            quantity: currentItem.quantity, // use current aggregated quantity
+            unit_price: item.unitPrice,
+            unit: item.unit || '',
+          });
+
+        if (error) throw error;
+      });
+    } catch (err) {
+      // In a robust app, we'd revert the optimistic update here.
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const updateQuantityWithSync = createAsyncThunk(
+  'cart/updateQuantityWithSync',
+  async ({ userId, id, quantity }, { dispatch, getState, rejectWithValue }) => {
+    const state = getState();
+    const item = state.cart.items.find(i => i.id === id);
+    if (!item) return;
+
+    // Optimistic UI update
+    dispatch(updateQuantity({ id, quantity }));
+
+    if (!userId) return;
+
+    try {
+      await enqueueCartSync(id, async () => {
+        if (quantity <= 0) {
+          // Delete from DB
+          let query = supabase.from('cart_items').delete().eq('customer_id', userId).eq('product_id', item.productId);
+          if (item.variantId) query = query.eq('variant_id', item.variantId);
+          else query = query.is('variant_id', null);
+          if (item.storeId) query = query.eq('store_id', item.storeId);
+          else query = query.is('store_id', null);
+
+          const { error } = await query;
+          if (error) throw error;
+        } else {
+          // Update in DB
+          let query = supabase.from('cart_items').update({ quantity }).eq('customer_id', userId).eq('product_id', item.productId);
+          if (item.variantId) query = query.eq('variant_id', item.variantId);
+          else query = query.is('variant_id', null);
+          if (item.storeId) query = query.eq('store_id', item.storeId);
+          else query = query.is('store_id', null);
+          
+          const { error } = await query;
+          if (error) throw error;
+        }
+      });
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const adjustQuantityWithSync = createAsyncThunk(
+  'cart/adjustQuantityWithSync',
+  async ({ userId, id, delta }, { dispatch, getState, rejectWithValue }) => {
+    const state = getState();
+    const item = state.cart.items.find(i => i.id === id);
+    if (!item) return;
+    const newQuantity = item.quantity + delta;
+    return dispatch(updateQuantityWithSync({ userId, id, quantity: newQuantity }));
+  }
+);
+
+export const removeFromCartWithSync = createAsyncThunk(
+  'cart/removeFromCartWithSync',
+  async ({ userId, itemId }, { dispatch, getState, rejectWithValue }) => {
+    const state = getState();
+    const item = state.cart.items.find(i => i.id === itemId);
+    if (!item) return;
+
+    dispatch(removeFromCart(itemId));
+
+    if (!userId) return;
+
+    try {
+      let query = supabase.from('cart_items').delete().eq('customer_id', userId).eq('product_id', item.productId);
+      if (item.variantId) query = query.eq('variant_id', item.variantId);
+      else query = query.is('variant_id', null);
+      if (item.storeId) query = query.eq('store_id', item.storeId);
+      else query = query.is('store_id', null);
+
+      const { error } = await query;
+      if (error) throw error;
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const clearCartWithSync = createAsyncThunk(
+  'cart/clearCartWithSync',
+  async (userId, { dispatch, rejectWithValue }) => {
+    dispatch(clearCart());
+    if (!userId) return;
+    try {
+      const { error } = await supabase.from('cart_items').delete().eq('customer_id', userId);
+      if (error) throw error;
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+
 const cartSlice = createSlice({
   name: 'cart',
   initialState: {
-    items: [],        // { id, productId, productName, quantity, unitPrice, images, unit, storeId, storeName, sectionId }
+    items: [],        // { id, productId, productName, quantity, unitPrice, images, unit, storeId, storeName, sectionId, variantId }
     storeId: null,    // null = Path A, UUID = Path B
     storeName: null,
     sectionId: null,
   },
   reducers: {
+    setCart(state, action) {
+      const { items, storeId, storeName, sectionId } = action.payload;
+      state.items = items || [];
+      state.storeId = storeId || null;
+      state.storeName = storeName || null;
+      state.sectionId = sectionId || null;
+    },
     addToCart(state, action) {
       const item = action.payload;
       // Enforce Path A/B: can't mix store_id types
@@ -26,14 +241,14 @@ const cartSlice = createSlice({
       state.storeName = item.storeName || null;
       state.sectionId = item.sectionId;
 
-      const existing = state.items.find(
-        (i) => i.productId === item.productId && i.variantId === item.variantId && i.storeId === item.storeId
-      );
+      const id = getItemId(item);
+      const existing = state.items.find((i) => i.id === id);
+      
       if (existing) {
         existing.quantity += item.quantity || 1;
       } else {
         state.items.push({
-          id: `${item.productId}_${item.variantId || 'default'}_${item.storeId || 'owner'}`,
+          id,
           productId: item.productId,
           productName: item.productName,
           quantity: item.quantity || 1,
@@ -77,6 +292,30 @@ const cartSlice = createSlice({
       state.storeName = null;
       state.sectionId = null;
     },
+    removeUnavailableItems(state, action) {
+      const unavailableIds = action.payload; // array of item IDs to remove
+      state.items = state.items.filter((i) => !unavailableIds.includes(i.id));
+      if (state.items.length === 0) {
+        state.storeId = null;
+        state.storeName = null;
+        state.sectionId = null;
+      }
+    },
+  },
+  extraReducers: (builder) => {
+    builder
+      .addCase(fetchCart.fulfilled, (state, action) => {
+        state.items = action.payload.items;
+        state.storeId = action.payload.storeId;
+        state.storeName = action.payload.storeName;
+        state.sectionId = action.payload.sectionId;
+      })
+      .addCase(clearAuth, (state) => {
+        state.items = [];
+        state.storeId = null;
+        state.storeName = null;
+        state.sectionId = null;
+      });
   },
 });
 
@@ -89,5 +328,5 @@ export const selectCartCount = (state) =>
 export const selectCartStoreId = (state) => state.cart.storeId;
 export const selectCartSectionId = (state) => state.cart.sectionId;
 
-export const { addToCart, updateQuantity, removeFromCart, clearCart } = cartSlice.actions;
+export const { setCart, addToCart, updateQuantity, removeFromCart, clearCart, removeUnavailableItems } = cartSlice.actions;
 export default cartSlice.reducer;

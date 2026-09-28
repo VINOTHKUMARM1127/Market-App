@@ -1,11 +1,12 @@
-import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ActivityIndicator, Image, TouchableOpacity, ScrollView, Linking } from 'react-native';
+import React, { useEffect, useState, useCallback } from 'react';
+import { View, Text, StyleSheet, ActivityIndicator, Image, TouchableOpacity, ScrollView, Linking, RefreshControl } from 'react-native';
 import { useSelector } from 'react-redux';
 import supabase from '../../lib/supabase';
 import { selectActiveColor } from '../../store/slices/themeSlice';
-import { Phone, Check, Truck, HelpCircle, ArrowLeft } from 'lucide-react-native';
+import { Phone, Check, Truck, HelpCircle, ArrowLeft, RefreshCw } from 'lucide-react-native';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import { LinearGradient } from 'expo-linear-gradient'; // if available, or fallback to View
+import MapView, { Marker } from '../../components/Map';
 
 /**
  * Order tracking screen — rule 4.7:
@@ -20,20 +21,28 @@ export default function OrderTrackingScreen({ route, navigation }) {
   const [history, setHistory] = useState([]);
   const [assignment, setAssignment] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const fetchData = useCallback(async () => {
+    const [orderRes, historyRes, assignmentRes] = await Promise.all([
+      supabase.from('orders').select('*').eq('id', orderId).single(),
+      supabase.from('order_status_history').select('*').eq('order_id', orderId).order('created_at'),
+      supabase.from('delivery_assignments').select('*, partner:delivery_partners(name, phone)').eq('order_id', orderId).order('created_at', { ascending: false }).limit(1).maybeSingle(),
+    ]);
+    setOrder(orderRes.data);
+    setHistory(historyRes.data || []);
+    setAssignment(assignmentRes.data);
+    setLoading(false);
+  }, [orderId]);
+
+  async function onRefresh() {
+    setRefreshing(true);
+    await fetchData();
+    setRefreshing(false);
+  }
 
   useEffect(() => {
-    async function fetch() {
-      const [orderRes, historyRes, assignmentRes] = await Promise.all([
-        supabase.from('orders').select('*').eq('id', orderId).single(),
-        supabase.from('order_status_history').select('*').eq('order_id', orderId).order('created_at'),
-        supabase.from('delivery_assignments').select('*, partner:delivery_partners(name, phone)').eq('order_id', orderId).order('created_at', { ascending: false }).limit(1).single(),
-      ]);
-      setOrder(orderRes.data);
-      setHistory(historyRes.data || []);
-      setAssignment(assignmentRes.data);
-      setLoading(false);
-    }
-    fetch();
+    fetchData();
 
     const channel = supabase
       .channel(`order-${orderId}`)
@@ -47,14 +56,23 @@ export default function OrderTrackingScreen({ route, navigation }) {
         supabase.from('order_status_history')
           .select('*').eq('order_id', orderId).order('created_at')
           .then(({ data }) => setHistory(data || []));
+        // Don't re-fetch assignments on order status change — 
+        // the delivery_assignments channel listener handles that separately
+      })
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table: 'delivery_assignments',
+        filter: `order_id=eq.${orderId}`,
+      }, () => {
         supabase.from('delivery_assignments')
-          .select('*, partner:delivery_partners(name, phone)').eq('order_id', orderId).order('created_at', { ascending: false }).limit(1).single()
+          .select('*, partner:delivery_partners(name, phone)').eq('order_id', orderId).order('created_at', { ascending: false }).limit(1).maybeSingle()
           .then(({ data }) => setAssignment(data));
       })
       .subscribe();
 
     return () => supabase.removeChannel(channel);
-  }, [orderId]);
+  }, [orderId, fetchData]);
 
   if (loading) return <View style={styles.center}><ActivityIndicator size="large" color={activeColor} /></View>;
   if (!order) return <View style={styles.center}><Text style={styles.error}>Order not found</Text></View>;
@@ -89,19 +107,39 @@ export default function OrderTrackingScreen({ route, navigation }) {
           <ArrowLeft size={24} color={COLORS.textPrimary} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Tracking #{order.id.slice(0, 8).toUpperCase()}</Text>
-        <TouchableOpacity style={styles.headerBtn}>
+        <TouchableOpacity style={styles.headerBtn} onPress={onRefresh}>
+          <RefreshCw size={20} color={activeColor} />
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.headerBtn} onPress={() => navigation.navigate('ProfileTab', { screen: 'Support' })}>
           <HelpCircle size={24} color={activeColor} />
         </TouchableOpacity>
       </View>
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={activeColor} />}
+      >
         
         {/* Map Header */}
         <View style={styles.mapContainer}>
-          <Image 
-            source={{ uri: 'https://lh3.googleusercontent.com/aida-public/AB6AXuC6QzJRvAwkLSPk3csB4fYtR5cfOj8Q7PVfQr9KpNKNeBpsaua9650ETOc_7uJaUuBwpE415RzAPkKJD2Ynv3aEtIWkAhei6wViIwO1-WP0avL43D9lAWiQXOhfoc9iWl9otQWIbn9UjWnS-2J43Gguy_Qt5VXHc6xBkCt0o-ZbAvg0Ri33hBBvqAaO9vkeeEhz4sqHBtlLJTj6-VzxezMbE3CBwGrVaZ2DA62dJf2nujZreKXY_awm' }}
-            style={styles.mapImage}
-          />
+          {order?.delivery_lat && order?.delivery_lng ? (
+            <MapView
+              style={styles.mapImage}
+              initialRegion={{
+                latitude: order.delivery_lat,
+                longitude: order.delivery_lng,
+                latitudeDelta: 0.01,
+                longitudeDelta: 0.01,
+              }}
+              scrollEnabled={false}
+              zoomEnabled={false}
+            >
+              <Marker coordinate={{ latitude: order.delivery_lat, longitude: order.delivery_lng }} />
+            </MapView>
+          ) : (
+            <View style={[styles.mapImage, { backgroundColor: COLORS.surfaceLight, justifyContent: 'center', alignItems: 'center' }]}>
+              <Truck size={32} color={COLORS.textMuted} />
+            </View>
+          )}
           {/* Gradient Overlay approximation using semi-transparent view since expo-linear-gradient might not be installed, we use a simple view */}
           <View style={styles.mapGradient} />
         </View>
@@ -119,10 +157,11 @@ export default function OrderTrackingScreen({ route, navigation }) {
           {isOutForDelivery && (
             <View style={styles.partnerCard}>
               <View style={styles.partnerAvatarBox}>
-                <Image 
-                  source={{ uri: 'https://lh3.googleusercontent.com/aida-public/AB6AXuC0g-KzFoUfyJCwrH_lQwpog2BH95iSEvdOb_7xQv_S4AiVKMlnuuhnSkqcfaDJSn0so8OElLSBAZgj-gXud2xVK27jexKzjZgi7GCX4xojsa7csyokNoG7mJuX7OGsgvpjPKMGqgohMEwIhBFv-G1irxDqpdW4RCssAc6HbRhz9wWS0-QE3SXsiQXbVguzSnacOb-7ytWiNlVyIDe5fXjUT18ewqvqRbMGXI1cl_5DDwTE_o7F8Z3f' }} 
-                  style={styles.partnerAvatar} 
-                />
+                <View style={[styles.partnerAvatar, { backgroundColor: activeColor + '20', justifyContent: 'center', alignItems: 'center' }]}>
+                  <Text style={{ fontWeight: '700', color: activeColor, fontSize: 18 }}>
+                    {(assignment?.partner?.name || 'D').charAt(0).toUpperCase()}
+                  </Text>
+                </View>
               </View>
               <View style={styles.partnerInfo}>
                 <Text style={styles.partnerName}>{assignment?.partner?.name}</Text>

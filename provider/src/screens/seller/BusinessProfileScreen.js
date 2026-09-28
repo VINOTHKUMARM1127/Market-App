@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, ActivityIndicator } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, ActivityIndicator, Platform } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
 import supabase from '../../lib/supabase';
 import { fetchStore } from '../../store/slices/authSlice';
 import { ArrowLeft } from '../../constants/icons';
 import AnimatedPressable from '../../components/AnimatedPressable';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
+import LocationField from '../../components/LocationField';
 
 export default function BusinessProfileScreen({ navigation }) {
   const dispatch = useDispatch();
@@ -15,11 +16,16 @@ export default function BusinessProfileScreen({ navigation }) {
   const [address, setAddress] = useState(store?.address || '');
   const [phone, setPhone] = useState(store?.owner_phone || '');
   const [email, setEmail] = useState(store?.owner_email || '');
+  const [location, setLocation] = useState(store?.lat && store?.lng ? { latitude: Number(store.lat), longitude: Number(store.lng) } : null);
   const [loading, setLoading] = useState(false);
 
   async function handleSave() {
     if (!name.trim()) {
       Alert.alert('Error', 'Shop name is required');
+      return;
+    }
+    if (!location) {
+      Alert.alert('Error', 'Please select a location on the map');
       return;
     }
 
@@ -31,7 +37,8 @@ export default function BusinessProfileScreen({ navigation }) {
         p_address: address.trim() || null,
         p_owner_phone: phone.trim() || null,
         p_owner_email: email.trim() || null,
-        // lat/lng could be added here if we had a map picker
+        p_lat: location.latitude,
+        p_lng: location.longitude,
       });
 
       if (error) throw error;
@@ -74,6 +81,17 @@ export default function BusinessProfileScreen({ navigation }) {
           placeholderTextColor={COLORS.textMuted}
           multiline
           numberOfLines={3}
+        />
+
+        <Text style={styles.label}>Location</Text>
+        <LocationField 
+          value={location}
+          onChange={(loc) => {
+            setLocation(loc);
+            if (loc.address && !address.trim()) {
+              setAddress(loc.address);
+            }
+          }}
         />
 
         <Text style={styles.label}>Business Phone</Text>
@@ -143,6 +161,7 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border,
   },
   textArea: { height: 100, textAlignVertical: 'top' },
+  buttonText: { ...FONTS.semibold, color: COLORS.black, fontSize: 15 },
   infoBox: {
     backgroundColor: COLORS.surface,
     borderRadius: RADIUS.md,
@@ -160,5 +179,4 @@ const styles = StyleSheet.create({
     marginTop: SPACING.xl,
   },
   buttonDisabled: { opacity: 0.6 },
-  buttonText: { ...FONTS.semibold, color: COLORS.black, fontSize: 15 },
 });

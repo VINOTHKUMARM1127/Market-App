@@ -3,8 +3,9 @@ import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, Alert,
 import { useSelector } from 'react-redux';
 import * as Location from 'expo-location';
 import supabase from '../../lib/supabase';
+import getAccurateLocation from '../../lib/getAccurateLocation';
 import { selectActiveColor } from '../../store/slices/themeSlice';
-import { MapPin, Check } from 'lucide-react-native';
+import { MapPin, Check, AlertTriangle } from 'lucide-react-native';
 import Animated, { useSharedValue, useAnimatedStyle, withSpring } from 'react-native-reanimated';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import MapView, { Marker } from '../../components/Map';
@@ -20,6 +21,8 @@ export default function AddAddressScreen({ navigation }) {
   const [saving, setSaving] = useState(false);
   const [locating, setLocating] = useState(false);
   const [searching, setSearching] = useState(false);
+  const [locationHint, setLocationHint] = useState(null);
+  const [lowConfidenceWarning, setLowConfidenceWarning] = useState(false);
 
   const btnScale = useSharedValue(1);
   const animatedBtnStyle = useAnimatedStyle(() => ({
@@ -28,15 +31,27 @@ export default function AddAddressScreen({ navigation }) {
 
   async function handleUseCurrentLocation() {
     setLocating(true);
+    setLocationHint(null);
+    setLowConfidenceWarning(false);
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') {
         Alert.alert('Permission Denied', 'Location permission is required to auto-detect your address.');
         return;
       }
-      const location = await Location.getCurrentPositionAsync({});
-      setLat(location.coords.latitude);
-      setLng(location.coords.longitude);
+      
+      const { coords, lowConfidence } = await getAccurateLocation({
+        onAttempt: (attempt, accuracy) => {
+          setLocationHint(`Refining location… (±${Math.round(accuracy)}m)`);
+        }
+      });
+      
+      setLat(coords.latitude);
+      setLng(coords.longitude);
+      setLowConfidenceWarning(lowConfidence);
+      setLocationHint(null);
+
+      const location = { coords };
 
       // Reverse geocode
       if (Platform.OS === 'web') {
@@ -103,6 +118,10 @@ export default function AddAddressScreen({ navigation }) {
       Alert.alert('Required', 'Please enter an address');
       return;
     }
+    if (!lat || !lng) {
+      Alert.alert('Pin Required', 'Please use "Current Location" or "Locate on Map" to set a delivery pin before saving.');
+      return;
+    }
     setSaving(true);
     try {
       if (isDefault) {
@@ -154,7 +173,10 @@ export default function AddAddressScreen({ navigation }) {
       {/* Auto-detect */}
       <TouchableOpacity style={styles.detectBtn} onPress={handleUseCurrentLocation} disabled={locating}>
         {locating ? (
-          <ActivityIndicator color={activeColor} size="small" />
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACING.sm }}>
+            <ActivityIndicator color={activeColor} size="small" />
+            {locationHint && <Text style={[styles.detectText, { color: activeColor }]}>{locationHint}</Text>}
+          </View>
         ) : (
           <View style={{ flexDirection: 'row', alignItems: 'center' }}>
             <MapPin size={16} color={activeColor} style={{ marginRight: 6 }} />
@@ -227,6 +249,12 @@ export default function AddAddressScreen({ navigation }) {
             <MapPin size={14} color={COLORS.textMuted} style={{ marginRight: 4 }} />
             <Text style={styles.coords}>{lat.toFixed(4)}, {lng.toFixed(4)} (Tap map to move pin)</Text>
           </View>
+          {lowConfidenceWarning && (
+            <View style={styles.warningBox}>
+              <AlertTriangle size={16} color={COLORS.warning} />
+              <Text style={styles.warningText}>This location may not be precise — drag the pin to your exact spot</Text>
+            </View>
+          )}
         </View>
       ) : (
         <View style={styles.emptyMapPlaceholder}>
@@ -282,4 +310,6 @@ const styles = StyleSheet.create({
   mapContainer: { marginTop: SPACING.lg, marginBottom: SPACING.sm },
   mapPreview: { height: 180, width: '100%', borderRadius: RADIUS.md, borderWidth: 1, borderColor: COLORS.borderLight, overflow: 'hidden' },
   emptyMapPlaceholder: { height: 180, width: '100%', borderRadius: RADIUS.md, backgroundColor: COLORS.surfaceLight, borderWidth: 1, borderColor: COLORS.border, borderStyle: 'dashed', marginTop: SPACING.lg, justifyContent: 'center', alignItems: 'center', padding: SPACING.lg },
+  warningBox: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, backgroundColor: COLORS.warning + '15', padding: SPACING.sm, borderRadius: RADIUS.sm, marginTop: SPACING.sm, borderWidth: 1, borderColor: COLORS.warning + '30' },
+  warningText: { ...FONTS.medium, fontSize: 12, color: '#9a6300', flex: 1 },
 });

@@ -38,10 +38,9 @@ export default function AddressesScreen({ navigation }) {
   }
 
   async function handleSetDefault(id) {
-    // Clear all defaults first
-    await supabase.from('addresses').update({ is_default: false }).eq('user_id', profile.id);
-    // Set the selected one
+    // Set new default first — if this succeeds, the old one can be cleared safely
     await supabase.from('addresses').update({ is_default: true }).eq('id', id);
+    await supabase.from('addresses').update({ is_default: false }).eq('user_id', profile.id).neq('id', id);
     fetchAddresses();
   }
 

@@ -1,22 +1,22 @@
-import React, { useEffect } from 'react';
-import { NavigationContainer, DarkTheme } from '@react-navigation/native';
+import React, { useEffect, useRef } from 'react';
+import Constants, { ExecutionEnvironment } from 'expo-constants';
+import { NavigationContainer, DarkTheme, createNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useSelector, useDispatch } from 'react-redux';
 import {
   setSession, setLoading, fetchProfile,
-  fetchStore, fetchDeliveryPartner, fetchServiceProvider,
+  fetchStore, fetchServiceProvider,
 } from '../store/slices/authSlice';
 import supabase from '../lib/supabase';
 import AuthStack from './AuthStack';
 import OnboardingStack from './OnboardingStack';
 import SellerTabs from './SellerTabs';
-import DeliveryTabs from './DeliveryTabs';
 import SplashScreen from '../screens/auth/SplashScreen';
 import PendingApprovalScreen from '../screens/onboarding/PendingApprovalScreen';
-import RoleSelectScreen from '../screens/auth/RoleSelectScreen';
 import { COLORS } from '../constants/theme';
 
 const Stack = createNativeStackNavigator();
+const navigationRef = createNavigationContainerRef();
 
 const navTheme = {
   ...DarkTheme,
@@ -33,8 +33,9 @@ const navTheme = {
 
 export default function AppNavigator() {
   const dispatch = useDispatch();
-  const { session, profile, store, deliveryPartner, serviceProvider, targetRole, loading } =
+  const { session, profile, store, serviceProvider, loading } =
     useSelector((state) => state.auth);
+  const cleanupNotifRef = useRef(null);
 
   useEffect(() => {
     // Check initial session
@@ -59,13 +60,38 @@ export default function AppNavigator() {
     return () => subscription.unsubscribe();
   }, [dispatch]);
 
+  const isExpoGo = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
+
+  // Setup push notification listeners with navigationRef for deep linking
+  useEffect(() => {
+    if (!session?.user || isExpoGo) return;
+
+    import('../lib/pushNotifications').then(module => {
+      // Clean up any previous listeners
+      if (cleanupNotifRef.current) cleanupNotifRef.current();
+      cleanupNotifRef.current = module.setupNotificationListeners(navigationRef);
+    }).catch(err => console.warn('Push notification listener setup failed:', err));
+
+    return () => {
+      if (cleanupNotifRef.current) {
+        cleanupNotifRef.current();
+        cleanupNotifRef.current = null;
+      }
+    };
+  }, [session?.user?.id, isExpoGo]);
+
   function loadAllProfiles(userId) {
     dispatch(fetchProfile(userId));
     dispatch(fetchStore(userId));
-    dispatch(fetchDeliveryPartner(userId));
     dispatch(fetchServiceProvider(userId));
-    
-    // Register for push notifications
+
+    // Push notifications are not supported in Expo Go (Android/iOS) on SDK 53+.
+    // Only attempt registration in a dev-client or standalone/production build.
+    if (isExpoGo) {
+      console.log('Skipping push notification registration: running in Expo Go.');
+      return;
+    }
+
     import('../lib/pushNotifications').then(module => {
       module.registerForPushNotificationsAsync(userId);
     }).catch(err => console.warn('Push registration failed:', err));
@@ -78,7 +104,7 @@ export default function AppNavigator() {
   // Not logged in
   if (!session) {
     return (
-      <NavigationContainer theme={navTheme}>
+      <NavigationContainer theme={navTheme} ref={navigationRef}>
         <AuthStack />
       </NavigationContainer>
     );
@@ -87,7 +113,7 @@ export default function AppNavigator() {
   // Logged in but no public.users profile yet (OTP not verified, or profile not created)
   if (!profile) {
     return (
-      <NavigationContainer theme={navTheme}>
+      <NavigationContainer theme={navTheme} ref={navigationRef}>
         <AuthStack />
       </NavigationContainer>
     );
@@ -97,57 +123,30 @@ export default function AppNavigator() {
   if (store || serviceProvider) {
     if (store && store.status !== 'approved') {
       return (
-        <NavigationContainer theme={navTheme}>
+        <NavigationContainer theme={navTheme} ref={navigationRef}>
           <PendingApprovalScreen status={store.status} rejectionReason={store.rejection_reason} entityType="store" />
         </NavigationContainer>
       );
     }
     if (!store && serviceProvider && serviceProvider.status !== 'approved') {
       return (
-        <NavigationContainer theme={navTheme}>
+        <NavigationContainer theme={navTheme} ref={navigationRef}>
           <PendingApprovalScreen status={serviceProvider.status} rejectionReason={serviceProvider.rejection_reason} entityType="service_provider" />
         </NavigationContainer>
       );
     }
     return (
-      <NavigationContainer theme={navTheme}>
+      <NavigationContainer theme={navTheme} ref={navigationRef}>
         <SellerTabs />
       </NavigationContainer>
     );
   }
 
-  // 2. Consumer World (Delivery) Path
-  if (deliveryPartner) {
-    if (!deliveryPartner.verified) {
-      return (
-        <NavigationContainer theme={navTheme}>
-          <PendingApprovalScreen status={deliveryPartner.kyc_status} rejectionReason={deliveryPartner.rejection_reason} rejectionReasonType={deliveryPartner.rejection_reason_type} entityType="delivery_partner" />
-        </NavigationContainer>
-      );
-    }
-    return (
-      <NavigationContainer theme={navTheme}>
-        <DeliveryTabs />
-      </NavigationContainer>
-    );
-  }
-
-  // 3. No records in either world yet -> Onboarding
-  // Determine role based on what they just selected at login.
-  // If no targetRole is set (e.g. app restart or migrated customer), ask them to pick!
-  if (!targetRole) {
-    return (
-      <NavigationContainer theme={navTheme}>
-        <Stack.Navigator screenOptions={{ headerShown: false, animation: 'fade' }}>
-          <Stack.Screen name="RoleSelect" component={RoleSelectScreen} />
-        </Stack.Navigator>
-      </NavigationContainer>
-    );
-  }
-
+  // 2. No records yet -> Onboarding
   return (
-    <NavigationContainer theme={navTheme}>
-      <OnboardingStack role={targetRole} />
+    <NavigationContainer theme={navTheme} ref={navigationRef}>
+      <OnboardingStack />
     </NavigationContainer>
   );
 }
+

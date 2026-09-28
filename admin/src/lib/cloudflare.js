@@ -1,5 +1,5 @@
 import supabase from './supabase';
-import { compressImage } from './imageCompression';
+import { compressImageWithThumb } from './imageCompression';
 
 /**
  * Ask the Edge Function to sign a one-time presigned PUT URL for Cloudflare R2
@@ -9,9 +9,12 @@ import { compressImage } from './imageCompression';
  * fileName is passed through so the object key keeps the right extension, and
  * folder keeps the bucket organised (e.g. "categories", "products").
  */
-export async function getUploadUrl(fileName, folder = 'uploads') {
+export async function getUploadUrl(fileName, folder = 'uploads', key = null) {
+  const body = { fileName, folder };
+  if (key) body.key = key;
+
   const { data, error } = await supabase.functions.invoke('cloudflare-upload', {
-    body: { fileName, folder },
+    body,
   });
 
   if (error) throw new Error(`Failed to get upload URL: ${error.message}`);
@@ -28,17 +31,32 @@ export async function getUploadUrl(fileName, folder = 'uploads') {
  *    nothing to parse out of the upload response)
  */
 export async function uploadImage(file, folder = 'uploads') {
-  const compressed = await compressImage(file);
-  const { uploadURL, publicURL } = await getUploadUrl(compressed.name, folder);
+  const { full, thumb } = await compressImageWithThumb(file);
+  
+  // 1. Get presigned URL for the full image (letting edge function generate UUID)
+  const { uploadURL, publicURL, key } = await getUploadUrl(full.name, folder);
 
-  const response = await fetch(uploadURL, {
-    method: 'PUT',
-    headers: { 'Content-Type': compressed.type || file.type || 'application/octet-stream' },
-    body: compressed,
-  });
+  // 2. Derive thumb key and get its presigned URL
+  const dotIndex = key.lastIndexOf('.');
+  const thumbKey = dotIndex !== -1 ? key.slice(0, dotIndex) + '-thumb' + key.slice(dotIndex) : key + '-thumb';
+  const { uploadURL: thumbUploadURL } = await getUploadUrl(thumb.name, folder, thumbKey);
 
-  if (!response.ok) {
-    throw new Error(`R2 upload failed: ${response.status} ${response.statusText}`);
+  // 3. Upload both concurrently
+  const [fullResponse, thumbResponse] = await Promise.all([
+    fetch(uploadURL, {
+      method: 'PUT',
+      headers: { 'Content-Type': full.type || file.type || 'application/octet-stream' },
+      body: full,
+    }),
+    fetch(thumbUploadURL, {
+      method: 'PUT',
+      headers: { 'Content-Type': thumb.type || file.type || 'application/octet-stream' },
+      body: thumb,
+    })
+  ]);
+
+  if (!fullResponse.ok || !thumbResponse.ok) {
+    throw new Error(`R2 upload failed. Full: ${fullResponse.status}, Thumb: ${thumbResponse.status}`);
   }
 
   return publicURL;

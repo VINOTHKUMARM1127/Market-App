@@ -13,7 +13,7 @@ import { format } from 'date-fns';
  */
 export default function CustomerDetail() {
   const { id } = useParams();
-  const { profile } = useAuth();
+  const { profile, isSuperAdmin } = useAuth();
   const [customer, setCustomer] = useState(null);
   const [orders, setOrders] = useState([]);
   const [overrides, setOverrides] = useState([]);
@@ -43,20 +43,20 @@ export default function CustomerDetail() {
   async function overrideVerification() {
     if (!reason.trim()) return;
     setSaving(true);
-    const newStatus = customer.verification_status === 'verified' ? 'non_verified' : 'verified';
     try {
-      await supabase.from('verification_overrides').insert({
-        user_id: id,
-        previous_status: customer.verification_status,
-        new_status: newStatus,
-        reason,
-        overridden_by: profile.id,
+      const { error } = await supabase.rpc('admin_override_verification', {
+        p_user_id: id,
+        p_reason: reason,
       });
-      await supabase.from('users').update({ verification_status: newStatus }).eq('id', id);
+      if (error) throw error;
+
       setShowOverride(false);
       setReason('');
       fetch();
-    } catch (err) { console.error(err); } finally { setSaving(false); }
+    } catch (err) {
+      console.error(err);
+      alert('Override failed: ' + (err.message || 'Unknown error'));
+    } finally { setSaving(false); }
   }
 
   async function deleteCustomer() {
@@ -104,9 +104,13 @@ export default function CustomerDetail() {
           <h3 className="text-sm font-semibold text-slate-700 flex items-center gap-2"><Shield size={16} /> Verification</h3>
           <div className="space-y-3">
             <div><p className="text-xs text-slate-500">Current Status</p><StatusBadge status={customer.verification_status} /></div>
-            <button onClick={() => setShowOverride(true)} className="btn-secondary btn-sm w-full">
-              Manual Override
-            </button>
+            {isSuperAdmin ? (
+              <button onClick={() => setShowOverride(true)} className="btn-secondary btn-sm w-full">
+                Manual Override
+              </button>
+            ) : (
+              <p className="text-xs text-slate-400 italic text-center mt-2">Overrides require Super Admin</p>
+            )}
           </div>
           {overrides.length > 0 && (
             <div className="pt-4 border-t border-slate-200">
