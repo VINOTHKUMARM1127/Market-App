@@ -7,6 +7,7 @@ import { Phone, Check, Truck, HelpCircle, ArrowLeft, RefreshCw } from 'lucide-re
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import { LinearGradient } from 'expo-linear-gradient'; // if available, or fallback to View
 import MapView, { Marker } from '../../components/Map';
+import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 
 /**
  * Order tracking screen — rule 4.7:
@@ -15,15 +16,20 @@ import MapView, { Marker } from '../../components/Map';
  * Before out_for_delivery → no OTP shown.
  */
 export default function OrderTrackingScreen({ route, navigation }) {
-  const { orderId } = route.params;
+  const { orderId } = route.params || {};
   const activeColor = useSelector(selectActiveColor);
   const [order, setOrder] = useState(null);
   const [history, setHistory] = useState([]);
   const [assignment, setAssignment] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const { isDesktop, isTablet } = useResponsiveLayout();
 
   const fetchData = useCallback(async () => {
+    if (!orderId) {
+      setLoading(false);
+      return;
+    }
     const [orderRes, historyRes, assignmentRes] = await Promise.all([
       supabase.from('orders').select('*').eq('id', orderId).single(),
       supabase.from('order_status_history').select('*').eq('order_id', orderId).order('created_at'),
@@ -120,20 +126,20 @@ export default function OrderTrackingScreen({ route, navigation }) {
       >
         
         {/* Map Header */}
-        <View style={styles.mapContainer}>
+        <View style={[styles.mapContainer, isDesktop ? styles.mapContainerDesktop : isTablet ? styles.mapContainerTablet : null]}>
           {order?.delivery_lat && order?.delivery_lng ? (
             <MapView
               style={styles.mapImage}
               initialRegion={{
-                latitude: order.delivery_lat,
-                longitude: order.delivery_lng,
+                latitude: Number(order.delivery_lat),
+                longitude: Number(order.delivery_lng),
                 latitudeDelta: 0.01,
                 longitudeDelta: 0.01,
               }}
               scrollEnabled={false}
               zoomEnabled={false}
             >
-              <Marker coordinate={{ latitude: order.delivery_lat, longitude: order.delivery_lng }} />
+              <Marker coordinate={{ latitude: Number(order.delivery_lat), longitude: Number(order.delivery_lng) }} />
             </MapView>
           ) : (
             <View style={[styles.mapImage, { backgroundColor: COLORS.surfaceLight, justifyContent: 'center', alignItems: 'center' }]}>
@@ -296,6 +302,8 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surfaceLight,
     position: 'relative',
   },
+  mapContainerDesktop: { height: 400 },
+  mapContainerTablet: { height: 350 },
   mapImage: {
     width: '100%',
     height: '100%',

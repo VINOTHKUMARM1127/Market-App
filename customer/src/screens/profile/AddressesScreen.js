@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { View, Text, FlatList, TouchableOpacity, StyleSheet, Alert } from 'react-native';
+import { View, Text, FlatList, TouchableOpacity, StyleSheet } from 'react-native';
+import { showAlert } from '../../lib/alert';
 import { useSelector } from 'react-redux';
 import { useFocusEffect } from '@react-navigation/native';
 import { MapPin } from 'lucide-react-native';
@@ -24,7 +25,7 @@ export default function AddressesScreen({ navigation }) {
   useFocusEffect(useCallback(() => { fetchAddresses(); }, [fetchAddresses]));
 
   async function handleDelete(id) {
-    Alert.alert('Delete Address', 'Are you sure?', [
+    showAlert('Delete Address', 'Are you sure?', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',

@@ -8,32 +8,48 @@ import { selectStore, resetToAdminStore } from '../../store/slices/storeContextS
 import { fetchCatalogProducts } from '../../lib/productHelpers';
 import ProductCard from '../../components/ProductCard';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
+import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 
 /**
  * Store detail — Path B catalog (rule 4.1).
  * Shows ONLY this store's store_products, never mixed with other stores.
  */
 export default function StoreDetailScreen({ route, navigation }) {
-  const { storeId, name, sectionId } = route.params;
+  const { storeId, name, sectionId } = route.params || {};
   const dispatch = useDispatch();
   const activeColor = useSelector(selectActiveColor);
   const [store, setStore] = useState(null);
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
 
+  const { numColumns, actualContainerWidth, desktopCardWidth, isWeb, isDesktop, isTablet } = useResponsiveLayout();
+  const CARD_GAP = SPACING.sm;
+  const GRID_PADDING = SPACING.md;
+  const CARD_WIDTH = (isWeb && (isDesktop || isTablet)) ? desktopCardWidth : (actualContainerWidth - GRID_PADDING * 2 - CARD_GAP * (numColumns - 1)) / numColumns;
+
   useEffect(() => {
-    // Set the active store in Redux when viewing this store
-    dispatch(selectStore({ id: storeId, name, sectionId }));
+    if (!storeId) {
+      setLoading(false);
+      return;
+    }
 
     async function fetch() {
-      const { data: storeData } = await supabase.from('stores').select('*').eq('id', storeId).single();
+      const { data: storeData, error } = await supabase.from('stores').select('*').eq('id', storeId).single();
       setStore(storeData);
 
-      const prods = await fetchCatalogProducts({
-        storeContext: { id: storeId, name, sectionId, isAdminStore: false },
-        sectionId: sectionId
-      });
-      setProducts(prods);
+      const resolvedName = name || storeData?.name || 'Store';
+      const resolvedSectionId = sectionId || storeData?.section_id;
+
+      // Set the active store in Redux when viewing this store
+      dispatch(selectStore({ id: storeId, name: resolvedName, sectionId: resolvedSectionId }));
+
+      if (!error && storeData) {
+        const prods = await fetchCatalogProducts({
+          storeContext: { id: storeId, name: resolvedName, sectionId: resolvedSectionId, isAdminStore: false },
+          sectionId: resolvedSectionId
+        });
+        setProducts(prods);
+      }
       setLoading(false);
     }
     fetch();
@@ -71,19 +87,23 @@ export default function StoreDetailScreen({ route, navigation }) {
 
       <FlatList
         data={products}
-        numColumns={2}
-        contentContainerStyle={{ padding: SPACING.md }}
+        key={`grid-store-${numColumns}`}
+        numColumns={numColumns}
+        contentContainerStyle={{ padding: GRID_PADDING }}
+        columnWrapperStyle={{ gap: CARD_GAP, marginBottom: CARD_GAP, justifyContent: 'flex-start' }}
         keyExtractor={(item) => item.id}
         ListEmptyComponent={<Text style={styles.empty}>No products available at this store</Text>}
         renderItem={({ item }) => (
-          <ProductCard
-            product={item}
-            themeColor={activeColor}
-            onPress={() => navigation.navigate('ProductDetail', {
-              product: item,
-              sectionId,
-            })}
-          />
+          <View style={{ width: CARD_WIDTH }}>
+            <ProductCard
+              product={item}
+              themeColor={activeColor}
+              onPress={() => navigation.navigate('ProductDetail', {
+                product: item,
+                sectionId,
+              })}
+            />
+          </View>
         )}
       />
     </View>

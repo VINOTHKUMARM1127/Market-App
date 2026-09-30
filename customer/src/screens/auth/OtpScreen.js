@@ -1,8 +1,9 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
-  Alert, ActivityIndicator,
+  ActivityIndicator,
 } from 'react-native';
+import { showAlert } from '../../lib/alert';
 import supabase from '../../lib/supabase';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
@@ -12,9 +13,31 @@ export default function OtpScreen({ route, navigation }) {
   const [loading, setLoading] = useState(false);
   const inputs = useRef([]);
 
+  useEffect(() => {
+    // Autofocus first input on mount
+    setTimeout(() => {
+      inputs.current[0]?.focus();
+    }, 100);
+  }, []);
+
   function handleChange(text, index) {
+    // Paste support: if pasting multiple digits
+    if (text.length > 1) {
+      const pastedDigits = text.replace(/[^0-9]/g, '').split('').slice(0, 6);
+      if (pastedDigits.length > 0) {
+        const newOtp = [...otp];
+        pastedDigits.forEach((digit, i) => {
+          if (index + i < 6) newOtp[index + i] = digit;
+        });
+        setOtp(newOtp);
+        const nextFocus = Math.min(index + pastedDigits.length, 5);
+        inputs.current[nextFocus]?.focus();
+        return;
+      }
+    }
+
     const newOtp = [...otp];
-    newOtp[index] = text;
+    newOtp[index] = text.slice(-1);
     setOtp(newOtp);
 
     if (text && index < 5) {
@@ -23,15 +46,27 @@ export default function OtpScreen({ route, navigation }) {
   }
 
   function handleKeyPress(e, index) {
-    if (e.nativeEvent.key === 'Backspace' && !otp[index] && index > 0) {
+    const key = e.nativeEvent.key;
+    if (key === 'Backspace' && !otp[index] && index > 0) {
       inputs.current[index - 1]?.focus();
+    }
+    if (key === 'ArrowLeft' && index > 0) {
+      inputs.current[index - 1]?.focus();
+    }
+    if (key === 'ArrowRight' && index < 5) {
+      inputs.current[index + 1]?.focus();
+    }
+    if (key === 'Enter') {
+      if (otp.join('').length === 6) {
+        handleVerify();
+      }
     }
   }
 
   async function handleVerify() {
     const code = otp.join('');
     if (code.length !== 6) {
-      Alert.alert('Error', 'Please enter the complete 6-digit OTP');
+      showAlert('Error', 'Please enter the complete 6-digit OTP');
       return;
     }
     setLoading(true);
@@ -44,7 +79,7 @@ export default function OtpScreen({ route, navigation }) {
       if (error) throw error;
       // Navigation handled by AppNavigator's auth state listener
     } catch (err) {
-      Alert.alert('Verification Failed', err.message);
+      showAlert('Verification Failed', err.message);
     } finally {
       setLoading(false);
     }
@@ -54,9 +89,9 @@ export default function OtpScreen({ route, navigation }) {
     try {
       const { error } = await supabase.auth.signInWithOtp({ email });
       if (error) throw error;
-      Alert.alert('OTP Sent', 'A new OTP has been sent to your email.');
+      showAlert('OTP Sent', 'A new OTP has been sent to your email.');
     } catch (err) {
-      Alert.alert('Error', err.message);
+      showAlert('Error', err.message);
     }
   }
 
@@ -75,11 +110,12 @@ export default function OtpScreen({ route, navigation }) {
             ref={(ref) => (inputs.current[index] = ref)}
             style={[styles.otpInput, digit && styles.otpFilled]}
             value={digit}
-            onChangeText={(text) => handleChange(text.slice(-1), index)}
+            onChangeText={(text) => handleChange(text, index)}
             onKeyPress={(e) => handleKeyPress(e, index)}
             keyboardType="number-pad"
-            maxLength={1}
+            maxLength={6} // Allow pasting up to 6 chars
             selectTextOnFocus
+            accessibilityLabel={`Digit ${index + 1} of 6`}
           />
         ))}
       </View>

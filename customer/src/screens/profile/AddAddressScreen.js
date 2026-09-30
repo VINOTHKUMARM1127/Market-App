@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, Alert, ActivityIndicator, Platform } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, ActivityIndicator, Platform } from 'react-native';
+import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
+import { showAlert } from '../../lib/alert';
 import { useSelector } from 'react-redux';
 import * as Location from 'expo-location';
 import supabase from '../../lib/supabase';
@@ -36,7 +38,7 @@ export default function AddAddressScreen({ navigation }) {
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') {
-        Alert.alert('Permission Denied', 'Location permission is required to auto-detect your address.');
+        showAlert('Permission Denied', 'Location permission is required to auto-detect your address.');
         return;
       }
       
@@ -75,7 +77,7 @@ export default function AddAddressScreen({ navigation }) {
         }
       }
     } catch (err) {
-      Alert.alert('Error', err.message);
+      showAlert('Error', err.message);
     } finally {
       setLocating(false);
     }
@@ -83,7 +85,7 @@ export default function AddAddressScreen({ navigation }) {
 
   async function handleSearchAddress() {
     if (!address.trim()) {
-      Alert.alert('Required', 'Please enter an address to locate');
+      showAlert('Required', 'Please enter an address to locate');
       return;
     }
     setSearching(true);
@@ -95,7 +97,7 @@ export default function AddAddressScreen({ navigation }) {
           setLat(parseFloat(data[0].lat));
           setLng(parseFloat(data[0].lon));
         } else {
-          Alert.alert('Not Found', 'Could not find coordinates for this address on the map.');
+          showAlert('Not Found', 'Could not find coordinates for this address on the map.');
         }
       } else {
         const geocode = await Location.geocodeAsync(address);
@@ -103,11 +105,11 @@ export default function AddAddressScreen({ navigation }) {
           setLat(geocode[0].latitude);
           setLng(geocode[0].longitude);
         } else {
-          Alert.alert('Not Found', 'Could not find coordinates for this address on the map.');
+          showAlert('Not Found', 'Could not find coordinates for this address on the map.');
         }
       }
     } catch (err) {
-      Alert.alert('Error', 'Failed to search address on map.');
+      showAlert('Error', 'Failed to search address on map.');
     } finally {
       setSearching(false);
     }
@@ -115,11 +117,11 @@ export default function AddAddressScreen({ navigation }) {
 
   async function handleSave() {
     if (!address.trim()) {
-      Alert.alert('Required', 'Please enter an address');
+      showAlert('Required', 'Please enter an address');
       return;
     }
     if (!lat || !lng) {
-      Alert.alert('Pin Required', 'Please use "Current Location" or "Locate on Map" to set a delivery pin before saving.');
+      showAlert('Pin Required', 'Please use "Current Location" or "Locate on Map" to set a delivery pin before saving.');
       return;
     }
     setSaving(true);
@@ -140,12 +142,12 @@ export default function AddAddressScreen({ navigation }) {
     } catch (err) {
       if (err.message && err.message.includes('WORLD_CONFLICT:')) {
         const msg = err.message.replace('WORLD_CONFLICT:', '').trim();
-        Alert.alert('Account Conflict', msg, [
+        showAlert('Account Conflict', msg, [
           { text: 'Sign Out', onPress: () => supabase.auth.signOut(), style: 'destructive' },
           { text: 'Cancel', style: 'cancel' },
         ]);
       } else {
-        Alert.alert('Error', err.message);
+        showAlert('Error', err.message);
       }
     } finally {
       setSaving(false);
@@ -153,9 +155,11 @@ export default function AddAddressScreen({ navigation }) {
   }
 
   const labels = ['home', 'work', 'other'];
+  const { isDesktop } = useResponsiveLayout();
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
+    <ScrollView style={styles.container} contentContainerStyle={[styles.scroll, isDesktop && styles.desktopScroll]}>
+      <View style={isDesktop ? styles.desktopFormContainer : undefined}>
       {/* Label selector */}
       <Text style={styles.fieldLabel}>Label</Text>
       <View style={styles.labelRow}>
@@ -203,6 +207,7 @@ export default function AddAddressScreen({ navigation }) {
         placeholder="Enter full address"
         placeholderTextColor={COLORS.textMuted}
         multiline
+        accessibilityLabel="Full Address"
       />
 
       {/* Map Preview */}
@@ -284,6 +289,7 @@ export default function AddAddressScreen({ navigation }) {
           {saving ? <ActivityIndicator color={COLORS.white} /> : <Text style={styles.saveText}>Save Address</Text>}
         </TouchableOpacity>
       </Animated.View>
+      </View>
     </ScrollView>
   );
 }
@@ -312,4 +318,19 @@ const styles = StyleSheet.create({
   emptyMapPlaceholder: { height: 180, width: '100%', borderRadius: RADIUS.md, backgroundColor: COLORS.surfaceLight, borderWidth: 1, borderColor: COLORS.border, borderStyle: 'dashed', marginTop: SPACING.lg, justifyContent: 'center', alignItems: 'center', padding: SPACING.lg },
   warningBox: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, backgroundColor: COLORS.warning + '15', padding: SPACING.sm, borderRadius: RADIUS.sm, marginTop: SPACING.sm, borderWidth: 1, borderColor: COLORS.warning + '30' },
   warningText: { ...FONTS.medium, fontSize: 12, color: '#9a6300', flex: 1 },
+  
+  /* Desktop Layout Styles */
+  desktopScroll: {
+    alignItems: 'center',
+    paddingVertical: SPACING.xxxl,
+  },
+  desktopFormContainer: {
+    width: '100%',
+    maxWidth: 600,
+    backgroundColor: COLORS.surface,
+    padding: SPACING.xxl,
+    borderRadius: RADIUS.xl,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+  }
 });

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, StyleSheet, Alert, ActivityIndicator } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
+import { showAlert } from '../../lib/alert';
 import { useSelector } from 'react-redux';
 import supabase from '../../lib/supabase';
 import { selectActiveColor } from '../../store/slices/themeSlice';
@@ -41,7 +42,7 @@ export default function ServiceRequestScreen({ route, navigation }) {
       if (error) throw error;
       navigation.replace('ServiceConfirmation', { requestId: data.id, serviceName: service.name });
     } catch (err) {
-      Alert.alert('Error', err.message);
+      showAlert('Error', err.message);
     } finally {
       setSubmitting(false);
     }

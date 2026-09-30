@@ -4,7 +4,7 @@ import { Image } from 'expo-image';
 import { ImageOff } from 'lucide-react-native';
 import { COLORS, RADIUS } from '../constants/theme';
 
-const blurhash = '|rF?hV%2WCj[ayj[a|j[az_NaeWBj@ayfRayfQfQM{M|azj[azf6fQfQfQIpWXofj[ayj[j[fQayWCoeoeayj[ay';
+const blurhash = 'L6PZfSi_.AyE_3t7t7R**0o#DgR4';
 
 /**
  * Derive the original (full-size) URL from a "-thumb" URL.

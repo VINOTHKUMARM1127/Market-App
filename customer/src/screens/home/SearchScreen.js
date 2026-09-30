@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useRef, useEffect } from 'react';
-import { View, Text, TextInput, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator, Modal, Dimensions } from 'react-native';
+import { View, Text, TextInput, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator, Modal } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
 import supabase from '../../lib/supabase';
 import { selectActiveColor } from '../../store/slices/themeSlice';
@@ -7,15 +7,16 @@ import { selectActiveStore } from '../../store/slices/storeContextSlice';
 import { selectWishlistIds, selectWishlistIdSet, toggleWishlist } from '../../store/slices/wishlistSlice';
 import ProductCard from '../../components/ProductCard';
 import StoreCard from '../../components/StoreCard';
+import ActiveStoreBanner from '../../components/ActiveStoreBanner';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import { ChevronDown, SlidersHorizontal, X } from 'lucide-react-native';
 import { fetchCatalogProducts, sortByIdOrder } from '../../lib/productHelpers';
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
+
 const GRID_PADDING = SPACING.lg;
 const CARD_GAP = SPACING.sm;
-const NUM_COLUMNS = 2;
-const CARD_WIDTH = (SCREEN_WIDTH - GRID_PADDING * 2 - CARD_GAP * (NUM_COLUMNS - 1)) / NUM_COLUMNS;
+
 
 export default function SearchScreen({ route, navigation }) {
   const { sectionId, initialMode } = route.params || {};
@@ -25,6 +26,9 @@ export default function SearchScreen({ route, navigation }) {
   const { profile, user } = useSelector((state) => state.auth);
   const userId = user?.id || profile?.id;
   const wishlistIdSet = useSelector(selectWishlistIdSet);
+
+  const { numColumns, actualContainerWidth, desktopCardWidth, isWeb, isDesktop, isTablet } = useResponsiveLayout();
+  const CARD_WIDTH = (isWeb && (isDesktop || isTablet)) ? desktopCardWidth : (actualContainerWidth - GRID_PADDING * 2 - CARD_GAP * (numColumns - 1)) / numColumns;
 
   const [query, setQuery] = useState('');
   const [mode, setMode] = useState(initialMode || 'products'); // 'products' | 'stores'
@@ -92,43 +96,28 @@ export default function SearchScreen({ route, navigation }) {
     const from = pageIndex * PAGE_SIZE;
     const to = from + PAGE_SIZE - 1;
 
+    const escapedQuery = text.trim().replace(/[%_\\]/g, '\\$&');
+
     if (currentMode === 'products') {
       try {
-        let nameResults = await fetchCatalogProducts({
-          storeContext: activeStore,
-          sectionId,
-          searchQuery: text.trim(),
-          limit: 200,
-          sortBy: currentSort
-        });
-
-        // Query 2: Categories matching, then products in those categories
         const { data: matchingCats, error: catErr } = await supabase
           .from('categories').select('id')
-          .ilike('name', `%${text.trim()}%`);
+          .eq('section_id', sectionId)
+          .ilike('name', `%${escapedQuery}%`);
         if (catErr) console.error('Search category query error:', catErr);
 
-        let catResults = [];
         const catIds = (matchingCats || []).map(c => c.id);
-        if (catIds.length > 0) {
-          catResults = await fetchCatalogProducts({
-            storeContext: activeStore,
-            sectionId,
-            categoryId: catIds, // fetchCatalogProducts handles categoryId array properly via query.in if it's an array
-            limit: 200,
-            sortBy: currentSort
-          });
-        }
 
-        // Merge & de-duplicate
-        const merged = [...nameResults];
-        const seenIds = new Set(merged.map(p => p.id));
-        for (const p of catResults) {
-          if (!seenIds.has(p.id)) { merged.push(p); seenIds.add(p.id); }
-        }
-
-        // Slice the merged set for the current page
-        let data = merged.slice(from, to + 1);
+        let data = await fetchCatalogProducts({
+          storeContext: activeStore,
+          sectionId,
+          searchQuery: escapedQuery,
+          categoryId: catIds.length > 0 ? catIds : undefined,
+          from,
+          to,
+          sortBy: currentSort,
+          isSearchOrMode: true
+        });
 
         if (requestId === latestRequestId.current) {
           setSearchError('');
@@ -137,7 +126,7 @@ export default function SearchScreen({ route, navigation }) {
           } else {
             setProducts(prev => [...prev, ...(data || [])]);
           }
-          setHasMore(merged.length > to + 1);
+          setHasMore((data || []).length === PAGE_SIZE);
           setPage(pageIndex);
         }
       } catch (error) {
@@ -152,7 +141,7 @@ export default function SearchScreen({ route, navigation }) {
         .select('*, section:sections(name, theme_color)')
         .eq('status', 'approved')
         .eq('is_admin_store', false)
-        .ilike('name', `%${text.trim()}%`)
+        .ilike('name', `%${escapedQuery}%`)
         .range(from, to);
         
         if (sectionId) q = q.eq('section_id', sectionId);
@@ -195,7 +184,7 @@ export default function SearchScreen({ route, navigation }) {
     setLoading(true);
     debounceTimer.current = setTimeout(() => {
       performSearch(text, 0, sortBy, mode, true);
-    }, 350);
+    }, 500);
   };
 
   const handleSortChange = (newSort) => {
@@ -239,19 +228,19 @@ export default function SearchScreen({ route, navigation }) {
     });
   }, [navigation]);
 
+  const wishlistIdSetRef = useRef(wishlistIdSet);
+  wishlistIdSetRef.current = wishlistIdSet;
+
   const handleToggleWishlist = useCallback((productId) => {
     if (userId) {
-      dispatch(toggleWishlist({ userId, productId }));
+      const wasWishlisted = wishlistIdSetRef.current.has(productId);
+      dispatch(toggleWishlist({ userId, productId, wasWishlisted }));
     }
   }, [dispatch, userId]);
 
   return (
     <View style={styles.container}>
-      {!activeStore.isAdminStore && (
-        <View style={styles.storeBanner}>
-          <Text style={styles.storeBannerText}>Shopping from: {activeStore.name}</Text>
-        </View>
-      )}
+      <ActiveStoreBanner />
 
       <View style={styles.searchContainer}>
         <TextInput
@@ -289,9 +278,10 @@ export default function SearchScreen({ route, navigation }) {
           <Text style={styles.trendingTitle}>Trending Now</Text>
           <FlatList
             data={trending}
-            numColumns={2}
+            key={`grid-${numColumns}`}
+            numColumns={numColumns}
             contentContainerStyle={{ paddingHorizontal: GRID_PADDING, paddingVertical: SPACING.md }}
-            columnWrapperStyle={{ gap: CARD_GAP, marginBottom: CARD_GAP }}
+            columnWrapperStyle={{ gap: CARD_GAP, marginBottom: CARD_GAP, justifyContent: 'flex-start' }}
             keyExtractor={(item) => item.id}
             initialNumToRender={8}
             maxToRenderPerBatch={6}
@@ -337,9 +327,10 @@ export default function SearchScreen({ route, navigation }) {
           </View>
           <FlatList
             data={products}
-            numColumns={2}
+            key={`grid-search-${numColumns}`}
+            numColumns={numColumns}
             contentContainerStyle={{ paddingHorizontal: GRID_PADDING, paddingVertical: SPACING.md }}
-            columnWrapperStyle={{ gap: CARD_GAP, marginBottom: CARD_GAP }}
+            columnWrapperStyle={{ gap: CARD_GAP, marginBottom: CARD_GAP, justifyContent: 'flex-start' }}
             keyExtractor={(item) => item.id}
             initialNumToRender={8}
             maxToRenderPerBatch={6}
@@ -431,19 +422,6 @@ export default function SearchScreen({ route, navigation }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
-  storeBanner: {
-    backgroundColor: COLORS.surfaceLighter,
-    paddingVertical: SPACING.sm,
-    paddingHorizontal: SPACING.lg,
-    borderBottomWidth: 1,
-    borderColor: COLORS.borderLight,
-    alignItems: 'center',
-  },
-  storeBannerText: {
-    ...FONTS.medium,
-    fontSize: 12,
-    color: COLORS.textSecondary,
-  },
   searchContainer: { paddingHorizontal: SPACING.lg, paddingTop: SPACING.md },
   searchInput: { backgroundColor: COLORS.surfaceLight, borderRadius: RADIUS.md, paddingHorizontal: SPACING.lg, paddingVertical: 12, color: COLORS.textPrimary, fontSize: 15, borderWidth: 1, borderColor: COLORS.border },
   toggleRow: { flexDirection: 'row', paddingHorizontal: SPACING.lg, paddingTop: SPACING.md, gap: SPACING.sm, marginBottom: SPACING.sm },

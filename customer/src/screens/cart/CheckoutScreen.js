@@ -1,9 +1,10 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, Pressable, StyleSheet, Alert, ActivityIndicator, Image } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, Pressable, StyleSheet, ActivityIndicator, Image } from 'react-native';
+import { showAlert } from '../../lib/alert';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSelector, useDispatch } from 'react-redux';
 import supabase from '../../lib/supabase';
-import { selectCartItems, selectCartTotal, clearCart, removeUnavailableItems } from '../../store/slices/cartSlice';
+import { selectCartItems, selectCartTotal, clearCart, clearCartWithSync, removeUnavailableItems, syncCartPrices } from '../../store/slices/cartSlice';
 import { selectActiveColor } from '../../store/slices/themeSlice';
 import { useDeliveryZone } from '../../hooks/useDeliveryZone';
 import { MapPin, XCircle, CheckCircle, CreditCard, ClipboardList, Lightbulb, ShieldCheck, Home, Check, Banknote, Shield, Package } from 'lucide-react-native';
@@ -35,7 +36,7 @@ export default function CheckoutScreen({ navigation }) {
     transform: [{ scale: btnScale.value }]
   }));
 
-  const { checkZone, checking, result: zoneResult } = useDeliveryZone();
+  const { checkZone, checking, result: zoneResult, resetZone } = useDeliveryZone();
   const [addresses, setAddresses] = useState([]);
   const [selectedAddress, setSelectedAddress] = useState(null);
   const [paymentMethod, setPaymentMethod] = useState('razorpay');
@@ -59,18 +60,21 @@ export default function CheckoutScreen({ navigation }) {
           .eq('id', profile.id)
           .single();
           
-        if (error) {
-          console.error("Verification fetch error:", error);
-        }
-        
-        if (data) {
+        if (!error && data) {
           setLiveIsVerified(data.verification_status === 'verified');
         }
         setCheckingVerification(false);
       }
-      
       checkVerification();
-    }, [profile?.id])
+      
+      if (profile?.id && items.length > 0) {
+        dispatch(syncCartPrices(profile.id)).unwrap().then(res => {
+          if (res?.changes) {
+            showAlert('Prices Updated', 'Some items in your cart had price changes.');
+          }
+        }).catch(console.error);
+      }
+    }, [profile?.id, items.length, dispatch])
   );
 
   useEffect(() => {
@@ -86,8 +90,20 @@ export default function CheckoutScreen({ navigation }) {
   }, []);
 
   const hasPickedDefault = React.useRef(false);
+  const selectedAddressRef = React.useRef(null);
+
+  function handleAddressSelect(addr) {
+    setSelectedAddress(addr);
+    selectedAddressRef.current = addr;
+    if (addr?.lat && addr?.lng) {
+      checkZone(addr.lat, addr.lng);
+    } else {
+      resetZone();
+    }
+  }
 
   const fetchAddresses = useCallback(async () => {
+    if (!profile?.id) return;
     const { data: addr } = await supabase
       .from('addresses')
       .select('*')
@@ -99,25 +115,26 @@ export default function CheckoutScreen({ navigation }) {
     if (addr?.length > 0) {
       if (!hasPickedDefault.current) {
         const defaultAddr = addr.find(a => a.is_default) || addr[0];
-        setSelectedAddress(defaultAddr);
+        handleAddressSelect(defaultAddr);
         hasPickedDefault.current = true;
-        if (defaultAddr.lat && defaultAddr.lng) {
-          checkZone(defaultAddr.lat, defaultAddr.lng);
+      } else if (selectedAddressRef.current) {
+        // Re-sync: the selected address may have been edited or deleted
+        const refreshed = addr.find(a => a.id === selectedAddressRef.current.id);
+        if (refreshed) {
+          handleAddressSelect(refreshed);
+        } else {
+          const fallback = addr.find(a => a.is_default) || addr[0];
+          handleAddressSelect(fallback);
         }
       }
     } else {
       setSelectedAddress(null);
+      selectedAddressRef.current = null;
+      resetZone();
     }
   }, [profile?.id]);
 
   useFocusEffect(useCallback(() => { fetchAddresses(); }, [fetchAddresses]));
-
-  function handleAddressSelect(addr) {
-    setSelectedAddress(addr);
-    if (addr.lat && addr.lng) {
-      checkZone(addr.lat, addr.lng);
-    }
-  }
 
   // Computed totals from the RPC response — never local constants (rule 4.3)
   const deliveryCharge = zoneResult?.in_range ? parseFloat(zoneResult.delivery_charge || 0) : 0;
@@ -136,7 +153,7 @@ export default function CheckoutScreen({ navigation }) {
       const result = await validateCartItems(items, storeId);
       if (!result.valid) {
         dispatch(removeUnavailableItems(result.unavailableIds));
-        Alert.alert(
+        showAlert(
           'Items Removed',
           'Some items in your cart are no longer available or have no purchasable price:\n\n' +
           result.messages.join('\n')
@@ -164,15 +181,24 @@ export default function CheckoutScreen({ navigation }) {
         if (existingOrder) {
           // Verify the existing order still matches the current cart
           const { data: existingFull } = await supabase
-            .from('orders').select('total, order_items(product_id, quantity)')
+            .from('orders').select('total, delivery_address, delivery_lat, delivery_lng, order_items(product_id, quantity, variant_id)')
             .eq('id', existingOrder.id).single();
 
           const itemsMatch = existingFull?.order_items?.length === items.length &&
             existingFull.order_items.every(oi =>
-              items.some(ci => ci.productId === oi.product_id && ci.quantity === oi.quantity)
+              items.some(ci =>
+                ci.productId === oi.product_id &&
+                ci.quantity === oi.quantity &&
+                (ci.variantId || null) === (oi.variant_id || null)
+              )
             );
 
-          if (itemsMatch) {
+          const addressMatch =
+            existingFull?.delivery_address === selectedAddress.address_text &&
+            existingFull?.delivery_lat === selectedAddress.lat &&
+            existingFull?.delivery_lng === selectedAddress.lng;
+
+          if (itemsMatch && addressMatch) {
             order = existingOrder;
           } else {
             // Cart changed — cancel stale order and create a new one
@@ -209,18 +235,18 @@ export default function CheckoutScreen({ navigation }) {
         navigation.replace('Payment', { orderId: order.id, amount: serverGrandTotal });
       } else {
         // COD payment row is now created inside place_order
-        dispatch(clearCart());
+        dispatch(clearCartWithSync(profile.id));
         navigation.replace('OrderConfirmation', { orderId: order.id });
       }
     } catch (err) {
       if (err.message && err.message.includes('WORLD_CONFLICT:')) {
         const msg = err.message.replace('WORLD_CONFLICT:', '').trim();
-        Alert.alert('Account Conflict', msg, [
+        showAlert('Account Conflict', msg, [
           { text: 'Sign Out', onPress: () => supabase.auth.signOut(), style: 'destructive' },
           { text: 'Cancel', style: 'cancel' },
         ]);
       } else {
-        Alert.alert('Error', err.message);
+        showAlert('Error', err.message);
       }
     } finally {
       setSubmitting(false);
@@ -326,6 +352,17 @@ export default function CheckoutScreen({ navigation }) {
 
         {/* Delivery zone check result — rule 4.3 */}
         {checking && <ActivityIndicator color={activeColor} style={{ padding: SPACING.xl }} />}
+        {selectedAddress && !selectedAddress.lat && !selectedAddress.lng && !zoneResult && (
+          <View style={styles.zoneError}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
+              <XCircle size={18} color={COLORS.danger} style={{ marginRight: 6 }} />
+              <Text style={styles.zoneErrorTitle}>Location Required</Text>
+            </View>
+            <Text style={styles.zoneErrorText}>
+              Your selected address has no map location. Please edit the address and set your location to check delivery availability.
+            </Text>
+          </View>
+        )}
         {zoneResult && !zoneResult.in_range && (
           <View style={styles.zoneError}>
             <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>

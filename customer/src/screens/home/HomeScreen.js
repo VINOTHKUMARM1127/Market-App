@@ -1,11 +1,12 @@
 import React, { useEffect, useState, useRef, useCallback, useReducer } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, FlatList, StyleSheet, RefreshControl, Image, Dimensions } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, FlatList, StyleSheet, RefreshControl, Image, Platform } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
 import supabase from '../../lib/supabase';
 import { selectSections, selectActiveSectionId, selectActiveColor } from '../../store/slices/themeSlice';
 import { selectCartCount } from '../../store/slices/cartSlice';
 import { selectWishlistIdSet, toggleWishlist } from '../../store/slices/wishlistSlice';
 import { selectActiveStore, fetchAdminStoreInfo } from '../../store/slices/storeContextSlice';
+import ActiveStoreBanner from '../../components/ActiveStoreBanner';
 import SectionSwitcher from '../../components/SectionSwitcher';
 import ProductCard from '../../components/ProductCard';
 import ServiceTile from '../../components/ServiceTile';
@@ -16,14 +17,11 @@ import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import { fetchCatalogProducts, sortByIdOrder } from '../../lib/productHelpers';
 import { thumbnailUrl } from '../../lib/imageUtils';
 import { withTimeout } from '../../lib/fetchWithTimeout';
-
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 
 /* ─── Grid layout constants ─── */
 const GRID_PADDING = SPACING.lg;
 const CARD_GAP = SPACING.sm;
-const NUM_COLUMNS = 2;
-const CARD_WIDTH = (SCREEN_WIDTH - GRID_PADDING * 2 - CARD_GAP * (NUM_COLUMNS - 1)) / NUM_COLUMNS;
 
 const initialSectionState = {
   sectionId: null,
@@ -105,6 +103,21 @@ export default function HomeScreen({ navigation }) {
   const { profile, user } = useSelector((state) => state.auth);
   const userId = user?.id || profile?.id;
   const wishlistIdSet = useSelector(selectWishlistIdSet);
+  const { numColumns: responsiveNumColumns, width: screenWidth, isDesktop, isTablet, isWeb, showDesktopHeader, showDesktopSidebar, actualContainerWidth, desktopCardWidth } = useResponsiveLayout();
+  const [sidebarExpanded, setSidebarExpanded] = useState(true);
+
+  // Calculate dynamic card width accounting for sidebar
+  const dynamicCardWidth = (isWeb && (isDesktop || isTablet)) ? desktopCardWidth : (actualContainerWidth - GRID_PADDING * 2 - CARD_GAP * (responsiveNumColumns - 1)) / responsiveNumColumns;
+
+  let serviceNumColumns = 1;
+  if (isWeb) {
+    if (screenWidth >= 1600) serviceNumColumns = 4;
+    else if (screenWidth >= 1280) serviceNumColumns = 3;
+    else if (screenWidth >= 768) serviceNumColumns = 2;
+  }
+  const serviceCardWidth = isWeb && (isDesktop || isTablet) 
+    ? (actualContainerWidth - GRID_PADDING * 2 - CARD_GAP * (serviceNumColumns - 1)) / serviceNumColumns 
+    : '100%';
 
   const [sectionState, dispatchSection] = useReducer(sectionReducer, initialSectionState);
   const {
@@ -156,9 +169,13 @@ export default function HomeScreen({ navigation }) {
     navigation.navigate('ProductDetail', { product: item, sectionId: activeSectionId });
   }, [navigation, activeSectionId]);
 
+  const wishlistIdSetRef = useRef(wishlistIdSet);
+  wishlistIdSetRef.current = wishlistIdSet;
+
   const handleToggleWishlist = useCallback((productId) => {
     if (userId) {
-      dispatch(toggleWishlist({ userId, productId }));
+      const wasWishlisted = wishlistIdSetRef.current.has(productId);
+      dispatch(toggleWishlist({ userId, productId, wasWishlisted }));
     }
   }, [dispatch, userId]);
 
@@ -366,11 +383,11 @@ export default function HomeScreen({ navigation }) {
     if (!banners || banners.length === 0) return null;
     return (
       <View style={styles.carouselContainer}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} snapToInterval={SCREEN_WIDTH - (SPACING.lg * 2) + SPACING.md} decelerationRate="fast" contentContainerStyle={{ paddingHorizontal: SPACING.lg, gap: SPACING.md }}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} snapToInterval={actualContainerWidth - (SPACING.lg * 2) + SPACING.md} decelerationRate="fast" contentContainerStyle={{ paddingHorizontal: SPACING.lg, gap: SPACING.md }}>
           {banners.map((banner, idx) => (
             <TouchableOpacity 
               key={banner.id || idx} 
-              style={styles.heroCard}
+              style={[styles.heroCard, { width: actualContainerWidth - (SPACING.lg * 2) }]}
               activeOpacity={0.9}
               onPress={() => {
                 if (banner.link_type === 'category') {
@@ -382,7 +399,7 @@ export default function HomeScreen({ navigation }) {
                 }
               }}
             >
-              <ImageWithFallback uri={thumbnailUrl(banner.image_url)} style={styles.heroImg} />
+              <ImageWithFallback uri={thumbnailUrl(banner.image_url)} style={styles.heroImg} contentFit="cover" />
             </TouchableOpacity>
           ))}
         </ScrollView>
@@ -418,11 +435,11 @@ export default function HomeScreen({ navigation }) {
     );
   };
 
-  /* ─── Aligned 2-column product grid ─── */
+  /* ─── Aligned dynamic product grid ─── */
   const renderProductGrid = (items) => (
     <View style={styles.productGrid}>
       {items.map((item, idx) => (
-        <View key={item.id} style={styles.productGridItem}>
+        <View key={item.id} style={[styles.productGridItem, { width: dynamicCardWidth }]}>
           <ProductCard
             product={item}
             themeColor={activeColor}
@@ -576,9 +593,9 @@ export default function HomeScreen({ navigation }) {
               </TouchableOpacity>
             )}
           </View>
-          <View style={styles.serviceList}>
+          <View style={[styles.serviceList, isWeb && (isDesktop || isTablet) ? styles.serviceGrid : {}]}>
             {categories.slice(0, 4).map((svc) => (
-              <View key={svc.id}>
+              <View key={svc.id} style={isWeb && (isDesktop || isTablet) ? { width: serviceCardWidth } : { width: '100%', marginBottom: SPACING.lg }}>
                 <ServiceTile service={svc} onPress={() => navigation.navigate('ServiceRequest', { service: svc })} />
               </View>
             ))}
@@ -591,47 +608,67 @@ export default function HomeScreen({ navigation }) {
     return renderSectionLayout();
   };
 
+  const renderLayoutContent = () => {
+    if (showDesktopHeader) {
+      return (
+        <View style={styles.tabletLayoutContainer}>
+           {renderBody()}
+        </View>
+      );
+    }
+
+    return renderBody();
+  };
+
   return (
     <View style={styles.container}>
-      {/* Dark Header */}
-      <View style={[styles.header, { backgroundColor: activeColor }]}>
-        <SectionSwitcher />
-        <View style={styles.searchRow}>
-          <TouchableOpacity style={styles.searchBar} onPress={() => navigation.navigate('Search', { sectionId: activeSectionId })} activeOpacity={0.7}>
-            <Search size={18} color={COLORS.textMuted} style={{ marginRight: 8 }} />
-            <Text style={styles.searchText}>Search for {sectionName || 'products'}...</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => navigation.navigate('Search', { sectionId: activeSectionId, initialMode: 'stores' })} style={[styles.iconBtn, { backgroundColor: 'rgba(255,255,255,0.2)', borderRadius: RADIUS.md }]}>
-            <Store size={20} color={COLORS.white} />
-          </TouchableOpacity>
+      {/* Dynamic Header (Hidden on Desktop) */}
+      {!showDesktopHeader && (
+        <View style={[
+          styles.header, 
+          { 
+            backgroundColor: activeColor,
+            paddingTop: 50,
+            paddingBottom: SPACING.xl,
+            borderBottomLeftRadius: RADIUS.xl,
+            borderBottomRightRadius: RADIUS.xl,
+          }
+        ]}>
+          <SectionSwitcher />
           
-          <View style={styles.headerActions}>
-            <TouchableOpacity onPress={() => navigation.navigate('Wishlist')} style={styles.iconBtn}>
-              <Heart size={24} color={COLORS.white} />
+          <View style={styles.searchRow}>
+            <TouchableOpacity style={styles.searchBar} onPress={() => navigation.navigate('Search', { sectionId: activeSectionId })} activeOpacity={0.7}>
+              <Search size={18} color={COLORS.textMuted} style={{ marginRight: 8 }} />
+              <Text style={styles.searchText}>Search for {sectionName || 'products'}...</Text>
             </TouchableOpacity>
-            <TouchableOpacity onPress={() => navigation.navigate('OrdersTab', { screen: 'Notifications' })} style={styles.iconBtn}>
-              <Bell size={24} color={COLORS.white} />
+            <TouchableOpacity onPress={() => navigation.navigate('Search', { sectionId: activeSectionId, initialMode: 'stores' })} style={[styles.iconBtn, { backgroundColor: 'rgba(255,255,255,0.2)', borderRadius: RADIUS.md }]}>
+              <Store size={20} color={COLORS.white} />
             </TouchableOpacity>
-            <TouchableOpacity onPress={() => navigation.navigate('CartTab', { screen: 'Cart' })} style={styles.iconBtn}>
-              <ShoppingCart size={24} color={COLORS.white} />
-              {cartCount > 0 && (
-                <View style={styles.cartBadge}>
-                  <Text style={styles.cartBadgeText}>{cartCount}</Text>
-                </View>
-              )}
-            </TouchableOpacity>
+            
+            <View style={styles.headerActions}>
+              <TouchableOpacity onPress={() => navigation.navigate('Wishlist')} style={styles.iconBtn}>
+                <Heart size={24} color={COLORS.white} />
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => navigation.navigate('OrdersTab', { screen: 'Notifications' })} style={styles.iconBtn}>
+                <Bell size={24} color={COLORS.white} />
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => navigation.navigate('CartTab', { screen: 'Cart' })} style={styles.iconBtn}>
+                <ShoppingCart size={24} color={COLORS.white} />
+                {cartCount > 0 && (
+                  <View style={styles.cartBadge}>
+                    <Text style={styles.cartBadgeText}>{cartCount}</Text>
+                  </View>
+                )}
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
-      </View>
-      
-      {!activeStore.isAdminStore && (
-        <View style={styles.storeBanner}>
-          <Text style={styles.storeBannerText}>Shopping from: {activeStore.name}</Text>
-        </View>
       )}
+      
+      <ActiveStoreBanner />
 
       <ScrollView key={activeSectionId} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={activeColor} />}>
-        {renderBody()}
+        {renderLayoutContent()}
         <View style={{ height: 100 }} />
       </ScrollView>
     </View>
@@ -640,6 +677,10 @@ export default function HomeScreen({ navigation }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
+  tabletLayoutContainer: {
+    flex: 1,
+    paddingBottom: Platform.OS === 'web' ? SPACING.xl : 0,
+  },
   header: {
     paddingTop: 50,
     paddingBottom: SPACING.xl,
@@ -647,19 +688,6 @@ const styles = StyleSheet.create({
     borderBottomRightRadius: RADIUS.xl,
     zIndex: 10,
     elevation: 4,
-  },
-  storeBanner: {
-    backgroundColor: COLORS.surfaceLighter,
-    paddingVertical: SPACING.sm,
-    paddingHorizontal: SPACING.lg,
-    borderBottomWidth: 1,
-    borderColor: COLORS.borderLight,
-    alignItems: 'center',
-  },
-  storeBannerText: {
-    ...FONTS.medium,
-    fontSize: 12,
-    color: COLORS.textSecondary,
   },
   searchRow: {
     flexDirection: 'row',
@@ -712,8 +740,8 @@ const styles = StyleSheet.create({
     marginTop: SPACING.xl,
   },
   heroCard: {
-    width: SCREEN_WIDTH - (SPACING.lg * 2),
     aspectRatio: 21 / 9,
+    maxHeight: 260,
     borderRadius: RADIUS.lg,
     overflow: 'hidden',
   },
@@ -755,14 +783,18 @@ const styles = StyleSheet.create({
     gap: CARD_GAP,
   },
   productGridItem: {
-    width: CARD_WIDTH,
+    // Width is now set dynamically in renderProductGrid via inline style
   },
-
 
 
   categoryChip: { paddingHorizontal: SPACING.lg, paddingVertical: SPACING.sm, borderRadius: RADIUS.full, borderWidth: 1, backgroundColor: COLORS.surfaceLight },
   categoryText: { ...FONTS.medium, fontSize: 13 },
   serviceList: { paddingHorizontal: SPACING.lg },
+  serviceGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: CARD_GAP,
+  },
   empty: { ...FONTS.caption, textAlign: 'center', padding: SPACING.xxl },
 
   viewAllBtn: {

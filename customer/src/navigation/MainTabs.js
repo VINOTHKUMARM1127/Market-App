@@ -1,6 +1,6 @@
 import React from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { View, Text, StyleSheet } from 'react-native';
+import { View, Text, StyleSheet, Platform } from 'react-native';
 import { useSelector } from 'react-redux';
 import HomeStack from './HomeStack';
 import CategoriesStack from './CategoriesStack';
@@ -23,6 +23,8 @@ function TabIcon({ name, focused, color }) {
     };
   });
 
+  const isWeb = Platform.OS === 'web';
+
   let IconComp;
   let strokeWidth = focused ? 2.5 : 2;
   let fill = focused ? color : 'transparent';
@@ -37,6 +39,14 @@ function TabIcon({ name, focused, color }) {
   else if (name === 'ProfileTab') IconComp = User;
   else IconComp = Home;
 
+  if (isWeb) {
+    return (
+      <View style={{ transform: [{ scale: focused ? 1.15 : 1 }] }}>
+        <IconComp size={24} color={color} strokeWidth={strokeWidth} fill={fill} />
+      </View>
+    );
+  }
+
   return (
     <Animated.View style={animatedStyle}>
       <IconComp size={24} color={color} strokeWidth={strokeWidth} fill={fill} />
@@ -44,15 +54,19 @@ function TabIcon({ name, focused, color }) {
   );
 }
 
+import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
+
 export default function MainTabs() {
   const activeColor = useSelector(selectActiveColor);
   const cartCount = useSelector(selectCartCount);
+  const { showDesktopHeader } = useResponsiveLayout();
 
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
         headerShown: false,
         tabBarStyle: {
+          display: showDesktopHeader ? 'none' : 'flex',
           backgroundColor: COLORS.surface,
           borderTopColor: COLORS.border,
           borderTopWidth: 1,

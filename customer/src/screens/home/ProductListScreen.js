@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
-import { View, Text, FlatList, StyleSheet, ActivityIndicator, Dimensions } from 'react-native';
+import { View, Text, FlatList, StyleSheet, ActivityIndicator } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
 import supabase from '../../lib/supabase';
 import { selectActiveColor } from '../../store/slices/themeSlice';
@@ -8,23 +8,27 @@ import { selectWishlistIds, selectWishlistIdSet, toggleWishlist } from '../../st
 import ProductCard from '../../components/ProductCard';
 import ProductGridSkeleton from '../../components/ProductGridSkeleton';
 import SortFilterBar from '../../components/SortFilterBar';
+import ActiveStoreBanner from '../../components/ActiveStoreBanner';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import { fetchCatalogProducts, sortByIdOrder } from '../../lib/productHelpers';
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
+
 const GRID_PADDING = SPACING.lg;
 const CARD_GAP = SPACING.sm;
-const NUM_COLUMNS = 2;
-const CARD_WIDTH = (SCREEN_WIDTH - GRID_PADDING * 2 - CARD_GAP * (NUM_COLUMNS - 1)) / NUM_COLUMNS;
+
 
 export default function ProductListScreen({ route, navigation }) {
-  const { title, source, sectionId } = route.params;
+  const { title, source, sectionId, categoryId } = route.params;
   const dispatch = useDispatch();
   const activeColor = useSelector(selectActiveColor);
   const activeStore = useSelector(selectActiveStore);
   const { profile, user } = useSelector((state) => state.auth);
   const userId = user?.id || profile?.id;
   const wishlistIdSet = useSelector(selectWishlistIdSet);
+
+  const { numColumns, actualContainerWidth, desktopCardWidth, isWeb, isDesktop, isTablet } = useResponsiveLayout();
+  const CARD_WIDTH = (isWeb && (isDesktop || isTablet)) ? desktopCardWidth : (actualContainerWidth - GRID_PADDING * 2 - CARD_GAP * (numColumns - 1)) / numColumns;
 
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -37,11 +41,12 @@ export default function ProductListScreen({ route, navigation }) {
 
   const recIdsRef = useRef([]);
   const requestIdRef = useRef(0);
-  
+  const [error, setError] = useState(null);
+
   useEffect(() => {
     requestIdRef.current++;
     fetchProducts(0, true);
-  }, [source, sectionId, userId, sortBy]);
+  }, [source, sectionId, categoryId, userId, sortBy]);
 
   const fetchProducts = async (pageIndex = 0, isInitial = false) => {
     const currentRequestId = requestIdRef.current;
@@ -49,6 +54,7 @@ export default function ProductListScreen({ route, navigation }) {
     
     if (isInitial) {
       setLoading(true);
+      setError(null);
     } else {
       setLoadingMore(true);
     }
@@ -85,8 +91,7 @@ export default function ProductListScreen({ route, navigation }) {
       } else if (source === 'latest') {
         data = await fetchCatalogProducts({ storeContext: activeStore, sectionId, from, to, sortBy });
       } else if (source === 'category') {
-        const categoryId = route.params.categoryId;
-        data = await fetchCatalogProducts({ storeContext: activeStore, categoryId, from, to, sortBy });
+        data = await fetchCatalogProducts({ storeContext: activeStore, categoryId, sectionId, from, to, sortBy });
       }
 
       if (currentRequestId !== requestIdRef.current) return;
@@ -101,6 +106,9 @@ export default function ProductListScreen({ route, navigation }) {
       setPage(pageIndex);
     } catch (err) {
       console.error(err);
+      if (currentRequestId === requestIdRef.current && isInitial) {
+        setError('Unable to load products.');
+      }
     } finally {
       setLoading(false);
       setLoadingMore(false);
@@ -115,15 +123,19 @@ export default function ProductListScreen({ route, navigation }) {
   };
 
   const onLoadMore = () => {
-    if (!loadingMore && hasMore) {
+    if (!loadingMore && hasMore && !error) {
       fetchProducts(page + 1, false);
     }
   };
 
   // Phase 4 wishlist toggle
+  const wishlistIdSetRef = useRef(wishlistIdSet);
+  wishlistIdSetRef.current = wishlistIdSet;
+
   const handleToggleWishlist = useCallback(async (productId) => {
     if (userId) {
-      dispatch(toggleWishlist({ userId, productId }));
+      const wasWishlisted = wishlistIdSetRef.current.has(productId);
+      dispatch(toggleWishlist({ userId, productId, wasWishlisted }));
     }
   }, [dispatch, userId]);
 
@@ -141,21 +153,32 @@ export default function ProductListScreen({ route, navigation }) {
     );
   }
 
+  if (error) {
+    return (
+      <View style={styles.center}>
+        <Text style={[styles.empty, { color: COLORS.danger, marginBottom: SPACING.md }]}>{error}</Text>
+        <TouchableOpacity 
+          style={{ backgroundColor: activeColor, paddingHorizontal: SPACING.xl, paddingVertical: SPACING.sm, borderRadius: RADIUS.md }}
+          onPress={() => fetchProducts(0, true)}
+        >
+          <Text style={{ color: COLORS.white, ...FONTS.medium }}>Retry</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
   return (
     <View style={styles.container}>
-      {!activeStore.isAdminStore && (
-        <View style={styles.storeBanner}>
-          <Text style={styles.storeBannerText}>Shopping from: {activeStore.name}</Text>
-        </View>
-      )}
+      <ActiveStoreBanner />
       {source === 'category' && (
         <SortFilterBar sortBy={sortBy} onSortChange={setSortBy} themeColor={activeColor} />
       )}
       <FlatList
         data={products}
-        numColumns={2}
+        key={`grid-${numColumns}`}
+        numColumns={numColumns}
         contentContainerStyle={{ paddingHorizontal: GRID_PADDING, paddingVertical: SPACING.md }}
-        columnWrapperStyle={{ gap: CARD_GAP, marginBottom: CARD_GAP }}
+        columnWrapperStyle={{ gap: CARD_GAP, marginBottom: CARD_GAP, justifyContent: 'flex-start' }}
         keyExtractor={(item) => item.id}
         initialNumToRender={8}
         maxToRenderPerBatch={6}
@@ -197,17 +220,4 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: COLORS.bg },
   empty: { ...FONTS.caption, textAlign: 'center', padding: SPACING.xxl },
-  storeBanner: {
-    backgroundColor: COLORS.surfaceLighter,
-    paddingVertical: SPACING.sm,
-    paddingHorizontal: SPACING.lg,
-    borderBottomWidth: 1,
-    borderColor: COLORS.borderLight,
-    alignItems: 'center',
-  },
-  storeBannerText: {
-    ...FONTS.medium,
-    fontSize: 12,
-    color: COLORS.textSecondary,
-  },
 });

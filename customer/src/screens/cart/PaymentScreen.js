@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Alert, ActivityIndicator, ScrollView } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, ScrollView } from 'react-native';
+import { showAlert } from '../../lib/alert';
 import { useDispatch, useSelector } from 'react-redux';
-import RazorpayCheckout from 'react-native-razorpay';
+import RazorpayCheckout from '../../lib/razorpay';
 import { ArrowLeft, ShieldCheck, Lock, ClipboardList, AlertTriangle } from 'lucide-react-native';
 import supabase from '../../lib/supabase';
-import { clearCart } from '../../store/slices/cartSlice';
+import { clearCart, clearCartWithSync } from '../../store/slices/cartSlice';
 import { selectActiveColor } from '../../store/slices/themeSlice';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
@@ -24,9 +25,10 @@ import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
  * Use Razorpay test-mode keys during development for end-to-end testing.
  */
 export default function PaymentScreen({ route, navigation }) {
-  const { orderId, amount } = route.params;
+  const { orderId, amount } = route.params || {};
   const dispatch = useDispatch();
   const activeColor = useSelector(selectActiveColor);
+  const { profile, user } = useSelector((state) => state.auth);
   const [processing, setProcessing] = useState(false);
   const [paymentFailed, setPaymentFailed] = useState(false);
   const [loadingSummary, setLoadingSummary] = useState(true);
@@ -36,6 +38,7 @@ export default function PaymentScreen({ route, navigation }) {
   useEffect(() => {
     let cancelled = false;
     async function loadSummary() {
+      if (!orderId) return;
       const [orderRes, itemsRes] = await Promise.all([
         supabase.from('orders').select('*').eq('id', orderId).single(),
         supabase.from('order_items').select('*').eq('order_id', orderId),
@@ -62,7 +65,7 @@ export default function PaymentScreen({ route, navigation }) {
     // Guard here instead of letting RazorpayCheckout.open() throw a confusing
     // "Cannot read property 'open' of undefined" crash.
     if (!RazorpayCheckout || typeof RazorpayCheckout.open !== 'function') {
-      Alert.alert(
+      showAlert(
         'Payment Unavailable',
         __DEV__
           ? 'RazorpayCheckout native module is not linked. This app must run from a custom dev client (expo run:android / EAS dev build) — it cannot run inside Expo Go. If you already use a dev client, rebuild it after installing react-native-razorpay.'
@@ -82,12 +85,12 @@ export default function PaymentScreen({ route, navigation }) {
 
       // 2. Open Razorpay checkout
       const options = {
-        description: `Doorly Order ${orderId.slice(0, 8)}`,
+        description: `Door2Life Order ${orderId.slice(0, 8)}`,
         currency: rzpOrder.currency,
         key: rzpOrder.key_id,
         amount: rzpOrder.amount,
         order_id: rzpOrder.razorpay_order_id,
-        name: 'Doorly',
+        name: 'Door2Life',
         theme: { color: activeColor },
       };
 
@@ -110,11 +113,14 @@ export default function PaymentScreen({ route, navigation }) {
       if (verifyErr) {
         navigation.replace('PaymentPending', { orderId });
       } else {
-        dispatch(clearCart());
+        dispatch(clearCartWithSync(profile?.id || user?.id));
         navigation.replace('OrderConfirmation', { orderId });
       }
     } catch (err) {
       // RazorpayCheckout.open() rejects if the user cancels or the payment fails.
+      if (err instanceof Error) {
+        showAlert('Payment Error', err.message);
+      }
       setPaymentFailed(true);
     } finally {
       setProcessing(false);

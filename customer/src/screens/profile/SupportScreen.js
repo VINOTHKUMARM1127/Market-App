@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, Linking, StyleSheet, ActivityIndicator } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, Linking, StyleSheet, ActivityIndicator, Platform } from 'react-native';
 import supabase from '../../lib/supabase';
 import { Phone, MessageCircle, Mail } from 'lucide-react-native';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
@@ -42,7 +42,7 @@ export default function SupportScreen() {
         ) : null}
 
         {supportInfo.whatsapp ? (
-          <TouchableOpacity style={styles.card} onPress={() => Linking.openURL(`whatsapp://send?phone=${supportInfo.whatsapp}`)}>
+          <TouchableOpacity style={styles.card} onPress={() => Linking.openURL(Platform.OS === 'web' ? `https://wa.me/${supportInfo.whatsapp}` : `whatsapp://send?phone=${supportInfo.whatsapp}`)}>
             <MessageCircle size={32} color={COLORS.brand} style={styles.icon} />
             <View style={styles.info}>
               <Text style={styles.label}>WhatsApp</Text>

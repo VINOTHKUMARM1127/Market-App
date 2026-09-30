@@ -9,7 +9,7 @@ import { MapPin, CreditCard, Banknote } from 'lucide-react-native';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
 export default function OrderConfirmationScreen({ route, navigation }) {
-  const { orderId } = route.params;
+  const { orderId } = route.params || {};
   const activeColor = useSelector(selectActiveColor);
   const animation = useRef(null);
 

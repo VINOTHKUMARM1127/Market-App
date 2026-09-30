@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Alert, ActivityIndicator, ScrollView } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, ScrollView } from 'react-native';
+import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
+import { showAlert } from '../../lib/alert';
 import { useDispatch, useSelector } from 'react-redux';
 import supabase from '../../lib/supabase';
 import { fetchProfile } from '../../store/slices/authSlice';
@@ -22,7 +24,7 @@ export default function ProfileSetupScreen({ navigation }) {
 
   async function handleSave() {
     if (!values.name?.trim()) {
-      Alert.alert('Required', 'Please enter your name');
+      showAlert('Required', 'Please enter your name');
       return;
     }
     setSaving(true);
@@ -38,14 +40,17 @@ export default function ProfileSetupScreen({ navigation }) {
       dispatch(fetchProfile(user.id));
       // AppNavigator will auto-redirect to MainTabs once profile has a name
     } catch (err) {
-      Alert.alert('Error', err.message);
+      showAlert('Error', err.message);
     } finally {
       setSaving(false);
     }
   }
 
+  const { isDesktop } = useResponsiveLayout();
+
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
+    <ScrollView style={styles.container} contentContainerStyle={[styles.scroll, isDesktop && styles.desktopScroll]}>
+      <View style={isDesktop ? styles.desktopFormContainer : undefined}>
       <View style={styles.header}>
         <Text style={styles.title}>Complete Your Profile</Text>
         <Text style={styles.subtitle}>Tell us a bit about yourself</Text>
@@ -68,7 +73,8 @@ export default function ProfileSetupScreen({ navigation }) {
         ) : (
           <Text style={styles.buttonText}>Continue</Text>
         )}
-      </TouchableOpacity>
+        </TouchableOpacity>
+      </View>
     </ScrollView>
   );
 }
@@ -109,4 +115,19 @@ const styles = StyleSheet.create({
     color: COLORS.white,
     fontSize: 15,
   },
+  
+  /* Desktop Layout Styles */
+  desktopScroll: {
+    alignItems: 'center',
+  },
+  desktopFormContainer: {
+    width: '100%',
+    maxWidth: 500,
+    backgroundColor: COLORS.surface,
+    padding: SPACING.xxl,
+    borderRadius: RADIUS.xl,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    marginTop: 40,
+  }
 });

@@ -18,6 +18,8 @@ export default function StoreCard({ store, onPress, index = 0 }) {
         onPress={onPress}
         onPressIn={() => (scale.value = withSpring(0.96))}
         onPressOut={() => (scale.value = withSpring(1))}
+        role="button"
+        accessibilityLabel={`View store: ${store.name}`}
       >
         <Animated.View style={[styles.card, animatedStyle]}>
           <View style={[styles.badge, { backgroundColor: store.section?.theme_color || COLORS.brand }]}>

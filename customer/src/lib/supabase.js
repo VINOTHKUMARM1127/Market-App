@@ -4,8 +4,12 @@ import { createClient } from '@supabase/supabase-js';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
-const SUPABASE_URL = 'https://tgsatlsjbxdvcgadaqgh.supabase.co';
-const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRnc2F0bHNqYnhkdmNnYWRhcWdoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU3NjIyMzksImV4cCI6MjEwMTMzODIzOX0.YF_yyvPJk2Kjq4eMBF_dkkeA3F2d3XQqmEh9WvTS7dU';
+const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL;
+const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+
+if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
+  console.warn('Missing EXPO_PUBLIC_SUPABASE_URL or EXPO_PUBLIC_SUPABASE_ANON_KEY');
+}
 
 // expo-secure-store keeps the refresh token in the OS keychain/keystore
 // instead of plain AsyncStorage. SecureStore has a ~2048 byte limit per key,
@@ -68,7 +72,7 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     storage: SecureStoreAdapter,
     autoRefreshToken: true,
     persistSession: true,
-    detectSessionInUrl: false, // not needed in React Native
+    detectSessionInUrl: Platform.OS === 'web',
     flowType: 'pkce',
   },
 });

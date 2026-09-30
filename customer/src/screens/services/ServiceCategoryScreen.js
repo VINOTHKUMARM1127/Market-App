@@ -5,6 +5,7 @@ import supabase from '../../lib/supabase';
 import { selectActiveSectionId, selectActiveColor } from '../../store/slices/themeSlice';
 import ServiceTile from '../../components/ServiceTile';
 import { COLORS, SPACING, FONTS } from '../../constants/theme';
+import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 
 /**
  * Rule 4.5: image tiles from categories.image_url (Services section).
@@ -19,6 +20,22 @@ export default function ServiceCategoryScreen({ navigation }) {
   const activeColor = useSelector(selectActiveColor);
   const [services, setServices] = useState([]);
   const [loading, setLoading] = useState(true);
+
+  const { actualContainerWidth, isWeb, width: screenWidth, isDesktop, isTablet } = useResponsiveLayout();
+  const CARD_GAP = SPACING.md;
+  const GRID_PADDING = SPACING.md;
+
+  let serviceNumColumns = 1;
+  if (isWeb) {
+    if (screenWidth >= 1600) serviceNumColumns = 4;
+    else if (screenWidth >= 1280) serviceNumColumns = 3;
+    else if (screenWidth >= 768) serviceNumColumns = 2;
+  }
+  
+  const finalNumColumns = isWeb && (isDesktop || isTablet) ? serviceNumColumns : 1;
+  const CARD_WIDTH = isWeb && (isDesktop || isTablet) 
+    ? (actualContainerWidth - GRID_PADDING * 2 - CARD_GAP * (finalNumColumns - 1)) / finalNumColumns 
+    : '100%';
 
   useEffect(() => {
     async function fetch() {
@@ -43,15 +60,19 @@ export default function ServiceCategoryScreen({ navigation }) {
     <FlatList
       style={styles.container}
       data={services}
-      numColumns={2}
-      contentContainerStyle={{ padding: SPACING.md }}
+      key={`grid-service-${finalNumColumns}`}
+      numColumns={finalNumColumns}
+      contentContainerStyle={{ padding: GRID_PADDING }}
+      columnWrapperStyle={finalNumColumns > 1 ? { gap: CARD_GAP } : undefined}
       keyExtractor={(item) => item.id}
       ListEmptyComponent={<Text style={styles.empty}>No services available</Text>}
       renderItem={({ item }) => (
-        <ServiceTile
-          service={item}
-          onPress={() => navigation.navigate('ServiceRequest', { service: item })}
-        />
+        <View style={{ width: CARD_WIDTH, marginBottom: finalNumColumns === 1 ? SPACING.lg : 0 }}>
+          <ServiceTile
+            service={item}
+            onPress={() => navigation.navigate('ServiceRequest', { service: item })}
+          />
+        </View>
       )}
     />
   );

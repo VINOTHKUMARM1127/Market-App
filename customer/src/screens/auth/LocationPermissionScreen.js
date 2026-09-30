@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Alert } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { showAlert } from '../../lib/alert';
 import * as Location from 'expo-location';
 import { MapPin } from 'lucide-react-native';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
@@ -14,14 +15,14 @@ export default function LocationPermissionScreen({ navigation }) {
       if (status === 'granted') {
         navigation.goBack();
       } else {
-        Alert.alert(
+        showAlert(
           'Permission Denied',
           'You can still add addresses manually. Location helps us find nearby stores.',
           [{ text: 'OK', onPress: () => navigation.goBack() }]
         );
       }
     } catch (err) {
-      Alert.alert('Error', err.message);
+      showAlert('Error', err.message);
     } finally {
       setLoading(false);
     }

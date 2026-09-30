@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { View, Text, FlatList, StyleSheet, ActivityIndicator } from 'react-native';
+import { View, Text, FlatList, StyleSheet, ActivityIndicator, TouchableOpacity } from 'react-native';
 import { useSelector } from 'react-redux';
 import supabase from '../../lib/supabase';
 import { selectActiveSectionId, selectActiveColor } from '../../store/slices/themeSlice';
@@ -10,11 +10,13 @@ import CategorySidebarItem from '../../components/CategorySidebarItem';
 import SubcategoryTile from '../../components/SubcategoryTile';
 import ProductCard from '../../components/ProductCard';
 import { COLORS, SPACING, FONTS } from '../../constants/theme';
+import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 
 export default function AllCategoriesScreen({ route, navigation }) {
   const activeSectionId = useSelector(selectActiveSectionId);
   const activeColor = useSelector(selectActiveColor);
   const activeStore = useSelector(selectActiveStore);
+  const { showDesktopHeader, showDesktopSidebar, numColumns, actualContainerWidth, desktopCardWidth, isWeb, isDesktop, isTablet } = useResponsiveLayout();
   const preselectCategoryId = route.params?.preselectCategoryId || null;
 
   const [topCategories, setTopCategories] = useState([]);
@@ -25,9 +27,15 @@ export default function AllCategoriesScreen({ route, navigation }) {
   
   const [selectedCategoryId, setSelectedCategoryId] = useState(null);
   const [loading, setLoading] = useState(true);
+
+  const leftSidebarWidth = showDesktopSidebar ? 0 : 85;
+  const contentWidth = actualContainerWidth - leftSidebarWidth;
+  const CARD_WIDTH = (isWeb && (isDesktop || isTablet)) ? desktopCardWidth : (contentWidth - SPACING.sm * 2 - SPACING.md * (numColumns - 1)) / numColumns;
   const [loadingRight, setLoadingRight] = useState(false);
   
   const requestIdRef = useRef(0);
+
+  const [error, setError] = useState(null);
 
   useEffect(() => {
     if (activeSectionId) {
@@ -37,6 +45,7 @@ export default function AllCategoriesScreen({ route, navigation }) {
       setSubCategories([]);
       setDirectProducts([]);
       setSelectedCategoryId(null);
+      setError(null);
       fetchTopCategories();
     }
   }, [activeSectionId]);
@@ -50,7 +59,8 @@ export default function AllCategoriesScreen({ route, navigation }) {
   async function fetchTopCategories() {
     const currentRequestId = ++requestIdRef.current;
     setLoading(true);
-    const { data } = await supabase
+    setError(null);
+    const { data, error: fetchErr } = await supabase
       .from('categories')
       .select('*')
       .eq('section_id', activeSectionId)
@@ -59,6 +69,12 @@ export default function AllCategoriesScreen({ route, navigation }) {
       .order('sort_order');
       
     if (currentRequestId !== requestIdRef.current) return;
+    
+    if (fetchErr) {
+      setError('Failed to load categories. Please try again.');
+      setLoading(false);
+      return;
+    }
     
     const categories = data || [];
     setTopCategories(categories);
@@ -77,9 +93,10 @@ export default function AllCategoriesScreen({ route, navigation }) {
   async function fetchRightContent(categoryId) {
     const currentRequestId = ++requestIdRef.current;
     setLoadingRight(true);
+    setError(null);
     
     // Check for subcategories first
-    const { data: subs } = await supabase
+    const { data: subs, error: subsErr } = await supabase
       .from('categories')
       .select('*')
       .eq('parent_id', categoryId)
@@ -88,19 +105,30 @@ export default function AllCategoriesScreen({ route, navigation }) {
       
     if (currentRequestId !== requestIdRef.current) return;
       
+    if (subsErr) {
+      setError('Failed to load subcategories. Please try again.');
+      setLoadingRight(false);
+      return;
+    }
+      
     if (subs && subs.length > 0) {
       setSubCategories(subs);
       setDirectProducts([]);
     } else {
       // Fallback: fetch direct products
       setSubCategories([]);
-      const prods = await fetchCatalogProducts({
-        storeContext: activeStore,
-        categoryId,
-        limit: 20,
-      });
-      if (currentRequestId !== requestIdRef.current) return;
-      setDirectProducts(prods || []);
+      try {
+        const prods = await fetchCatalogProducts({
+          storeContext: activeStore,
+          categoryId,
+          limit: 20,
+        });
+        if (currentRequestId !== requestIdRef.current) return;
+        setDirectProducts(prods || []);
+      } catch (err) {
+        if (currentRequestId !== requestIdRef.current) return;
+        setError('Failed to load products. Please try again.');
+      }
     }
     setLoadingRight(false);
   }
@@ -118,16 +146,33 @@ export default function AllCategoriesScreen({ route, navigation }) {
     return <View style={styles.center}><ActivityIndicator size="large" color={activeColor} /></View>;
   }
 
+  if (error && topCategories.length === 0) {
+    return (
+      <View style={[styles.center, { padding: SPACING.xl }]}>
+        <Text style={[styles.fallbackTitle, { marginBottom: SPACING.md, textAlign: 'center' }]}>{error}</Text>
+        <TouchableOpacity 
+          style={{ backgroundColor: activeColor, paddingHorizontal: SPACING.lg, paddingVertical: SPACING.sm, borderRadius: 8 }}
+          onPress={fetchTopCategories}
+        >
+          <Text style={{ color: COLORS.white, ...FONTS.medium }}>Retry</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
   return (
     <View style={styles.container}>
       {/* Header */}
-      <View style={[styles.header, { backgroundColor: activeColor }]}>
-        <SectionSwitcher />
-      </View>
+      {!showDesktopHeader && (
+        <View style={[styles.header, { backgroundColor: activeColor }]}>
+          <SectionSwitcher />
+        </View>
+      )}
 
       <View style={styles.content}>
-        {/* Left Sidebar */}
-        <View style={styles.sidebar}>
+        {/* Left Sidebar (Hidden on Desktop since global sidebar exists) */}
+        {!showDesktopSidebar && (
+          <View style={styles.sidebar}>
           <FlatList
             data={topCategories}
             keyExtractor={(item) => item.id}
@@ -145,7 +190,8 @@ export default function AllCategoriesScreen({ route, navigation }) {
               />
             )}
           />
-        </View>
+          </View>
+        )}
 
         {/* Right Content */}
         <View style={styles.mainContent}>
@@ -159,11 +205,12 @@ export default function AllCategoriesScreen({ route, navigation }) {
               maxToRenderPerBatch={8}
               windowSize={5}
               removeClippedSubviews={true}
-              numColumns={2}
+              key={`grid-cat-${numColumns}`}
+              numColumns={numColumns}
               contentContainerStyle={styles.rightPadding}
               columnWrapperStyle={styles.rowWrapper}
               renderItem={({ item }) => (
-                <View style={styles.gridItem}>
+                <View style={[styles.gridItem, { width: CARD_WIDTH }]}>
                   <SubcategoryTile 
                     category={item} 
                     onPress={handleSubcategoryPress} 
@@ -185,7 +232,8 @@ export default function AllCategoriesScreen({ route, navigation }) {
                 offset: 280 * Math.floor(index / 2),
                 index,
               })}
-              numColumns={2}
+              key={`grid-prod-${numColumns}`}
+              numColumns={numColumns}
               contentContainerStyle={styles.rightPadding}
               columnWrapperStyle={styles.rowWrapper}
               ListHeaderComponent={
@@ -196,7 +244,7 @@ export default function AllCategoriesScreen({ route, navigation }) {
               }
               ListEmptyComponent={<Text style={styles.empty}>No products available</Text>}
               renderItem={({ item }) => (
-                <View style={styles.gridItem}>
+                <View style={[styles.gridItem, { width: CARD_WIDTH }]}>
                   <ProductCard
                     product={item}
                     themeColor={activeColor}
@@ -245,11 +293,11 @@ const styles = StyleSheet.create({
     padding: SPACING.sm,
   },
   rowWrapper: {
-    justifyContent: 'space-between',
+    justifyContent: 'flex-start',
+    gap: SPACING.md,
     marginBottom: SPACING.md,
   },
   gridItem: {
-    width: '48%',
     marginBottom: SPACING.sm,
   },
   fallbackHeader: {

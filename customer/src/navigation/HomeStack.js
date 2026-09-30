@@ -1,5 +1,6 @@
 import React from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 import HomeScreen from '../screens/home/HomeScreen';
 import CategoryScreen from '../screens/home/CategoryScreen';
 import SearchScreen from '../screens/home/SearchScreen';
@@ -11,11 +12,14 @@ import WishlistScreen from '../screens/home/WishlistScreen';
 import ServiceCategoryScreen from '../screens/services/ServiceCategoryScreen';
 import ServiceRequestScreen from '../screens/services/ServiceRequestScreen';
 import ServiceConfirmationScreen from '../screens/services/ServiceConfirmationScreen';
+import NotFoundScreen from '../screens/auth/NotFoundScreen';
 import { COLORS } from '../constants/theme';
 
 const Stack = createNativeStackNavigator();
 
 export default function HomeStack() {
+  const { showDesktopHeader } = useResponsiveLayout();
+
   return (
     <Stack.Navigator
       screenOptions={{
@@ -23,6 +27,7 @@ export default function HomeStack() {
         headerTintColor: COLORS.textPrimary,
         headerTitleStyle: { fontWeight: '600', fontSize: 16 },
         cardStyle: { backgroundColor: COLORS.bg },
+        headerShown: !showDesktopHeader,
       }}
     >
       <Stack.Screen name="Home" component={HomeScreen} options={{ headerShown: false }} />
@@ -36,6 +41,7 @@ export default function HomeStack() {
       <Stack.Screen name="ServiceCategories" component={ServiceCategoryScreen} options={{ title: 'Services' }} />
       <Stack.Screen name="ServiceRequest" component={ServiceRequestScreen} options={{ title: 'Request Service' }} />
       <Stack.Screen name="ServiceConfirmation" component={ServiceConfirmationScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="NotFound" component={NotFoundScreen} options={{ headerShown: false }} />
     </Stack.Navigator>
   );
 }

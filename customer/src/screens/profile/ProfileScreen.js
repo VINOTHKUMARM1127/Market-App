@@ -6,10 +6,9 @@ import {
   TouchableOpacity,
   TextInput,
   StyleSheet,
-  Alert,
   ActivityIndicator,
-  Dimensions,
 } from 'react-native';
+import { showAlert } from '../../lib/alert';
 import { useSelector, useDispatch } from 'react-redux';
 import { useFocusEffect } from '@react-navigation/native';
 import {
@@ -45,7 +44,7 @@ import Animated, {
   SlideInRight,
 } from 'react-native-reanimated';
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+
 
 export default function ProfileScreen({ navigation }) {
   const dispatch = useDispatch();
@@ -68,7 +67,7 @@ export default function ProfileScreen({ navigation }) {
 
   async function handleSave() {
     if (!name.trim()) {
-      Alert.alert('Required', 'Please enter your name.');
+      showAlert('Required', 'Please enter your name.');
       return;
     }
     setSaving(true);
@@ -81,14 +80,14 @@ export default function ProfileScreen({ navigation }) {
       dispatch(fetchProfile(profile.id));
       setEditing(false);
     } catch (err) {
-      Alert.alert('Error', err.message);
+      showAlert('Error', err.message);
     } finally {
       setSaving(false);
     }
   }
 
   async function handleLogout() {
-    Alert.alert(
+    showAlert(
       'Log Out',
       'Are you sure you want to log out?',
       [
@@ -364,7 +363,7 @@ export default function ProfileScreen({ navigation }) {
       </Animated.View>
 
       {/* App version */}
-      <Text style={styles.versionText}>Doorly v1.0.0</Text>
+      <Text style={styles.versionText}>Door2Life v1.0.0</Text>
 
       {/* Bottom safe spacing */}
       <View style={{ height: 32 }} />

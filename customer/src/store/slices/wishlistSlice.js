@@ -8,11 +8,39 @@ export const fetchWishlist = createAsyncThunk(
     try {
       const { data, error } = await supabase
         .from('wishlists')
-        .select('product_id')
+        .select('product_id, product:products(id, is_active)')
         .eq('customer_id', userId);
       
       if (error) throw error;
-      return data.map((row) => row.product_id);
+      
+      const aliveIds = [];
+      const deadIds = [];
+
+      data.forEach(row => {
+        if (row.product && row.product.is_active === true) {
+          aliveIds.push(row.product_id);
+        } else if (row.product && row.product.is_active === false) {
+          deadIds.push(row.product_id);
+        } else {
+          // product is null or undefined (e.g. query issue or deleted product)
+          aliveIds.push(row.product_id);
+        }
+      });
+
+      if (deadIds.length > 0) {
+        const { error: deleteError } = await supabase
+          .from('wishlists')
+          .delete()
+          .eq('customer_id', userId)
+          .in('product_id', deadIds);
+        
+        if (deleteError) {
+          console.error('[Wishlist] fetchWishlist delete dead products error:', deleteError.message);
+          // Keep going, don't throw
+        }
+      }
+
+      return { ids: aliveIds, unlistedIds: deadIds };
     } catch (err) {
       console.error('[Wishlist] fetchWishlist error:', err.message);
       return rejectWithValue(err.message);
@@ -22,11 +50,12 @@ export const fetchWishlist = createAsyncThunk(
 
 export const toggleWishlist = createAsyncThunk(
   'wishlist/toggleWishlist',
-  async ({ userId, productId }, { getState, rejectWithValue }) => {
-    const state = getState();
-    const isWishlisted = state.wishlist.ids.includes(productId);
+  async ({ userId, productId, wasWishlisted }, { rejectWithValue }) => {
+    // wasWishlisted is captured BEFORE the optimistic update in the pending reducer.
+    // This ensures the DB operation matches the user's intent, not the post-update state.
 
-    if (isWishlisted) {
+    if (wasWishlisted) {
+      // User intends to REMOVE
       try {
         const { error } = await supabase
           .from('wishlists')
@@ -40,6 +69,7 @@ export const toggleWishlist = createAsyncThunk(
         return rejectWithValue({ productId, error: err.message, revert: 'add' });
       }
     } else {
+      // User intends to ADD
       try {
         // Use upsert to handle edge cases where the row already exists in DB
         // but wasn't in the local state (e.g. race conditions)
@@ -47,7 +77,7 @@ export const toggleWishlist = createAsyncThunk(
           .from('wishlists')
           .upsert(
             { customer_id: userId, product_id: productId },
-            { onConflict: 'customer_id, product_id' }
+            { onConflict: 'customer_id,product_id' }
           );
         if (error) throw error;
         return { productId, action: 'added' };
@@ -63,13 +93,18 @@ const wishlistSlice = createSlice({
   name: 'wishlist',
   initialState: {
     ids: [],
+    removedIds: [],       // Only for truly inactive (is_active=false) products
     loading: false,
-    hasFetched: false,   // Tracks whether we've loaded from DB at least once
-    syncing: {},
+    hasFetched: false,    // Tracks whether we've loaded from DB at least once
+    syncing: {},          // { [productId]: true } — products with in-flight DB ops
     error: null,
     currentRequestId: null,
   },
-  reducers: {},
+  reducers: {
+    clearRemovedIds(state) {
+      state.removedIds = [];
+    },
+  },
   extraReducers: (builder) => {
     builder
       .addCase(fetchWishlist.pending, (state, action) => {
@@ -86,47 +121,53 @@ const wishlistSlice = createSlice({
         state.loading = false;
         state.hasFetched = true;
         
+        const serverIds = new Set(action.payload.ids);
+        const unlistedIds = action.payload.unlistedIds;
+        
+        // Start from server truth
+        let nextIds = new Set(serverIds);
+        
+        // Preserve optimistic changes for products that are still syncing
         const syncingIds = Object.keys(state.syncing);
-        const serverSet = new Set(action.payload);
-        
-        let nextIds;
-        
-        // Merge strategy: avoid trusting a plain "0 rows returned" as absolute truth if we have local items
-        if (action.payload.length === 0 && state.ids.length > 0) {
-          nextIds = new Set(state.ids);
-        } else {
-          // Use server truth as base
-          nextIds = new Set(action.payload);
-          
-          // Preserve optimistic additions (in syncing and in current state)
-          for (const sid of syncingIds) {
-            if (state.ids.includes(sid) && !serverSet.has(sid)) {
-              nextIds.add(sid);
-            }
-          }
-        }
-        
-        // Apply optimistic removals (in syncing but NOT in current state)
         for (const sid of syncingIds) {
-          if (!state.ids.includes(sid)) {
+          const isInLocalState = state.ids.includes(sid);
+          if (isInLocalState) {
+            // Syncing + in local state = optimistic add in progress → keep it
+            nextIds.add(sid);
+          } else {
+            // Syncing + NOT in local state = optimistic remove in progress → keep it removed
             nextIds.delete(sid);
           }
         }
         
         state.ids = Array.from(nextIds);
+        
+        // Only populate removedIds for genuinely inactive products (is_active = false)
+        if (unlistedIds && unlistedIds.length > 0) {
+          state.removedIds = Array.from(new Set([...state.removedIds, ...unlistedIds]));
+        }
       })
       .addCase(fetchWishlist.rejected, (state, action) => {
         if (state.currentRequestId && state.currentRequestId !== action.meta.requestId) {
           return;
         }
+        // Always clear loading so the page doesn't spin forever
         state.loading = false;
+        state.hasFetched = true;
         state.error = action.payload;
       })
       .addCase(toggleWishlist.pending, (state, action) => {
         const { productId } = action.meta.arg;
+
+        // Guard: if already syncing this product, don't do another optimistic flip
+        if (state.syncing[productId]) {
+          return;
+        }
+
         state.syncing[productId] = true;
         
-        // Optimistic UI update
+        // Optimistic UI update — the DB decision uses wasWishlisted from args,
+        // which was captured BEFORE this reducer runs.
         const isCurrentlyWishlisted = state.ids.includes(productId);
         if (isCurrentlyWishlisted) {
           state.ids = state.ids.filter((id) => id !== productId);
@@ -152,6 +193,7 @@ const wishlistSlice = createSlice({
       })
       .addCase(clearAuth, (state) => {
         state.ids = [];
+        state.removedIds = [];
         state.loading = false;
         state.hasFetched = false;
         state.syncing = {};
@@ -161,7 +203,10 @@ const wishlistSlice = createSlice({
   },
 });
 
+export const { clearRemovedIds } = wishlistSlice.actions;
+
 export const selectWishlistIds = (state) => state.wishlist.ids;
+export const selectWishlistRemovedIds = (state) => state.wishlist.removedIds;
 
 export const selectWishlistIdSet = createSelector(
   [selectWishlistIds],

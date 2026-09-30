@@ -1,5 +1,6 @@
 import React from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 import ProfileScreen from '../screens/profile/ProfileScreen';
 import AddressesScreen from '../screens/profile/AddressesScreen';
 import AddAddressScreen from '../screens/profile/AddAddressScreen';
@@ -10,6 +11,8 @@ import { COLORS } from '../constants/theme';
 const Stack = createNativeStackNavigator();
 
 export default function ProfileStack() {
+  const { showDesktopHeader } = useResponsiveLayout();
+
   return (
     <Stack.Navigator
       screenOptions={{
@@ -17,6 +20,7 @@ export default function ProfileStack() {
         headerTintColor: COLORS.textPrimary,
         headerTitleStyle: { fontWeight: '600', fontSize: 16 },
         cardStyle: { backgroundColor: COLORS.bg },
+        headerShown: !showDesktopHeader,
       }}
     >
       <Stack.Screen name="Profile" component={ProfileScreen} options={{ title: 'Profile' }} />

@@ -1,5 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { View, Text, SectionList, TouchableOpacity, StyleSheet, ActivityIndicator, RefreshControl, Alert } from 'react-native';
+import { View, Text, SectionList, TouchableOpacity, StyleSheet, ActivityIndicator, RefreshControl } from 'react-native';
+import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
+import { showAlert } from '../../lib/alert';
 import { useSelector, useDispatch } from 'react-redux';
 import { useFocusEffect } from '@react-navigation/native';
 import supabase from '../../lib/supabase';
@@ -111,12 +113,12 @@ export default function OrdersScreen({ navigation }) {
 
   async function handleReorder(order) {
     if (order.isServiceRequest) {
-      Alert.alert('Cannot reorder', 'Service requests cannot be reordered directly. Please create a new service request.');
+      showAlert('Cannot reorder', 'Service requests cannot be reordered directly. Please create a new service request.');
       return;
     }
     const orderItems = order.order_items || [];
     if (orderItems.length === 0) {
-      Alert.alert('Nothing to reorder', "This order doesn't have any items on record.");
+      showAlert('Nothing to reorder', "This order doesn't have any items on record.");
       return;
     }
     
@@ -154,6 +156,8 @@ export default function OrdersScreen({ navigation }) {
     }
     navigation.navigate('CartTab', { screen: 'Cart' });
   }
+
+  const { isDesktop } = useResponsiveLayout();
 
   if (!profile) {
     return (
@@ -231,6 +235,44 @@ export default function OrdersScreen({ navigation }) {
       pillColor = STATUS_COLORS.cancelled;
       pillBg = STATUS_COLORS.cancelled + '20';
       Icon = CheckCircle; // generic for past
+    }
+
+    if (isDesktop) {
+      return (
+        <TouchableOpacity
+          key={item.id}
+          style={styles.desktopRow}
+          activeOpacity={item.isServiceRequest ? 1 : 0.7}
+          onPress={() => {
+            if (!item.isServiceRequest) navigation.navigate('OrderDetail', { orderId: item.id });
+          }}
+        >
+          <Text style={[styles.orderId, { flex: 1 }]}>#{item.id.slice(0, 8).toUpperCase()}</Text>
+          <Text style={[styles.orderDate, { flex: 1 }]}>
+            {new Date(item.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+          </Text>
+          <View style={{ flex: 1, alignItems: 'flex-start' }}>
+            <View style={[isActive ? styles.statusPill : styles.statusPillPast, { backgroundColor: pillBg }]}>
+              <Icon size={12} color={pillColor} />
+              <Text style={[isActive ? styles.statusText : styles.statusTextPast, { color: pillColor }]}>
+                {displayStatus}
+              </Text>
+            </View>
+          </View>
+          <Text style={[styles.totalPrice, { flex: 1 }, isActive && { color: activeColor }]}>
+            ₹{parseFloat(item.total).toLocaleString('en-IN')}
+          </Text>
+          <View style={{ flex: 1, alignItems: 'flex-end' }}>
+            {isActive ? (
+              <TouchableOpacity onPress={() => navigation.navigate('OrderTracking', { orderId: item.id })}>
+                <Text style={{ color: activeColor, ...FONTS.bold }}>Track</Text>
+              </TouchableOpacity>
+            ) : (
+              <Text style={{ color: COLORS.textSecondary, ...FONTS.bold }}>Details</Text>
+            )}
+          </View>
+        </TouchableOpacity>
+      );
     }
 
     return (
@@ -380,10 +422,21 @@ const styles = StyleSheet.create({
   tabText: { ...FONTS.bold, fontSize: 14, color: COLORS.textSecondary },
   tabTextActive: { color: COLORS.white },
   
-  sectionsContainer: { paddingHorizontal: SPACING.lg },
+  sectionsContainer: { paddingHorizontal: SPACING.lg, maxWidth: 1200, width: '100%', alignSelf: 'center' },
   section: { marginBottom: SPACING.xl },
   sectionTitle: { ...FONTS.h3, fontSize: 18, marginBottom: SPACING.md },
   
+  desktopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.surfaceLight,
+    padding: SPACING.lg,
+    marginBottom: SPACING.sm,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+  },
+
   card: { 
     backgroundColor: COLORS.surfaceLight, 
     borderRadius: RADIUS.xl, 

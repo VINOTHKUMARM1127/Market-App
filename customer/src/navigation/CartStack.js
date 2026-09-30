@@ -1,5 +1,6 @@
 import React from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 import CartScreen from '../screens/cart/CartScreen';
 import CheckoutScreen from '../screens/cart/CheckoutScreen';
 import PaymentScreen from '../screens/cart/PaymentScreen';
@@ -11,6 +12,8 @@ import { COLORS } from '../constants/theme';
 const Stack = createNativeStackNavigator();
 
 export default function CartStack() {
+  const { showDesktopHeader } = useResponsiveLayout();
+
   return (
     <Stack.Navigator
       screenOptions={{
@@ -18,6 +21,7 @@ export default function CartStack() {
         headerTintColor: COLORS.textPrimary,
         headerTitleStyle: { fontWeight: '600', fontSize: 16 },
         cardStyle: { backgroundColor: COLORS.bg },
+        headerShown: !showDesktopHeader,
       }}
     >
       <Stack.Screen name="Cart" component={CartScreen} options={{ title: 'Cart' }} />

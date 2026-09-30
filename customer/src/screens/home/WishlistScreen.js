@@ -1,19 +1,19 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
-import { View, Text, FlatList, StyleSheet, ActivityIndicator, Dimensions } from 'react-native';
+import { View, Text, FlatList, StyleSheet, ActivityIndicator, Platform } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
-import supabase from '../../lib/supabase';
+import { useFocusEffect } from '@react-navigation/native';
 import { selectActiveColor } from '../../store/slices/themeSlice';
 import { selectActiveStore } from '../../store/slices/storeContextSlice';
-import { selectWishlistIds, selectWishlistIdSet, selectWishlistHasFetched, selectWishlistSyncing, toggleWishlist, fetchWishlist } from '../../store/slices/wishlistSlice';
+import { selectWishlistIds, selectWishlistIdSet, selectWishlistSyncing, toggleWishlist, fetchWishlist, selectWishlistRemovedIds, clearRemovedIds, selectWishlistHasFetched } from '../../store/slices/wishlistSlice';
 import ProductCard from '../../components/ProductCard';
 import { COLORS, SPACING, FONTS } from '../../constants/theme';
-import { fetchCatalogProducts } from '../../lib/productHelpers';
+import { fetchWishlistProducts } from '../../lib/productHelpers';
+import { showAlert } from '../../lib/alert';
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
+
 const GRID_PADDING = SPACING.lg;
 const CARD_GAP = SPACING.sm;
-const NUM_COLUMNS = 2;
-const CARD_WIDTH = (SCREEN_WIDTH - GRID_PADDING * 2 - CARD_GAP * (NUM_COLUMNS - 1)) / NUM_COLUMNS;
 
 export default function WishlistScreen({ navigation }) {
   const dispatch = useDispatch();
@@ -22,58 +22,125 @@ export default function WishlistScreen({ navigation }) {
   const { profile, user } = useSelector((state) => state.auth);
   const wishlistIds = useSelector(selectWishlistIds);
   const wishlistIdSet = useSelector(selectWishlistIdSet);
+  const removedIds = useSelector(selectWishlistRemovedIds);
   const hasFetched = useSelector(selectWishlistHasFetched);
-  const syncing = useSelector(selectWishlistSyncing);
+
+  const { numColumns, actualContainerWidth } = useResponsiveLayout();
+  const CARD_WIDTH = (actualContainerWidth - GRID_PADDING * 2 - CARD_GAP * (numColumns - 1)) / numColumns;
 
   const [products, setProducts] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [hasLoadedAtLeastOnce, setHasLoadedAtLeastOnce] = useState(false);
+
   const requestIdRef = useRef(0);
+  const wishlistIdsRef = useRef(wishlistIds);
+  wishlistIdsRef.current = wishlistIds;
+  const activeStoreRef = useRef(activeStore);
+  activeStoreRef.current = activeStore;
+  const hasFetchedRef = useRef(hasFetched);
+  hasFetchedRef.current = hasFetched;
+  
+  const hasLoadedAtLeastOnceRef = useRef(hasLoadedAtLeastOnce);
+  hasLoadedAtLeastOnceRef.current = hasLoadedAtLeastOnce;
+  const existingProductIdsRef = useRef(new Set());
+  existingProductIdsRef.current = new Set(products.map(p => p.id));
 
-
-
-  const fetchProducts = useCallback(async (isInitial = false) => {
-    if (!profile?.id) return;
-    const currentRequestId = ++requestIdRef.current;
+  const loadProducts = useCallback(async (showLoader = false) => {
+    const currentIds = wishlistIdsRef.current;
+    const currentStore = activeStoreRef.current;
     
-    if (isInitial) setLoading(true);
+    if (showLoader) setLoading(true);
     
-    try {
-      if (wishlistIds.length > 0) {
-        // Fetch from house stock first, then fill gaps from store_products
-        const formatted = await fetchCatalogProducts({ storeContext: activeStore, productIds: wishlistIds });
-        if (currentRequestId !== requestIdRef.current) return;
-        setProducts(formatted);
-      } else {
-        if (currentRequestId !== requestIdRef.current) return;
+    const reqId = ++requestIdRef.current;
+
+    if (!currentIds || currentIds.length === 0) {
+      if (!hasFetchedRef.current) {
+        return;
+      }
+      if (reqId === requestIdRef.current) {
         setProducts([]);
+        setLoading(false);
+        setRefreshing(false);
+        setHasLoadedAtLeastOnce(true);
+      }
+      return;
+    }
+
+    try {
+      const fetched = await fetchWishlistProducts({ productIds: currentIds, storeContext: currentStore });
+      if (reqId === requestIdRef.current) {
+        setProducts(fetched);
+        setLoading(false);
+        setRefreshing(false);
+        setHasLoadedAtLeastOnce(true);
       }
     } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
+      console.error('loadProducts error:', err);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+        setHasLoadedAtLeastOnce(true);
+      }
     }
-  }, [profile?.id, wishlistIds, activeStore]);
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      const userId = user?.id || profile?.id;
+      if (userId) {
+        dispatch(fetchWishlist(userId));
+      }
+      loadProducts(!hasLoadedAtLeastOnceRef.current);
+    }, [dispatch, user?.id, profile?.id, loadProducts])
+  );
 
   useEffect(() => {
-    fetchProducts(true);
-  }, [fetchProducts]);
+    loadProducts(false);
+  }, [activeStore, loadProducts]);
+
+  useEffect(() => {
+    const hasMissing = wishlistIds.some(id => !existingProductIdsRef.current.has(id));
+    if (hasMissing) {
+      loadProducts(false);
+    }
+  }, [wishlistIds, loadProducts]);
+
+  const prevHasFetchedRef = useRef(hasFetched);
+  useEffect(() => {
+    if (hasFetched && !prevHasFetchedRef.current) {
+      loadProducts(!hasLoadedAtLeastOnceRef.current);
+    }
+    prevHasFetchedRef.current = hasFetched;
+  }, [hasFetched, loadProducts]);
+
+  useEffect(() => {
+    if (removedIds && removedIds.length > 0) {
+      showAlert(
+        'Items Removed',
+        'Some items were removed from your wishlist because the products have been unlisted by the seller.'
+      );
+      dispatch(clearRemovedIds());
+    }
+  }, [removedIds, dispatch]);
 
   const onRefresh = () => {
     setRefreshing(true);
-    // Also re-fetch wishlist IDs from DB on pull-to-refresh
     const userId = user?.id || profile?.id;
     if (userId) {
       dispatch(fetchWishlist(userId));
     }
-    fetchProducts(false);
+    loadProducts(false);
   };
+
+  const wishlistIdSetRef = useRef(wishlistIdSet);
+  wishlistIdSetRef.current = wishlistIdSet;
 
   const handleToggleWishlist = useCallback(async (productId) => {
     const userId = user?.id || profile?.id;
     if (userId) {
-      dispatch(toggleWishlist({ userId, productId }));
+      const wasWishlisted = wishlistIdSetRef.current.has(productId);
+      dispatch(toggleWishlist({ userId, productId, wasWishlisted }));
     }
   }, [dispatch, user?.id, profile?.id]);
 
@@ -81,7 +148,9 @@ export default function WishlistScreen({ navigation }) {
     navigation.navigate('ProductDetail', { product: item, sectionId: item.section_id });
   }, [navigation]);
 
-  if (loading && !refreshing) {
+  const visibleProducts = products.filter(p => wishlistIdSet.has(p.id));
+
+  if ((loading || !hasFetched || !hasLoadedAtLeastOnce) && !refreshing) {
     return (
       <View style={styles.center}>
         <ActivityIndicator size="large" color={activeColor} />
@@ -92,35 +161,39 @@ export default function WishlistScreen({ navigation }) {
   return (
     <View style={styles.container}>
       <FlatList
-        data={products}
-        numColumns={2}
+        data={visibleProducts}
+        key={`grid-wishlist-${numColumns}`}
+        numColumns={numColumns}
         contentContainerStyle={{ paddingHorizontal: GRID_PADDING, paddingVertical: SPACING.md }}
         columnWrapperStyle={{ gap: CARD_GAP, marginBottom: CARD_GAP }}
         keyExtractor={(item) => item.id}
         initialNumToRender={8}
         maxToRenderPerBatch={6}
         windowSize={5}
-        removeClippedSubviews={true}
-        getItemLayout={(data, index) => ({
-          length: CARD_WIDTH + 140,
-          offset: (CARD_WIDTH + 140) * Math.floor(index / 2),
-          index,
-        })}
-        ListEmptyComponent={<Text style={styles.empty}>Your wishlist is empty</Text>}
+        removeClippedSubviews={Platform.OS !== 'web'}
+        ListEmptyComponent={(hasFetched && hasLoadedAtLeastOnce) ? <Text style={styles.empty}>Your wishlist is empty</Text> : null}
         refreshing={refreshing}
         onRefresh={onRefresh}
-        renderItem={({ item, index }) => (
-          <View style={{ width: CARD_WIDTH }}>
-            <ProductCard
-              product={item}
-              themeColor={activeColor}
-              index={index}
-              isWishlisted={wishlistIdSet.has(item.id)}
-              onToggleWishlist={handleToggleWishlist}
-              onPress={handleProductPress}
-            />
-          </View>
-        )}
+        renderItem={({ item, index }) => {
+          const unavailableLabel = 
+            item.wishlistStatus === 'not_in_store' ? 'Not sold in this store' :
+            undefined;
+          
+          return (
+            <View style={{ width: CARD_WIDTH }}>
+              <ProductCard
+                product={item}
+                themeColor={activeColor}
+                index={index}
+                isWishlisted={true}
+                onToggleWishlist={handleToggleWishlist}
+                onPress={handleProductPress}
+                unavailableLabel={unavailableLabel}
+                skipEntrance
+              />
+            </View>
+          );
+        }}
       />
     </View>
   );

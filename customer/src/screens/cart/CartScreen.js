@@ -1,7 +1,9 @@
 import React from 'react';
-import { View, Text, FlatList, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, Text, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
+import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
+import { useFocusEffect } from '@react-navigation/native';
 import { useSelector, useDispatch } from 'react-redux';
-import { selectCartItems, selectCartTotal, updateQuantityWithSync, adjustQuantityWithSync, clearCartWithSync, removeUnavailableItems } from '../../store/slices/cartSlice';
+import { selectCartItems, selectCartTotal, updateQuantityWithSync, adjustQuantityWithSync, clearCartWithSync, removeUnavailableItems, syncCartPrices } from '../../store/slices/cartSlice';
 import { selectActiveColor } from '../../store/slices/themeSlice';
 import { selectStore, resetToAdminStore } from '../../store/slices/storeContextSlice';
 import ImageWithFallback from '../../components/ImageWithFallback';
@@ -9,7 +11,7 @@ import { MapPin, Package, ShoppingCart } from 'lucide-react-native';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import supabase from '../../lib/supabase';
 import { validateCartItems } from '../../lib/cartValidation';
-import { Alert, ActivityIndicator } from 'react-native';
+import { showAlert } from '../../lib/alert';
 
 export default function CartScreen({ navigation }) {
   const dispatch = useDispatch();
@@ -20,6 +22,19 @@ export default function CartScreen({ navigation }) {
   const storeName = useSelector((state) => state.cart.storeName);
   const { profile } = useSelector((state) => state.auth);
   const [validating, setValidating] = React.useState(false);
+  const { isDesktop } = useResponsiveLayout();
+
+  useFocusEffect(
+    React.useCallback(() => {
+      if (profile?.id && items.length > 0) {
+        dispatch(syncCartPrices(profile.id)).unwrap().then(res => {
+          if (res?.changes) {
+            showAlert('Prices Updated', 'Some items in your cart had price changes.');
+          }
+        }).catch(console.error);
+      }
+    }, [dispatch, profile?.id, items.length])
+  );
 
   if (items.length === 0) {
     return (
@@ -78,10 +93,10 @@ export default function CartScreen({ navigation }) {
             },
           });
         } else {
-          Alert.alert('Product Unavailable', 'This product may have been removed.');
+          showAlert('Product Unavailable', 'This product may have been removed.');
         }
       } catch (err) {
-        Alert.alert('Error', 'Could not load product details.');
+        showAlert('Error', 'Could not load product details.');
       }
     };
 
@@ -101,6 +116,8 @@ export default function CartScreen({ navigation }) {
           <TouchableOpacity
             style={styles.qBtn}
             onPress={() => dispatch(adjustQuantityWithSync({ userId: profile?.id, id: item.id, delta: -1 }))}
+            role="button"
+            accessibilityLabel={`Decrease quantity of ${item.productName}`}
           >
             <Text style={styles.qBtnText}>−</Text>
           </TouchableOpacity>
@@ -108,6 +125,8 @@ export default function CartScreen({ navigation }) {
           <TouchableOpacity
             style={[styles.qBtn, { backgroundColor: activeColor }]}
             onPress={() => dispatch(adjustQuantityWithSync({ userId: profile?.id, id: item.id, delta: 1 }))}
+            role="button"
+            accessibilityLabel={`Increase quantity of ${item.productName}`}
           >
             <Text style={[styles.qBtnText, { color: COLORS.white }]}>+</Text>
           </TouchableOpacity>
@@ -117,7 +136,7 @@ export default function CartScreen({ navigation }) {
   }
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, isDesktop && styles.desktopContainer]}>
       {/* Path badge */}
       <View style={styles.pathInfo}>
         <View style={styles.pathRow}>
@@ -135,18 +154,22 @@ export default function CartScreen({ navigation }) {
         </View>
       )}
 
-      <FlatList
-        data={items}
-        keyExtractor={(item) => item.id}
-        renderItem={renderItem}
-        contentContainerStyle={{ padding: SPACING.lg }}
-        ItemSeparatorComponent={() => <View style={styles.separator} />}
-      />
+      <View style={isDesktop ? styles.desktopRow : styles.mobileRow}>
+        <View style={isDesktop ? styles.desktopColLeft : styles.mobileCol}>
+          <FlatList
+            data={items}
+            keyExtractor={(item) => item.id}
+            renderItem={renderItem}
+            contentContainerStyle={{ padding: SPACING.lg }}
+            ItemSeparatorComponent={() => <View style={styles.separator} />}
+          />
+        </View>
 
-      {/* Footer */}
+        <View style={isDesktop ? styles.desktopColRight : styles.mobileCol}>
+          {/* Footer */}
       <View style={styles.footer}>
         <TouchableOpacity onPress={() => {
-          Alert.alert('Clear Cart', 'Remove all items from your cart?', [
+          showAlert('Clear Cart', 'Remove all items from your cart?', [
             { text: 'Cancel', style: 'cancel' },
             { text: 'Clear', style: 'destructive', onPress: () => dispatch(clearCartWithSync(profile?.id)) },
           ]);
@@ -166,7 +189,7 @@ export default function CartScreen({ navigation }) {
               const result = await validateCartItems(items, storeId);
               if (!result.valid) {
                 dispatch(removeUnavailableItems(result.unavailableIds));
-                Alert.alert(
+                showAlert(
                   'Items Removed',
                   'Some items in your cart are no longer available or have no purchasable price:\n\n' +
                   result.messages.join('\n')
@@ -176,7 +199,7 @@ export default function CartScreen({ navigation }) {
               }
             } catch (err) {
               console.error('Validation error:', err);
-              Alert.alert('Error', 'Failed to validate cart items. Please try again.');
+              showAlert('Error', 'Failed to validate cart items. Please try again.');
             } finally {
               setValidating(false);
             }
@@ -186,6 +209,8 @@ export default function CartScreen({ navigation }) {
         >
           <Text style={styles.checkoutText}>Proceed to Checkout</Text>
         </TouchableOpacity>
+        </View>
+      </View>
       </View>
     </View>
   );
@@ -234,4 +259,41 @@ const styles = StyleSheet.create({
   checkoutText: { ...FONTS.semibold, color: COLORS.white, fontSize: 15 },
   validatingOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(255,255,255,0.7)', zIndex: 10, justifyContent: 'center', alignItems: 'center' },
   validatingText: { ...FONTS.medium, marginTop: SPACING.md },
+  
+  /* Desktop Layout Styles */
+  desktopContainer: {
+    alignItems: 'center',
+  },
+  desktopRow: {
+    flexDirection: 'row',
+    width: '100%',
+    maxWidth: 1200,
+    flex: 1,
+    padding: SPACING.xl,
+    gap: SPACING.xxxl,
+    alignItems: 'flex-start',
+  },
+  mobileRow: {
+    flex: 1,
+    width: '100%',
+  },
+  desktopColLeft: {
+    flex: 2,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.xl,
+    overflow: 'hidden',
+  },
+  desktopColRight: {
+    flex: 1,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.xl,
+    overflow: 'hidden',
+    position: 'sticky',
+    top: SPACING.xl,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  mobileCol: {
+    flex: 1,
+  },
 });

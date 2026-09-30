@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, Pressable, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, Text, Pressable, StyleSheet, TouchableOpacity, Platform } from 'react-native';
 import Animated, { FadeInUp, useSharedValue, useAnimatedStyle, withSpring } from 'react-native-reanimated';
 import ImageWithFallback from './ImageWithFallback';
 import { COLORS, SPACING, RADIUS, FONTS } from '../constants/theme';
@@ -8,10 +8,12 @@ import { useDispatch, useSelector } from 'react-redux';
 import { addToCartWithSync } from '../store/slices/cartSlice';
 import { thumbnailUrl } from '../lib/imageUtils';
 
-const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = false, onToggleWishlist, skipEntrance = false }) => {
+const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = false, onToggleWishlist, skipEntrance = false, unavailableLabel }) => {
+  const isUnavailable = Boolean(unavailableLabel);
   const handlePress = React.useCallback(() => {
+    if (isUnavailable) return;
     if (onPress) onPress(product);
-  }, [onPress, product]);
+  }, [onPress, product, isUnavailable]);
   const rawUri = product.images?.[0] || null;
   const imageUri = thumbnailUrl(rawUri, 300, 80);
   const dispatch = useDispatch();
@@ -26,7 +28,7 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
   const currentPriceNum = hasVariants ? parseFloat(defaultVariant.price) : (validPrice ? parseFloat(product.price) : 0);
   
   const mrpNum = hasVariants ? (defaultVariant.mrp ? parseFloat(defaultVariant.mrp) : null) : (product.mrp ? parseFloat(product.mrp) : null);
-  const hasDiscount = validPrice && mrpNum && mrpNum > currentPriceNum;
+  const hasDiscount = Boolean(validPrice && mrpNum && mrpNum > currentPriceNum);
   const discountPercent = hasDiscount ? Math.round(((mrpNum - currentPriceNum) / mrpNum) * 100) : 0;
   const originalPrice = hasDiscount ? `₹${Math.round(mrpNum).toLocaleString('en-IN')}` : null;
   
@@ -40,15 +42,20 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
     transform: [{ scale: scale.value }]
   }));
 
+  const isWeb = Platform.OS === 'web';
+  const CardWrapper = isWeb ? View : Animated.View;
+  const CardInner = isWeb ? View : Animated.View;
+
   return (
-    <Animated.View style={styles.cardWrapper} entering={skipEntrance ? undefined : FadeInUp.delay(Math.min(index, 6) * 60)}>
+    <CardWrapper style={styles.cardWrapper} {...(!skipEntrance && !isWeb ? { entering: FadeInUp.delay(Math.min(index, 6) * 60) } : {})}>
       <Pressable
         onPress={handlePress}
-        onPressIn={() => (scale.value = withSpring(0.96))}
-        onPressOut={() => (scale.value = withSpring(1))}
+        onPressIn={() => { if (!isWeb) scale.value = withSpring(0.96) }}
+        onPressOut={() => { if (!isWeb) scale.value = withSpring(1) }}
         style={{ flex: 1 }}
+        accessibilityLabel={`View details for ${product.name}`}
       >
-        <Animated.View style={[styles.card, animatedStyle]}>
+        <CardInner style={[styles.card, !isWeb ? animatedStyle : undefined, isUnavailable && { opacity: 0.55 }]}>
           
           {/* Top Badges & Actions */}
           {index % 3 === 0 && (
@@ -57,9 +64,19 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
             </View>
           )}
           
-          <TouchableOpacity style={styles.favoriteBtn} onPress={() => onToggleWishlist && onToggleWishlist(product.id)}>
+          <TouchableOpacity 
+            style={styles.favoriteBtn} 
+            onPress={() => onToggleWishlist && onToggleWishlist(product.id)}
+            accessibilityLabel={isWishlisted ? "Remove from wishlist" : "Add to wishlist"}
+          >
             <Heart size={16} color={isWishlisted ? COLORS.danger : COLORS.textSecondary} fill={isWishlisted ? COLORS.danger : 'transparent'} />
           </TouchableOpacity>
+
+          {isUnavailable && (
+            <View style={styles.unavailableBadge}>
+              <Text style={styles.unavailableBadgeText}>{unavailableLabel}</Text>
+            </View>
+          )}
 
           <View style={styles.imageContainer}>
             <ImageWithFallback
@@ -98,36 +115,39 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
           </View>
 
           {/* Add Button */}
-          <TouchableOpacity 
-            style={[
-              styles.addBtn, 
-              themeColor ? { backgroundColor: themeColor } : {},
-              !validPrice && { backgroundColor: COLORS.border }
-            ]}
-            disabled={!validPrice}
-            onPress={() => {
-              if (!validPrice) return;
-              dispatch(addToCartWithSync({
-                userId: profile?.id,
-                item: {
-                  productId: product.id,
-                  productName: product.name,
-                  unitPrice: currentPriceNum,
-                  images: product.images,
-                  storeId: product.store_id || null,
-                  sectionId: product.section_id || null,
-                  variantId: hasVariants ? defaultVariant.id : null,
-                  unit: hasVariants ? defaultVariant.label : product.unit,
-                }
-              }));
-            }}
-          >
-            <Plus size={16} color={COLORS.white} />
-          </TouchableOpacity>
+          {!isUnavailable && (
+            <TouchableOpacity 
+              style={[
+                styles.addBtn, 
+                themeColor ? { backgroundColor: themeColor } : {},
+                !validPrice && { backgroundColor: COLORS.border }
+              ]}
+              disabled={!validPrice}
+              accessibilityLabel={`Add ${product.name} to cart`}
+              onPress={() => {
+                if (!validPrice) return;
+                dispatch(addToCartWithSync({
+                  userId: profile?.id,
+                  item: {
+                    productId: product.id,
+                    productName: product.name,
+                    unitPrice: currentPriceNum,
+                    images: product.images,
+                    storeId: product.store_id || null,
+                    sectionId: product.section_id || null,
+                    variantId: hasVariants ? defaultVariant.id : null,
+                    unit: hasVariants ? defaultVariant.label : product.unit,
+                  }
+                }));
+              }}
+            >
+              <Plus size={16} color={COLORS.white} />
+            </TouchableOpacity>
+          )}
 
-        </Animated.View>
+        </CardInner>
       </Pressable>
-    </Animated.View>
+    </CardWrapper>
   );
 };
 
@@ -145,9 +165,17 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.borderLight,
     elevation: 2,
-    shadowColor: '#000',
-    shadowOpacity: 0.05,
-    shadowRadius: 4,
+    ...Platform.select({
+      web: {
+        boxShadow: '0px 2px 4px rgba(0, 0, 0, 0.05)',
+      },
+      default: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.05,
+        shadowRadius: 4,
+      }
+    }),
   },
   bestsellerBadge: {
     position: 'absolute',
@@ -173,6 +201,22 @@ const styles = StyleSheet.create({
     padding: 6,
     zIndex: 10,
   },
+  unavailableBadge: {
+    position: 'absolute',
+    top: '40%',
+    left: 0,
+    right: 0,
+    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+    zIndex: 10,
+  },
+  unavailableBadgeText: {
+    ...FONTS.semibold,
+    fontSize: 10,
+    color: COLORS.white,
+    textAlign: 'center',
+  },
   imageContainer: {
     width: '100%',
     aspectRatio: 1,
@@ -180,6 +224,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     padding: SPACING.md,
+    overflow: 'hidden',
   },
   image: {
     width: '100%',
@@ -285,8 +330,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     elevation: 2,
-    shadowColor: '#000',
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
+    ...Platform.select({
+      web: {
+        boxShadow: '0px 2px 2px rgba(0, 0, 0, 0.1)',
+      },
+      default: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.1,
+        shadowRadius: 2,
+      }
+    }),
   },
 });

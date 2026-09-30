@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, Alert, ActivityIndicator, Image } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, ActivityIndicator, Image } from 'react-native';
+import { showAlert } from '../../lib/alert';
 import { useSelector } from 'react-redux';
 import supabase from '../../lib/supabase';
 import { selectActiveColor } from '../../store/slices/themeSlice';
@@ -7,7 +8,7 @@ import StarRating from '../../components/StarRating';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
 export default function ReviewScreen({ route, navigation }) {
-  const { orderId, storeId, items } = route.params;
+  const { orderId, storeId: initialStoreId, items: initialItems } = route.params || {};
   const { profile } = useSelector((state) => state.auth);
   const activeColor = useSelector(selectActiveColor);
   
@@ -15,10 +16,28 @@ export default function ReviewScreen({ route, navigation }) {
   const [reviews, setReviews] = useState([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [storeId, setStoreId] = useState(initialStoreId);
 
   useEffect(() => {
-    async function loadExistingReviews() {
+    async function loadData() {
+      if (!orderId) {
+        setLoading(false);
+        return;
+      }
       try {
+        let currentItems = initialItems;
+        let currentStoreId = initialStoreId;
+
+        if (!currentItems || !currentStoreId) {
+          const [orderRes, itemsRes] = await Promise.all([
+            supabase.from('orders').select('store_id').eq('id', orderId).single(),
+            supabase.from('order_items').select('*').eq('order_id', orderId),
+          ]);
+          currentStoreId = orderRes.data?.store_id;
+          currentItems = itemsRes.data || [];
+          setStoreId(currentStoreId);
+        }
+
         const { data, error } = await supabase
           .from('reviews')
           .select('*')
@@ -32,7 +51,7 @@ export default function ReviewScreen({ route, navigation }) {
         // Initialize state for each unique product in the order
         const uniqueProducts = [];
         const seenIds = new Set();
-        for (const item of items) {
+        for (const item of currentItems) {
           if (!item.product_id) continue;
           if (!seenIds.has(item.product_id)) {
             seenIds.add(item.product_id);
@@ -53,13 +72,13 @@ export default function ReviewScreen({ route, navigation }) {
 
         setReviews(initialReviews);
       } catch (err) {
-        Alert.alert('Error', err.message);
+        showAlert('Error', err.message);
       } finally {
         setLoading(false);
       }
     }
-    loadExistingReviews();
-  }, [orderId, items, profile.id]);
+    loadData();
+  }, [orderId, initialItems, profile.id]);
 
   function updateReview(productId, field, value) {
     setReviews(prev => prev.map(r => 
@@ -74,7 +93,7 @@ export default function ReviewScreen({ route, navigation }) {
     const toSubmit = unsubmitted.filter(r => r.rating > 0);
     
     if (toSubmit.length === 0) {
-      Alert.alert('Notice', 'Please rate at least one product before submitting.');
+      showAlert('Notice', 'Please rate at least one product before submitting.');
       return;
     }
 
@@ -92,14 +111,14 @@ export default function ReviewScreen({ route, navigation }) {
       const { error } = await supabase.from('reviews').insert(inserts);
       if (error) throw error;
 
-      Alert.alert('Thank You', 'Your reviews have been submitted.', [
+      showAlert('Thank You', 'Your reviews have been submitted.', [
         { text: 'OK', onPress: () => navigation.goBack() }
       ]);
     } catch (err) {
       if (err.code === '23505') {
-        Alert.alert('Error', 'You have already reviewed one or more of these products.');
+        showAlert('Error', 'You have already reviewed one or more of these products.');
       } else {
-        Alert.alert('Error', err.message);
+        showAlert('Error', err.message);
       }
     } finally {
       setSubmitting(false);

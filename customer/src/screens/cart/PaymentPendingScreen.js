@@ -3,15 +3,16 @@ import { View, Text, StyleSheet, TouchableOpacity, BackHandler, ActivityIndicato
 import { useSelector, useDispatch } from 'react-redux';
 import { selectActiveColor } from '../../store/slices/themeSlice';
 import supabase from '../../lib/supabase';
-import { clearCart } from '../../store/slices/cartSlice';
+import { clearCart, clearCartWithSync } from '../../store/slices/cartSlice';
 import { RefreshCcw, AlertTriangle, ArrowLeft } from 'lucide-react-native';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import LottieView from 'lottie-react-native';
 
 export default function PaymentPendingScreen({ route, navigation }) {
-  const { orderId } = route.params;
+  const { orderId } = route.params || {};
   const activeColor = useSelector(selectActiveColor);
   const dispatch = useDispatch();
+  const { profile, user } = useSelector((state) => state.auth);
   
   const [status, setStatus] = useState('checking'); // checking, success, failed, timeout
   const [secondsLeft, setSecondsLeft] = useState(60);
@@ -25,6 +26,7 @@ export default function PaymentPendingScreen({ route, navigation }) {
     });
 
     // Subscribe to realtime order updates
+    if (!orderId) return;
     const channel = supabase
       .channel(`order-${orderId}-payment`)
       .on('postgres_changes', {
@@ -69,10 +71,10 @@ export default function PaymentPendingScreen({ route, navigation }) {
   }
 
   function handleStatusChange(newStatus) {
-    if (newStatus === 'confirmed' || newStatus === 'processing' || newStatus === 'ready') {
+    if (['confirmed', 'processing', 'ready', 'out_for_delivery', 'delivered'].includes(newStatus)) {
       setStatus('success');
       if (timerRef.current) clearInterval(timerRef.current);
-      dispatch(clearCart());
+      dispatch(clearCartWithSync(profile?.id || user?.id));
       // Small delay for UX, then navigate to success
       setTimeout(() => {
         navigation.replace('OrderConfirmation', { orderId });

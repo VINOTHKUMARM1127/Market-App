@@ -8,7 +8,7 @@ import { Truck } from 'lucide-react-native';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
 export default function OrderDetailScreen({ route, navigation }) {
-  const { orderId } = route.params;
+  const { orderId } = route.params || {};
   const activeColor = useSelector(selectActiveColor);
   const [order, setOrder] = useState(null);
   const [items, setItems] = useState([]);
@@ -17,6 +17,10 @@ export default function OrderDetailScreen({ route, navigation }) {
   const [refreshing, setRefreshing] = useState(false);
 
   const fetchOrder = useCallback(async () => {
+    if (!orderId) {
+      setLoading(false);
+      return;
+    }
     const [orderRes, itemsRes, historyRes] = await Promise.all([
       supabase.from('orders').select('*').eq('id', orderId).single(),
       supabase.from('order_items').select('*').eq('order_id', orderId),

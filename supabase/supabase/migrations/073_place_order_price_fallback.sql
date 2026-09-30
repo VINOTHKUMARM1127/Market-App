@@ -100,7 +100,7 @@ BEGIN
       -- Store-scoped item
       SELECT sp.price, sp.mrp, p.name, p.section_id INTO v_unit_price, v_mrp, v_product_name, v_section_id
       FROM public.store_products sp JOIN public.products p ON p.id = sp.product_id
-      WHERE sp.store_id = v_resolved_store_id AND sp.product_id = v_product_id AND sp.is_available = true;
+      WHERE sp.store_id = v_resolved_store_id AND sp.product_id = v_product_id AND sp.is_available = true AND p.is_active = true;
 
       IF NOT FOUND THEN
         SELECT name INTO v_product_name FROM public.products WHERE id = v_product_id;
@@ -118,7 +118,7 @@ BEGIN
         SELECT pv.price, pv.mrp, pv.label, p.name, p.section_id
         INTO v_unit_price, v_mrp, v_variant_label, v_product_name, v_section_id
         FROM public.product_variants pv JOIN public.products p ON p.id = pv.product_id
-        WHERE pv.id = v_variant_id AND pv.product_id = v_product_id AND pv.is_active = true;
+        WHERE pv.id = v_variant_id AND pv.product_id = v_product_id AND pv.is_active = true AND p.is_active = true;
       END IF;
       
       -- Step 2: Fallback to default active variant
@@ -126,7 +126,7 @@ BEGIN
         SELECT pv.id, pv.price, pv.mrp, pv.label, p.name, p.section_id
         INTO v_variant_id, v_unit_price, v_mrp, v_variant_label, v_product_name, v_section_id
         FROM public.product_variants pv JOIN public.products p ON p.id = pv.product_id
-        WHERE pv.product_id = v_product_id AND pv.is_default = true AND pv.is_active = true
+        WHERE pv.product_id = v_product_id AND pv.is_default = true AND pv.is_active = true AND p.is_active = true
         LIMIT 1;
       END IF;
 
@@ -135,7 +135,7 @@ BEGIN
         SELECT pv.id, pv.price, pv.mrp, pv.label, p.name, p.section_id
         INTO v_variant_id, v_unit_price, v_mrp, v_variant_label, v_product_name, v_section_id
         FROM public.product_variants pv JOIN public.products p ON p.id = pv.product_id
-        WHERE pv.product_id = v_product_id AND pv.is_active = true
+        WHERE pv.product_id = v_product_id AND pv.is_active = true AND p.is_active = true
         ORDER BY pv.sort_order, pv.created_at
         LIMIT 1;
       END IF;
@@ -166,6 +166,8 @@ BEGIN
     INSERT INTO public.payments (order_id, method, status, amount)
     VALUES (v_order_id, 'cod', 'pending', v_grand_total);
   END IF;
+
+  DELETE FROM public.cart_items WHERE customer_id = v_customer_id;
 
   RETURN v_order_id;
 END;

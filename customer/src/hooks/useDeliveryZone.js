@@ -10,6 +10,11 @@ export function useDeliveryZone() {
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
 
+  const resetZone = useCallback(() => {
+    setResult(null);
+    setError(null);
+  }, []);
+
   const checkZone = useCallback(async (lat, lng) => {
     setChecking(true);
     setError(null);
@@ -30,5 +35,5 @@ export function useDeliveryZone() {
     }
   }, []);
 
-  return { checkZone, checking, result, error };
+  return { checkZone, checking, result, error, resetZone };
 }

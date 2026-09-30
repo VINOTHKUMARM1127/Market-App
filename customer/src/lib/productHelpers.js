@@ -28,7 +28,8 @@ export async function fetchHouseStockProducts({
   from,
   to,
   sortBy,
-  searchQuery
+  searchQuery,
+  isSearchOrMode
 }) {
   try {
     let query = supabase
@@ -38,50 +39,74 @@ export async function fetchHouseStockProducts({
       .eq('variants.is_active', true);
 
     if (sectionId) query = query.eq('section_id', sectionId);
-    if (categoryId) {
-      if (Array.isArray(categoryId)) {
-        query = query.in('category_id', categoryId);
-      } else {
-        query = query.eq('category_id', categoryId);
-      }
-    }
-    if (productIds && productIds.length > 0) query = query.in('id', productIds);
-    if (searchQuery) query = query.ilike('name', `%${searchQuery}%`);
 
-    // Price lives on variants, not products — sort client-side after mapping.
-    // Always fetch ordered by created_at; price sort happens after mapping below.
-    query = query.order('created_at', { ascending: false });
-
-    if (from !== undefined && to !== undefined) {
-      query = query.range(from, to);
-    } else if (limit) {
-      query = query.limit(limit);
+    if (isSearchOrMode && searchQuery && categoryId && Array.isArray(categoryId) && categoryId.length > 0) {
+      const catList = categoryId.join(',');
+      query = query.or(`name.ilike.%${searchQuery}%,category_id.in.(${catList})`);
     } else {
-      query = query.limit(50); // Safety cap
+      if (categoryId) {
+        if (Array.isArray(categoryId)) {
+          query = query.in('category_id', categoryId);
+        } else {
+          query = query.eq('category_id', categoryId);
+        }
+      }
+      if (searchQuery) query = query.ilike('name', `%${searchQuery}%`);
+    }
+
+    // Price lives on variants, not products. Supabase can't sort by it.
+    const isPriceSort = sortBy === 'price_asc' || sortBy === 'price_desc';
+    
+    if (!isPriceSort) {
+      query = query.order('created_at', { ascending: false });
+      if (from !== undefined && to !== undefined) {
+        query = query.range(from, to);
+      } else if (limit) {
+        query = query.limit(limit);
+      } else {
+        query = query.limit(50); // Safety cap
+      }
+    } else {
+      // If price sort, fetch ALL matches (up to 1000 for safety), sort in JS, then paginate
+      query = query.limit(1000);
     }
 
     const { data, error } = await query;
     if (error) throw error;
 
-    const result = (data || []).map(product => {
-      // Find default variant for price/mrp if available
-      const defaultVariant = product.variants?.find(v => v.is_default) || product.variants?.[0];
-      
-      return {
-        ...product,
-        store_id: null,
-        price: defaultVariant?.price || 0,
-        mrp: defaultVariant?.mrp || null,
-        is_available: true,
-      };
-    });
+    const result = (data || [])
+      .map(product => {
+        // Find default variant for price/mrp if available
+        const defaultVariant = product.variants?.find(v => v.is_default) || product.variants?.[0];
+        
+        return {
+          ...product,
+          store_id: null,
+          price: defaultVariant?.price || 0,
+          mrp: defaultVariant?.mrp || null,
+          is_available: true,
+        };
+      })
+      .filter(p => p.price > 0);
 
     // Client-side price sort (price is derived from variants)
-    if (sortBy === 'price_asc') {
-      result.sort((a, b) => a.price - b.price);
-    } else if (sortBy === 'price_desc') {
-      result.sort((a, b) => b.price - a.price);
+    if (isPriceSort) {
+      if (sortBy === 'price_asc') {
+        result.sort((a, b) => a.price - b.price);
+      } else if (sortBy === 'price_desc') {
+        result.sort((a, b) => b.price - a.price);
+      }
+      
+      // Apply pagination/limits manually since we skipped it in the DB query
+      if (from !== undefined && to !== undefined) {
+        return result.slice(from, to + 1);
+      } else if (limit) {
+        return result.slice(0, limit);
+      } else {
+        return result.slice(0, 50);
+      }
     }
+    
     return result;
   } catch (error) {
     console.error('Error fetching house stock products:', error);
@@ -102,10 +127,11 @@ export async function fetchCatalogProducts({
   from,
   to,
   sortBy,
-  searchQuery
+  searchQuery,
+  isSearchOrMode
 }) {
   if (!storeContext || storeContext.isAdminStore) {
-    return fetchHouseStockProducts({ sectionId, categoryId, productIds, limit, from, to, sortBy, searchQuery });
+    return fetchHouseStockProducts({ sectionId, categoryId, productIds, limit, from, to, sortBy, searchQuery, isSearchOrMode });
   }
 
   // Specific store context: fetch from store_products
@@ -119,15 +145,22 @@ export async function fetchCatalogProducts({
       .eq('product.variants.is_active', true);
 
     if (sectionId) query = query.eq('product.section_id', sectionId);
-    if (categoryId) {
-      if (Array.isArray(categoryId)) {
-        query = query.in('product.category_id', categoryId);
-      } else {
-        query = query.eq('product.category_id', categoryId);
+
+    if (isSearchOrMode && searchQuery && categoryId && Array.isArray(categoryId) && categoryId.length > 0) {
+      const catList = categoryId.join(',');
+      query = query.or(`name.ilike.%${searchQuery}%,category_id.in.(${catList})`, { referencedTable: 'products' });
+    } else {
+      if (categoryId) {
+        if (Array.isArray(categoryId)) {
+          query = query.in('product.category_id', categoryId);
+        } else {
+          query = query.eq('product.category_id', categoryId);
+        }
       }
+      if (searchQuery) query = query.ilike('product.name', `%${searchQuery}%`);
     }
+
     if (productIds && productIds.length > 0) query = query.in('product_id', productIds);
-    if (searchQuery) query = query.ilike('product.name', `%${searchQuery}%`);
 
     if (sortBy === 'price_asc') query = query.order('price', { ascending: true });
     else if (sortBy === 'price_desc') query = query.order('price', { ascending: false });
@@ -145,15 +178,118 @@ export async function fetchCatalogProducts({
     const { data, error } = await query;
     if (error) throw error;
 
-    return (data || []).map(sp => ({
-      ...sp.product,
-      store_id: sp.store_id,
-      price: sp.price,
-      mrp: sp.mrp,
-      is_available: sp.is_available,
-    }));
+    return (data || [])
+      .filter(sp => sp.price > 0)
+      .map(sp => ({
+        ...sp.product,
+        store_id: sp.store_id,
+        price: sp.price,
+        mrp: sp.mrp,
+        is_available: sp.is_available,
+      }));
   } catch (error) {
     console.error('Error fetching store products:', error);
     return [];
+  }
+}
+
+/**
+ * Fetches products for the wishlist.
+ * Unlisted products (is_active = false) are filtered out and not returned.
+ * Returns each product with a `wishlistStatus` field ('available' or 'not_in_store').
+ */
+export async function fetchWishlistProducts({ productIds, storeContext }) {
+  if (!productIds || productIds.length === 0) return [];
+
+  try {
+    // Fetch in chunks of 100 (Supabase .in() limit)
+    const allProducts = [];
+    for (let i = 0; i < productIds.length; i += 100) {
+      const chunk = productIds.slice(i, i + 100);
+      const { data, error } = await supabase
+        .from('products')
+        .select('id, name, images, section_id, category_id, unit, is_active, created_at, variants:product_variants(id, price, mrp, label, is_default, is_active)')
+        .in('id', chunk);
+      if (error) throw error;
+      if (data) allProducts.push(...data);
+    }
+    
+    // Filter out inactive products completely
+    const activeProducts = allProducts.filter(p => p.is_active);
+
+    // Build store availability map for partner stores
+    let storeAvailability = new Map();
+    let storeProductIdsLog = [];
+    if (storeContext && !storeContext.isAdminStore) {
+      const storeProductIds = activeProducts.map(p => p.id);
+      if (storeProductIds.length > 0) {
+        for (let i = 0; i < storeProductIds.length; i += 100) {
+          const chunk = storeProductIds.slice(i, i + 100);
+          const { data: spData, error: spError } = await supabase
+            .from('store_products')
+            .select('product_id, price, mrp, is_available')
+            .eq('store_id', storeContext.id)
+            .eq('is_available', true)
+            .in('product_id', chunk);
+          if (spError) throw spError;
+          if (spData) {
+            for (const sp of spData) {
+              storeAvailability.set(sp.product_id, sp);
+              storeProductIdsLog.push(sp.product_id);
+            }
+          }
+        }
+      }
+    }
+
+    // Map products with wishlistStatus
+    const mapped = activeProducts.map(product => {
+      const activeVariants = (product.variants || []).filter(v => v.is_active);
+      const defaultVariant = activeVariants.find(v => v.is_default) || activeVariants[0];
+      
+      let wishlistStatus;
+      let price = defaultVariant?.price || 0;
+      let mrp = defaultVariant?.mrp || null;
+      let storeId = null;
+      let isAvailable = true;
+
+      if (storeContext && !storeContext.isAdminStore) {
+        const sp = storeAvailability.get(product.id);
+        if (sp && sp.price > 0) {
+          wishlistStatus = 'available';
+          price = sp.price;
+          mrp = sp.mrp;
+          storeId = storeContext.id;
+        } else {
+          wishlistStatus = 'not_in_store';
+          isAvailable = false;
+        }
+      } else {
+        if (activeVariants.length === 0 || price <= 0) {
+          wishlistStatus = 'not_in_store';
+          isAvailable = false;
+        } else {
+          wishlistStatus = 'available';
+        }
+      }
+      
+      return {
+        ...product,
+        store_id: storeId,
+        price,
+        mrp,
+        is_available: isAvailable,
+        wishlistStatus,
+      };
+    });
+
+    // Sort: available first, then unavailable, preserving wishlist order within each group
+    const ordered = sortByIdOrder(mapped, productIds);
+    const available = ordered.filter(p => p.wishlistStatus === 'available');
+    const rest = ordered.filter(p => p.wishlistStatus !== 'available');
+    return [...available, ...rest];
+  } catch (error) {
+    console.error('Error fetching wishlist products:', error);
+    throw error;
   }
 }

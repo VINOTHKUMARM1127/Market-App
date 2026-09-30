@@ -1,5 +1,6 @@
 import React from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 import OrdersScreen from '../screens/orders/OrdersScreen';
 import OrderDetailScreen from '../screens/orders/OrderDetailScreen';
 import OrderTrackingScreen from '../screens/orders/OrderTrackingScreen';
@@ -10,6 +11,8 @@ import { COLORS } from '../constants/theme';
 const Stack = createNativeStackNavigator();
 
 export default function OrdersStack() {
+  const { showDesktopHeader } = useResponsiveLayout();
+
   return (
     <Stack.Navigator
       screenOptions={{
@@ -17,6 +20,7 @@ export default function OrdersStack() {
         headerTintColor: COLORS.textPrimary,
         headerTitleStyle: { fontWeight: '600', fontSize: 16 },
         cardStyle: { backgroundColor: COLORS.bg },
+        headerShown: !showDesktopHeader,
       }}
     >
       <Stack.Screen name="Orders" component={OrdersScreen} options={{ title: 'My Orders' }} />

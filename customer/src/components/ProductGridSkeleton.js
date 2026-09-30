@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { View, StyleSheet, Dimensions } from 'react-native';
+import { View, StyleSheet, useWindowDimensions } from 'react-native';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
@@ -13,24 +13,25 @@ import { COLORS, SPACING, RADIUS } from '../constants/theme';
 
 const AnimatedLinearGradient = Animated.createAnimatedComponent(LinearGradient);
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const GRID_PADDING = SPACING.lg;
 const CARD_GAP = SPACING.sm;
 const NUM_COLUMNS = 2;
-const CARD_WIDTH = (SCREEN_WIDTH - GRID_PADDING * 2 - CARD_GAP * (NUM_COLUMNS - 1)) / NUM_COLUMNS;
 
 /**
  * A shimmer block used inside skeleton cards.
  * Animates a gradient sweep to indicate loading.
  */
 function ShimmerBlock({ style, shimmerProgress }) {
+  const { width: screenWidth } = useWindowDimensions();
+  const cardWidth = (screenWidth - GRID_PADDING * 2 - CARD_GAP * (NUM_COLUMNS - 1)) / NUM_COLUMNS;
+
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [
       {
         translateX: interpolate(
           shimmerProgress.value,
           [0, 1],
-          [-CARD_WIDTH, CARD_WIDTH]
+          [-cardWidth, cardWidth]
         ),
       },
     ],
@@ -199,6 +200,8 @@ export function BannerSkeleton() {
  */
 export default function ProductGridSkeleton({ count = 6 }) {
   const shimmerProgress = useSharedValue(0);
+  const { width: screenWidth } = useWindowDimensions();
+  const cardWidth = (screenWidth - GRID_PADDING * 2 - CARD_GAP * (NUM_COLUMNS - 1)) / NUM_COLUMNS;
 
   useEffect(() => {
     shimmerProgress.value = withRepeat(
@@ -211,7 +214,7 @@ export default function ProductGridSkeleton({ count = 6 }) {
   return (
     <View style={styles.grid}>
       {Array.from({ length: count }).map((_, i) => (
-        <View key={i} style={styles.gridItem}>
+        <View key={i} style={{ width: cardWidth }}>
           <SkeletonCard shimmerProgress={shimmerProgress} />
         </View>
       ))}
@@ -272,9 +275,6 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     paddingHorizontal: GRID_PADDING,
     gap: CARD_GAP,
-  },
-  gridItem: {
-    width: CARD_WIDTH,
   },
 
   /* ─── Rail ────────────────────────────────────────────── */
@@ -342,7 +342,6 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   skeletonDeliveryRow: {
-    marginTop: 'auto',
     paddingTop: 8,
     borderTopWidth: 1,
     borderTopColor: COLORS.borderLight,

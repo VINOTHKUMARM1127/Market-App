@@ -130,12 +130,21 @@ export default function Products() {
     }
   }
 
+  async function unlistProduct(product) {
+    const { error } = await supabase.from('products').update({ is_active: false }).eq('id', product.id);
+    if (error) return toast.error(error.message || 'Failed to unlist product.');
+    toast.success('Product unlisted.');
+    fetchProducts();
+  }
+
   async function deleteProduct(product) {
     if (!confirm('Delete this product?')) return;
     const { error } = await supabase.from('products').delete().eq('id', product.id);
     if (error) {
       if (error.message?.includes('violates foreign key') || error.code === '23503') {
-        toast.error("This product has existing orders and can't be deleted - deactivate it instead.");
+        if (confirm("This product has past orders and cannot be deleted. Unlist it instead so customers no longer see it.")) {
+          unlistProduct(product);
+        }
       } else {
         toast.error(error.message || 'Failed to delete product.');
       }
@@ -220,8 +229,11 @@ export default function Products() {
                         </td>
                         <td>
                           <div className="flex gap-1 justify-end">
-                            <button onClick={() => openEdit(p)} className="btn-ghost btn-sm"><Pencil size={12} /></button>
-                            <button onClick={() => deleteProduct(p)} className="btn-ghost btn-sm text-danger-400"><Trash2 size={12} /></button>
+                            {p.is_active && (
+                              <button onClick={() => unlistProduct(p)} className="btn-ghost btn-sm text-slate-500" title="Unlist">Unlist</button>
+                            )}
+                            <button onClick={() => openEdit(p)} className="btn-ghost btn-sm" title="Edit"><Pencil size={12} /></button>
+                            <button onClick={() => deleteProduct(p)} className="btn-ghost btn-sm text-danger-400" title="Delete"><Trash2 size={12} /></button>
                           </div>
                         </td>
                       </tr>

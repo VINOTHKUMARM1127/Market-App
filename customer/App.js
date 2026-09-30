@@ -13,7 +13,19 @@ import {
   PlusJakartaSans_700Bold,
   PlusJakartaSans_800ExtraBold
 } from '@expo-google-fonts/plus-jakarta-sans';
-import { View, ActivityIndicator } from 'react-native';
+import { View, ActivityIndicator, Platform } from 'react-native';
+
+// AlertProvider only exists in the .web.js file; on native it's a no-op wrapper.
+let AlertProvider;
+try {
+  // On web, the bundler resolves alert.web.js which exports AlertProvider
+  const alertModule = require('./src/lib/alert');
+  AlertProvider = alertModule.AlertProvider || null;
+} catch (e) {
+  AlertProvider = null;
+}
+// Fallback: if no AlertProvider, just pass children through
+const AlertWrapper = AlertProvider || (({ children }) => children);
 
 export default function App() {
   const [fontsLoaded, setFontsLoaded] = useState(false);
@@ -40,14 +52,37 @@ export default function App() {
   }
 
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
-      <Provider store={store}>
-        <SafeAreaProvider>
-          <StatusBar style="dark" />
-          <AppNavigator />
-        </SafeAreaProvider>
-      </Provider>
-    </GestureHandlerRootView>
+    <View style={styles.appContainer}>
+      <View style={styles.appContent}>
+        <GestureHandlerRootView style={{ flex: 1 }}>
+          <Provider store={store}>
+            <SafeAreaProvider>
+              <AlertWrapper>
+                <StatusBar style="dark" />
+                <AppNavigator />
+              </AlertWrapper>
+            </SafeAreaProvider>
+          </Provider>
+        </GestureHandlerRootView>
+      </View>
+    </View>
   );
 }
 
+const styles = {
+  appContainer: {
+    flex: 1,
+    backgroundColor: Platform.OS === 'web' ? '#eef2f0' : '#ffffff',
+    alignItems: 'center', // Keep center alignment for background
+  },
+  appContent: {
+    flex: 1,
+    width: '100%',
+    maxWidth: '100%', // Removed 500px constraint, AppNavigator handles this now
+    backgroundColor: '#ffffff',
+    ...(Platform.OS === 'web' ? {
+      boxShadow: '0px 0px 20px rgba(0,0,0,0.05)',
+      overflow: 'hidden', // prevent scrolling outside
+    } : {}),
+  }
+};

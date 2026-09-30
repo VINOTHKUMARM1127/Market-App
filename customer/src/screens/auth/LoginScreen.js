@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
-  KeyboardAvoidingView, Platform, Alert, ActivityIndicator, ScrollView,
+  KeyboardAvoidingView, Platform, ActivityIndicator, ScrollView,
 } from 'react-native';
+import { showAlert } from '../../lib/alert';
 import supabase from '../../lib/supabase';
 import * as WebBrowser from 'expo-web-browser';
 import * as Linking from 'expo-linking';
@@ -17,7 +18,7 @@ export default function LoginScreen({ navigation }) {
 
   async function handleEmailOtp() {
     if (!email.trim()) {
-      Alert.alert('Error', 'Please enter your email');
+      showAlert('Error', 'Please enter your email');
       return;
     }
     setLoading(true);
@@ -32,7 +33,7 @@ export default function LoginScreen({ navigation }) {
         // If function doesn't exist on Supabase DB schema yet, log warning and proceed
         console.warn('check_email_conflict RPC skipped:', conflictErr.message);
       } else if (conflictMsg) {
-        Alert.alert('Account Conflict', conflictMsg, [
+        showAlert('Account Conflict', conflictMsg, [
           { text: 'OK', onPress: () => setEmail('') },
         ]);
         setLoading(false);
@@ -43,7 +44,7 @@ export default function LoginScreen({ navigation }) {
       if (error) throw error;
       navigation.navigate('Otp', { email: email.trim() });
     } catch (err) {
-      Alert.alert('Error', err.message);
+      showAlert('Error', err.message);
     } finally {
       setLoading(false);
     }
@@ -57,17 +58,31 @@ export default function LoginScreen({ navigation }) {
     console.log('OAuth redirectTo:', redirectTo);
     
     try {
+      if (Platform.OS === 'web') {
+        const { error } = await supabase.auth.signInWithOAuth({
+          provider: 'google',
+          options: {
+            redirectTo: window.location.origin
+          }
+        });
+        if (error) {
+          showAlert('Error', error.message);
+          setLoading(false);
+        }
+        return; // Browser will handle the redirect away from the page
+      }
+
       const { data, error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: { redirectTo, skipBrowserRedirect: true },
       });
-      if (error) { Alert.alert('Error', error.message); return; }
+      if (error) { showAlert('Error', error.message); return; }
 
       const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
       if (result.type === 'success' && result.url) {
         const { error: exchangeError } = await supabase.auth.exchangeCodeForSession(result.url);
         if (exchangeError) {
-          Alert.alert('Error', exchangeError.message);
+          showAlert('Error', exchangeError.message);
           return;
         }
 
@@ -83,13 +98,13 @@ export default function LoginScreen({ navigation }) {
           if (!conflictErr && conflictMsg) {
             // Sign out immediately — don't leave the person logged in on a rejected account
             await supabase.auth.signOut();
-            Alert.alert('Account Conflict', conflictMsg, [{ text: 'OK' }]);
+            showAlert('Account Conflict', conflictMsg, [{ text: 'OK' }]);
             return;
           }
         }
       }
     } catch (error) {
-      Alert.alert('Google Login Error', error.message);
+      showAlert('Google Login Error', error.message);
     } finally {
       setLoading(false);
     }
@@ -103,7 +118,7 @@ export default function LoginScreen({ navigation }) {
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <View style={styles.header}>
           <ShoppingCart size={56} color={COLORS.brand} style={styles.logo} />
-          <Text style={styles.title}>Welcome to Doorly</Text>
+          <Text style={styles.title}>Welcome to Door2Life</Text>
           <Text style={styles.subtitle}>Sign in to continue</Text>
         </View>
 
@@ -118,6 +133,7 @@ export default function LoginScreen({ navigation }) {
             keyboardType="email-address"
             autoCapitalize="none"
             autoComplete="email"
+            accessibilityLabel="Email Address"
           />
 
           <TouchableOpacity

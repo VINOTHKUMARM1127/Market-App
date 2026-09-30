@@ -1,6 +1,7 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import { clearAuth } from './authSlice';
 import supabase from '../../lib/supabase';
+import { fetchCatalogProducts } from '../../lib/productHelpers';
 
 // Helper function to calculate item ID
 const getItemId = (item) => `${item.productId}_${item.variantId || 'default'}_${item.storeId || 'owner'}`;
@@ -89,32 +90,25 @@ export const addToCartWithSync = createAsyncThunk(
     
     try {
       await enqueueCartSync(currentItem.id, async () => {
-        // Delete existing item to avoid constraint issues with nulls
-        let deleteQuery = supabase.from('cart_items').delete().eq('customer_id', userId).eq('product_id', item.productId);
-        if (item.variantId) deleteQuery = deleteQuery.eq('variant_id', item.variantId);
-        else deleteQuery = deleteQuery.is('variant_id', null);
-        if (item.storeId) deleteQuery = deleteQuery.eq('store_id', item.storeId);
-        else deleteQuery = deleteQuery.is('store_id', null);
-        await deleteQuery;
-
         const { error } = await supabase
           .from('cart_items')
-          .insert({
+          .upsert({
             customer_id: userId,
             product_id: item.productId,
             variant_id: item.variantId || null,
             store_id: item.storeId || null,
             store_name: item.storeName || null,
             section_id: item.sectionId || null,
-            quantity: currentItem.quantity, // use current aggregated quantity
+            quantity: currentItem.quantity,
             unit_price: item.unitPrice,
             unit: item.unit || '',
-          });
+          }, { onConflict: 'customer_id,product_id,variant_id,store_id' });
 
         if (error) throw error;
       });
     } catch (err) {
-      // In a robust app, we'd revert the optimistic update here.
+      // Revert optimistic update
+      dispatch(removeFromCart(currentItem.id));
       return rejectWithValue(err.message);
     }
   }
@@ -157,6 +151,8 @@ export const updateQuantityWithSync = createAsyncThunk(
         }
       });
     } catch (err) {
+      // Revert optimistic update
+      dispatch(updateQuantity({ id, quantity: item.quantity }));
       return rejectWithValue(err.message);
     }
   }
@@ -185,15 +181,19 @@ export const removeFromCartWithSync = createAsyncThunk(
     if (!userId) return;
 
     try {
-      let query = supabase.from('cart_items').delete().eq('customer_id', userId).eq('product_id', item.productId);
-      if (item.variantId) query = query.eq('variant_id', item.variantId);
-      else query = query.is('variant_id', null);
-      if (item.storeId) query = query.eq('store_id', item.storeId);
-      else query = query.is('store_id', null);
+      await enqueueCartSync(itemId, async () => {
+        let query = supabase.from('cart_items').delete().eq('customer_id', userId).eq('product_id', item.productId);
+        if (item.variantId) query = query.eq('variant_id', item.variantId);
+        else query = query.is('variant_id', null);
+        if (item.storeId) query = query.eq('store_id', item.storeId);
+        else query = query.is('store_id', null);
 
-      const { error } = await query;
-      if (error) throw error;
+        const { error } = await query;
+        if (error) throw error;
+      });
     } catch (err) {
+      // Revert optimistic update
+      dispatch(addToCart(item));
       return rejectWithValue(err.message);
     }
   }
@@ -201,12 +201,90 @@ export const removeFromCartWithSync = createAsyncThunk(
 
 export const clearCartWithSync = createAsyncThunk(
   'cart/clearCartWithSync',
-  async (userId, { dispatch, rejectWithValue }) => {
+  async (userId, { dispatch, getState, rejectWithValue }) => {
+    const state = getState();
+    const prevItems = state.cart.items;
+    const prevStoreId = state.cart.storeId;
+    const prevStoreName = state.cart.storeName;
+    const prevSectionId = state.cart.sectionId;
+
     dispatch(clearCart());
     if (!userId) return;
     try {
-      const { error } = await supabase.from('cart_items').delete().eq('customer_id', userId);
-      if (error) throw error;
+      await enqueueCartSync('global_clear', async () => {
+        const { error } = await supabase.from('cart_items').delete().eq('customer_id', userId);
+        if (error) throw error;
+      });
+    } catch (err) {
+      dispatch(setCart({ items: prevItems, storeId: prevStoreId, storeName: prevStoreName, sectionId: prevSectionId }));
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+
+export const syncCartPrices = createAsyncThunk(
+  'cart/syncCartPrices',
+  async (userId, { dispatch, getState, rejectWithValue }) => {
+    const state = getState();
+    const items = state.cart.items;
+    if (items.length === 0) return { changes: false };
+
+    try {
+      const storeContext = { 
+        id: state.cart.storeId, 
+        isAdminStore: !state.cart.storeId 
+      };
+      
+      const productIds = [...new Set(items.map(i => i.productId))];
+      
+      const prods = await fetchCatalogProducts({
+        storeContext,
+        productIds
+      });
+
+      let changes = false;
+      const updates = [];
+      
+      items.forEach(item => {
+        const prod = prods.find(p => p.id === item.productId);
+        if (!prod) return;
+         
+        let newPrice = item.unitPrice;
+        if (storeContext.isAdminStore) {
+          const variant = prod.variants?.find(v => v.id === item.variantId);
+          if (variant) {
+            newPrice = variant.price;
+          }
+        } else {
+          newPrice = prod.price;
+        }
+
+        if (newPrice !== null && newPrice !== item.unitPrice) {
+          updates.push({ id: item.id, newPrice });
+          changes = true;
+        }
+      });
+
+      if (changes) {
+        dispatch(cartSlice.actions.updatePrices(updates));
+        
+        if (userId) {
+          for (const update of updates) {
+            const item = items.find(i => i.id === update.id);
+            await enqueueCartSync(`price_${update.id}`, async () => {
+              let query = supabase.from('cart_items').update({ unit_price: update.newPrice }).eq('customer_id', userId).eq('product_id', item.productId);
+              if (item.variantId) query = query.eq('variant_id', item.variantId);
+              else query = query.is('variant_id', null);
+              if (item.storeId) query = query.eq('store_id', item.storeId);
+              else query = query.is('store_id', null);
+              await query;
+            });
+          }
+        }
+      }
+
+      return { changes };
     } catch (err) {
       return rejectWithValue(err.message);
     }
@@ -278,6 +356,15 @@ const cartSlice = createSlice({
         state.sectionId = null;
       }
     },
+    updatePrices(state, action) {
+      const updates = action.payload; // [{ id, newPrice }]
+      updates.forEach(u => {
+        const item = state.items.find(i => i.id === u.id);
+        if (item) {
+          item.unitPrice = u.newPrice;
+        }
+      });
+    },
     removeFromCart(state, action) {
       state.items = state.items.filter((i) => i.id !== action.payload);
       if (state.items.length === 0) {
@@ -328,5 +415,5 @@ export const selectCartCount = (state) =>
 export const selectCartStoreId = (state) => state.cart.storeId;
 export const selectCartSectionId = (state) => state.cart.sectionId;
 
-export const { setCart, addToCart, updateQuantity, removeFromCart, clearCart, removeUnavailableItems } = cartSlice.actions;
+export const { setCart, addToCart, updateQuantity, removeFromCart, clearCart, removeUnavailableItems, updatePrices } = cartSlice.actions;
 export default cartSlice.reducer;

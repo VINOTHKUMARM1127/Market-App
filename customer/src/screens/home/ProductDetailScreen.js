@@ -1,22 +1,25 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, StyleSheet, Dimensions, Alert } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
+import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
+import { showAlert } from '../../lib/alert';
 import { useSelector, useDispatch } from 'react-redux';
 import { addToCartWithSync, selectCartStoreId } from '../../store/slices/cartSlice';
 import { selectActiveColor } from '../../store/slices/themeSlice';
 import { selectActiveStore } from '../../store/slices/storeContextSlice';
-import { selectWishlistIdSet, toggleWishlist } from '../../store/slices/wishlistSlice';
+import { selectWishlistIdSet, selectWishlistSyncing, toggleWishlist } from '../../store/slices/wishlistSlice';
 import ImageWithFallback from '../../components/ImageWithFallback';
 import supabase from '../../lib/supabase';
 import { MapPin, Package, AlertTriangle, Heart, Share2, Star, Info, ChevronDown, ChevronUp, Home, Truck, ShieldCheck, CreditCard, ArrowRight } from 'lucide-react-native';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import ProductCard from '../../components/ProductCard';
 
-const { width } = Dimensions.get('window');
+
 
 
 
 export default function ProductDetailScreen({ route, navigation }) {
-  const { product, sectionId } = route.params;
+  const { product: initialProduct, sectionId, id } = route.params || {};
+  const [product, setProduct] = useState(initialProduct);
   const dispatch = useDispatch();
   const activeColor = useSelector(selectActiveColor);
   const cartStoreId = useSelector(selectCartStoreId);
@@ -35,9 +38,70 @@ export default function ProductDetailScreen({ route, navigation }) {
   const userId = user?.id || profile?.id;
   
   const wishlistIdSet = useSelector(selectWishlistIdSet);
-  const isWishlisted = wishlistIdSet.has(product.id);
+  const wishlistSyncing = useSelector(selectWishlistSyncing);
+  const isWishlisted = product ? wishlistIdSet.has(product.id) : false;
+  
+  const { isDesktop, isTablet, isLargeDesktop, width } = useResponsiveLayout();
+
+  const [productLoading, setProductLoading] = useState(!initialProduct && !!id);
+  const [productError, setProductError] = useState(false);
+
+  const getGridCols = () => {
+    if (isLargeDesktop) return 5;
+    if (isDesktop) return 4;
+    if (isTablet) return 3;
+    return 2;
+  };
+  const gridCols = getGridCols();
 
   useEffect(() => {
+    fetchProduct();
+  }, [id, initialProduct]);
+
+  async function fetchProduct() {
+    if (initialProduct) return;
+    if (!id) {
+      setProductError(true);
+      setProductLoading(false);
+      return;
+    }
+    
+    setProductLoading(true);
+    setProductError(false);
+    
+    try {
+      if (!activeStore.isAdminStore) {
+        const { data, error } = await supabase
+          .from('store_products')
+          .select('*, product:products!inner(*)')
+          .eq('store_id', activeStore.id)
+          .eq('product_id', id)
+          .eq('is_available', true)
+          .single();
+        
+        if (error || !data) throw error;
+        setProduct({ ...data.product, price: data.price, mrp: data.mrp, store_id: data.store_id });
+      } else {
+        const { data, error } = await supabase
+          .from('products')
+          .select('*')
+          .eq('id', id)
+          .eq('is_active', true)
+          .single();
+          
+        if (error || !data) throw error;
+        setProduct(data);
+      }
+    } catch (err) {
+      console.error('Failed to load product:', err);
+      setProductError(true);
+    } finally {
+      setProductLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!product) return;
     async function fetchRating() {
       const { data } = await supabase.rpc('get_product_rating', { p_product_id: product.id });
       if (data && data.length > 0) {
@@ -57,11 +121,12 @@ export default function ProductDetailScreen({ route, navigation }) {
     }
     fetchRating();
     fetchReviews();
-  }, [product.id, profile?.id]);
+  }, [product?.id, profile?.id]);
 
-  const images = product.images || [];
+  const images = product?.images || [];
   
   useEffect(() => {
+    if (!product) return;
     let cancelled = false;
     async function fetchVariants() {
       // MVP: If it's a partner store, they don't have variants
@@ -86,31 +151,11 @@ export default function ProductDetailScreen({ route, navigation }) {
     }
     fetchVariants();
     return () => { cancelled = true; };
-  }, [product.id, activeStore]);
-
-  const selectedPack = variants[selectedPackIndex] || variants[0] || {};
-  const currentPriceNum = selectedPack.price != null ? parseFloat(selectedPack.price) : (product.price != null ? parseFloat(product.price) : 0);
-  const mrpNum = selectedPack.mrp ? parseFloat(selectedPack.mrp) : (product.mrp ? parseFloat(product.mrp) : null);
-  
-  const hasDiscount = mrpNum && mrpNum > currentPriceNum;
-  const discountPercent = hasDiscount ? Math.round(((mrpNum - currentPriceNum) / mrpNum) * 100) : 0;
-  const originalPrice = hasDiscount ? `₹${Math.round(mrpNum).toLocaleString('en-IN')}` : null;
-  const price = `₹${currentPriceNum.toLocaleString('en-IN')}`;
-
-  // Use the product's real expiry date if the catalog has one; otherwise fall back
-  // to a rolling placeholder (30 days out) instead of a hardcoded past date.
-  const expiryDate = product.expiry_date
-    ? new Date(product.expiry_date)
-    : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-  const expiryLabel = expiryDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-
-  function handleSelectPack(index) {
-    setSelectedPackIndex(index);
-    setQuantity(1); // Variants are separate line items, so we just add 1 of that variant
-  }
+  }, [product?.id, activeStore, product]);
 
   // Fetch real "similar" products from the same section/store, excluding this one
   React.useEffect(() => {
+    if (!product) return;
     let cancelled = false;
     async function fetchSimilar() {
       if (!activeStore.isAdminStore) {
@@ -146,11 +191,67 @@ export default function ProductDetailScreen({ route, navigation }) {
     }
     fetchSimilar();
     return () => { cancelled = true; };
-  }, [product.id, sectionId, activeStore]);
+  }, [product?.id, sectionId, activeStore]);
+
+  if (productLoading) {
+    return (
+      <View style={[styles.container, { justifyContent: 'center', alignItems: 'center' }]}>
+        <ActivityIndicator size="large" color={activeColor} />
+      </View>
+    );
+  }
+
+  if (productError || !product) {
+    return (
+      <View style={[styles.container, { justifyContent: 'center', alignItems: 'center', padding: SPACING.xl }]}>
+        <AlertTriangle size={48} color={COLORS.textMuted} style={{ marginBottom: SPACING.md }} />
+        <Text style={{ ...FONTS.h3, marginBottom: SPACING.sm }}>Product Not Found</Text>
+        <Text style={{ ...FONTS.regular, color: COLORS.textMuted, textAlign: 'center', marginBottom: SPACING.xl }}>
+          The product you are looking for does not exist or failed to load.
+        </Text>
+        <TouchableOpacity
+          style={{ backgroundColor: activeColor, paddingVertical: 12, paddingHorizontal: 24, borderRadius: RADIUS.md, marginBottom: SPACING.md }}
+          onPress={fetchProduct}
+        >
+          <Text style={{ ...FONTS.semibold, color: COLORS.white }}>Retry</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={{ paddingVertical: 12, paddingHorizontal: 24, borderRadius: RADIUS.md }}
+          onPress={() => navigation.navigate('HomeTab', { screen: 'Home' })}
+        >
+          <Text style={{ ...FONTS.semibold, color: activeColor }}>Back to Home</Text>
+        </TouchableOpacity>
+
+      </View>
+    );
+  }
+
+  const selectedPack = variants[selectedPackIndex] || variants[0] || {};
+  const currentPriceNum = selectedPack.price != null ? parseFloat(selectedPack.price) : (product.price != null ? parseFloat(product.price) : 0);
+  const mrpNum = selectedPack.mrp ? parseFloat(selectedPack.mrp) : (product.mrp ? parseFloat(product.mrp) : null);
+  
+  const hasDiscount = mrpNum && mrpNum > currentPriceNum;
+  const discountPercent = hasDiscount ? Math.round(((mrpNum - currentPriceNum) / mrpNum) * 100) : 0;
+  const originalPrice = hasDiscount ? `₹${Math.round(mrpNum).toLocaleString('en-IN')}` : null;
+  const price = `₹${currentPriceNum.toLocaleString('en-IN')}`;
+
+  // Use the product's real expiry date if the catalog has one; otherwise fall back
+  // to a rolling placeholder (30 days out) instead of a hardcoded past date.
+  const expiryDate = product.expiry_date
+    ? new Date(product.expiry_date)
+    : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+  const expiryLabel = expiryDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+
+  function handleSelectPack(index) {
+    setSelectedPackIndex(index);
+    setQuantity(1); // Variants are separate line items, so we just add 1 of that variant
+  }
+
+
 
   function handleAddToCart() {
     if (switchingPaths) {
-      Alert.alert(
+      showAlert(
         'Switch Store?',
         'Adding this item will clear your current cart from a different store.',
         [
@@ -187,8 +288,9 @@ export default function ProductDetailScreen({ route, navigation }) {
   }
 
   const handleToggleWishlist = () => {
-    if (userId) {
-      dispatch(toggleWishlist({ userId, productId: product.id }));
+    if (userId && !wishlistSyncing[product.id]) {
+      const wasWishlisted = wishlistIdSet.has(product.id);
+      dispatch(toggleWishlist({ userId, productId: product.id, wasWishlisted }));
     }
   };
 
@@ -198,10 +300,12 @@ export default function ProductDetailScreen({ route, navigation }) {
 
   return (
     <View style={styles.container}>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 100 }}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[{ paddingBottom: 100 }, isDesktop && styles.desktopScrollContainer]}>
         
-        {/* Product Image Gallery */}
-        <View style={styles.heroSection}>
+        <View style={isDesktop ? styles.desktopRow : undefined}>
+          {/* Left Column (Image) on Desktop, Top on Mobile */}
+          <View style={isDesktop ? styles.desktopColLeft : undefined}>
+            <View style={styles.heroSection}>
           {product.is_bestseller && (
             <View style={styles.badgeTopLeft}>
               <Text style={styles.bestsellerText}>Bestseller</Text>
@@ -249,10 +353,13 @@ export default function ProductDetailScreen({ route, navigation }) {
               <Text style={styles.expiryText}>Expiry <Text style={{fontWeight: 'bold'}}>{expiryLabel}</Text></Text>
             </View>
           </View>
-        </View>
+            </View>
+          </View>
 
-        {/* Product Details Info */}
-        <View style={styles.section}>
+          {/* Right Column (Details) on Desktop, Bottom on Mobile */}
+          <View style={isDesktop ? styles.desktopColRight : undefined}>
+            {/* Product Details Info */}
+            <View style={styles.section}>
           <Text style={styles.name}>{product.name}</Text>
           <Text style={styles.subtitle}>Sourced directly from local farmers</Text>
           
@@ -382,11 +489,13 @@ export default function ProductDetailScreen({ route, navigation }) {
               <Text style={[styles.trustText, { color: activeColor, fontWeight: 'bold' }]}>Quality Assured</Text>
             </View>
           </View>
+          </View> 
+        </View>
         </View>
 
-        {/* Reviews Section */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Reviews</Text>
+        {/* Reviews Section - Full Width Below Product */}
+        <View style={[styles.section, isDesktop && styles.fullWidthSection]}>
+          <Text style={styles.sectionTitle}>Customer Reviews</Text>
           {reviewsLoading ? (
             <Text style={styles.reviewsEmpty}>Loading reviews...</Text>
           ) : reviews.length === 0 ? (
@@ -416,15 +525,15 @@ export default function ProductDetailScreen({ route, navigation }) {
           )}
         </View>
 
-        {/* Similar Products Rail */}
+        {/* Similar Products - Full Width Below Product */}
         {similarProducts.length > 0 && (
-          <View style={styles.section}>
+          <View style={[styles.section, isDesktop && styles.fullWidthSection]}>
             <View style={styles.similarHeader}>
               <Text style={styles.sectionTitle}>Similar Products</Text>
             </View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.similarScroll}>
+            <View style={styles.productGridWrapper}>
               {similarProducts.map((item, index) => (
-                <View key={item.id} style={{ width: width * 0.4, marginRight: SPACING.md }}>
+                <View key={item.id} style={{ width: `${100 / gridCols}%`, padding: SPACING.sm }}>
                   <ProductCard
                     product={item}
                     themeColor={activeColor}
@@ -433,7 +542,7 @@ export default function ProductDetailScreen({ route, navigation }) {
                   />
                 </View>
               ))}
-            </ScrollView>
+            </View>
           </View>
         )}
 
@@ -791,4 +900,37 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   addButtonText: { ...FONTS.bold, color: COLORS.white, fontSize: 16 },
+  
+  /* Desktop Layout Styles */
+  desktopScrollContainer: {
+    padding: SPACING.xl,
+    alignItems: 'center',
+    width: '100%',
+  },
+  desktopRow: {
+    flexDirection: 'row',
+    width: '100%',
+    maxWidth: 1600,
+    gap: SPACING.xxxl,
+    alignItems: 'flex-start',
+  },
+  desktopColLeft: {
+    flex: 0.9,
+    position: 'sticky',
+    top: SPACING.xl,
+  },
+  desktopColRight: {
+    flex: 1.1,
+  },
+  fullWidthSection: {
+    width: '100%',
+    maxWidth: 1600,
+    marginTop: SPACING.xl,
+    alignSelf: 'center',
+  },
+  productGridWrapper: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    marginHorizontal: -SPACING.sm,
+  },
 });
