@@ -9,6 +9,7 @@ import { selectActiveColor } from '../../store/slices/themeSlice';
 import { addToCartWithSync } from '../../store/slices/cartSlice';
 import { fetchCatalogProducts } from '../../lib/productHelpers';
 import ImageWithFallback from '../../components/ImageWithFallback';
+import RequireLogin from '../../components/RequireLogin';
 import { ClipboardList, Truck, CheckCircle, MapPin, RotateCcw, AlertTriangle } from 'lucide-react-native';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
@@ -39,7 +40,7 @@ export default function OrdersScreen({ navigation }) {
           .limit(50),
         supabase
           .from('service_requests')
-          .select('*, service:service_categories(name, image_url)')
+          .select('*, service:categories(name, image_url)')
           .eq('customer_id', profile.id)
           .order('created_at', { ascending: false })
           .limit(50)
@@ -55,7 +56,7 @@ export default function OrdersScreen({ navigation }) {
         total: 0,
         section: { name: 'Services', theme_color: null },
         order_items: [{
-          product_id: sr.service_id,
+          product_id: sr.category_id || sr.service_id,
           product_name: sr.service?.name || 'Service Request',
           images: sr.service?.image_url ? [sr.service.image_url] : [],
           product_image: sr.service?.image_url ? [sr.service.image_url] : [],
@@ -356,7 +357,8 @@ export default function OrdersScreen({ navigation }) {
   }
 
   return (
-    <View style={styles.container}>
+    <RequireLogin>
+      <View style={styles.container}>
       <SectionList
         style={styles.sectionsContainer}
         contentContainerStyle={styles.scrollContent}
@@ -400,7 +402,8 @@ export default function OrdersScreen({ navigation }) {
           <Text style={styles.sectionTitle}>{section.title}</Text>
         )}
       />
-    </View>
+      </View>
+    </RequireLogin>
   );
 }
 

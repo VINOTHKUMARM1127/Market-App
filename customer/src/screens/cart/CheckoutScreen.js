@@ -4,15 +4,15 @@ import { showAlert } from '../../lib/alert';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSelector, useDispatch } from 'react-redux';
 import supabase from '../../lib/supabase';
-import { selectCartItems, selectCartTotal, clearCart, clearCartWithSync, removeUnavailableItems, syncCartPrices } from '../../store/slices/cartSlice';
-import { selectActiveColor } from '../../store/slices/themeSlice';
+import { selectCartItems, selectCartTotal, selectCartGroupName, clearCartWithSync, removeUnavailableItems, syncCartPrices } from '../../store/slices/cartSlice';
+import { selectActiveColor, selectSections } from '../../store/slices/themeSlice';
 import { useDeliveryZone } from '../../hooks/useDeliveryZone';
-import { MapPin, XCircle, CheckCircle, CreditCard, ClipboardList, Lightbulb, ShieldCheck, Home, Check, Banknote, Shield, Package } from 'lucide-react-native';
+import { MapPin, XCircle, CheckCircle, CreditCard, Lightbulb, ShieldCheck, Home, Check, Banknote, Shield, Package, Layers } from 'lucide-react-native';
 import Animated, { useSharedValue, useAnimatedStyle, withSpring } from 'react-native-reanimated';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
-import ImageWithFallback from '../../components/ImageWithFallback';
 import MapView, { Marker } from '../../components/Map';
 import { validateCartItems } from '../../lib/cartValidation';
+import RequireLogin from '../../components/RequireLogin';
 
 /**
  * Checkout screen — rules 4.2 + 4.3.
@@ -25,11 +25,34 @@ export default function CheckoutScreen({ navigation }) {
   const items = useSelector(selectCartItems);
   const subtotal = useSelector(selectCartTotal);
   const activeColor = useSelector(selectActiveColor);
+  const sections = useSelector(selectSections);
+  const cartGroupName = useSelector(selectCartGroupName);
   const { profile } = useSelector((state) => state.auth);
   const storeId = useSelector((state) => state.cart.storeId);
   const storeName = useSelector((state) => state.cart.storeName);
   const sectionId = useSelector((state) => state.cart.sectionId);
   const adminStoreId = useSelector((state) => state.storeContext.adminStoreId);
+
+  // Group items by section
+  const itemsBySection = React.useMemo(() => {
+    const map = {};
+    items.forEach((item) => {
+      const sId = item.sectionId || 'default';
+      if (!map[sId]) {
+        map[sId] = {
+          sectionId: item.sectionId,
+          section: sections.find((s) => s.id === item.sectionId),
+          items: [],
+          subtotal: 0,
+        };
+      }
+      map[sId].items.push(item);
+      map[sId].subtotal += item.unitPrice * item.quantity;
+    });
+    return Object.values(map);
+  }, [items, sections]);
+
+  const [selectedSectionIdx, setSelectedSectionIdx] = useState(0);
 
   const btnScale = useSharedValue(1);
   const animatedBtnStyle = useAnimatedStyle(() => ({
@@ -41,7 +64,6 @@ export default function CheckoutScreen({ navigation }) {
   const [selectedAddress, setSelectedAddress] = useState(null);
   const [paymentMethod, setPaymentMethod] = useState('razorpay');
   const [submitting, setSubmitting] = useState(false);
-  const [appSettings, setAppSettings] = useState({});
   const [liveIsVerified, setLiveIsVerified] = useState(profile?.verification_status === 'verified');
   const [checkingVerification, setCheckingVerification] = useState(true);
 
@@ -208,26 +230,79 @@ export default function CheckoutScreen({ navigation }) {
       }
 
       if (!order) {
-        const { data: newOrderId, error: orderErr } = await supabase.rpc('place_order', {
-          p_section_id: sectionId,
-          p_store_id: storeId || null,
-          p_items: items.map((item) => ({
-            product_id: item.productId,
-            variant_id: item.variantId || null,
-            quantity: item.quantity,
-          })),
-          p_payment_method: paymentMethod,
-          p_delivery_address: selectedAddress.address_text,
-          p_delivery_lat: selectedAddress.lat,
-          p_delivery_lng: selectedAddress.lng,
-        });
-        if (orderErr) throw orderErr;
+        if (itemsBySection.length > 1) {
+          if (paymentMethod === 'cod') {
+            // Place one individual order per section
+            const placedOrderIds = [];
+            for (let i = 0; i < itemsBySection.length; i++) {
+              const secGroup = itemsBySection[i];
+              const { data: newOrderId, error: orderErr } = await supabase.rpc('place_order', {
+                p_section_id: secGroup.sectionId,
+                p_store_id: storeId || null,
+                p_items: secGroup.items.map((item) => ({
+                  product_id: item.productId,
+                  variant_id: item.variantId || null,
+                  quantity: item.quantity,
+                })),
+                p_payment_method: 'cod',
+                p_delivery_address: selectedAddress.address_text,
+                p_delivery_lat: selectedAddress.lat,
+                p_delivery_lng: selectedAddress.lng,
+              });
+              if (orderErr) throw orderErr;
+              placedOrderIds.push(newOrderId);
+            }
+            dispatch(clearCartWithSync(profile.id));
+            navigation.replace('OrderConfirmation', { orderId: placedOrderIds[0], orderIds: placedOrderIds });
+            return;
+          } else {
+            // Razorpay with multiple sections: place order for selected section
+            const targetSec = itemsBySection[selectedSectionIdx] || itemsBySection[0];
+            const { data: newOrderId, error: orderErr } = await supabase.rpc('place_order', {
+              p_section_id: targetSec.sectionId,
+              p_store_id: storeId || null,
+              p_items: targetSec.items.map((item) => ({
+                product_id: item.productId,
+                variant_id: item.variantId || null,
+                quantity: item.quantity,
+              })),
+              p_payment_method: 'razorpay',
+              p_delivery_address: selectedAddress.address_text,
+              p_delivery_lat: selectedAddress.lat,
+              p_delivery_lng: selectedAddress.lng,
+            });
+            if (orderErr) throw orderErr;
+            const { data: fullOrder, error: fetchErr } = await supabase
+              .from('orders').select('*').eq('id', newOrderId).single();
+            if (fetchErr) throw fetchErr;
+            const serverGrandTotal = Number(fullOrder.total) + Number(fullOrder.delivery_charge) + Number(fullOrder.platform_fee);
+            navigation.replace('Payment', { orderId: fullOrder.id, amount: serverGrandTotal });
+            return;
+          }
+        } else {
+          // Single section checkout
+          const targetSectionId = itemsBySection[0]?.sectionId || sectionId;
+          const { data: newOrderId, error: orderErr } = await supabase.rpc('place_order', {
+            p_section_id: targetSectionId,
+            p_store_id: storeId || null,
+            p_items: items.map((item) => ({
+              product_id: item.productId,
+              variant_id: item.variantId || null,
+              quantity: item.quantity,
+            })),
+            p_payment_method: paymentMethod,
+            p_delivery_address: selectedAddress.address_text,
+            p_delivery_lat: selectedAddress.lat,
+            p_delivery_lng: selectedAddress.lng,
+          });
+          if (orderErr) throw orderErr;
 
-        // Re-fetch the authoritative row — server may have priced this differently
-        const { data: fullOrder, error: fetchErr } = await supabase
-          .from('orders').select('*').eq('id', newOrderId).single();
-        if (fetchErr) throw fetchErr;
-        order = fullOrder;
+          // Re-fetch the authoritative row — server may have priced this differently
+          const { data: fullOrder, error: fetchErr } = await supabase
+            .from('orders').select('*').eq('id', newOrderId).single();
+          if (fetchErr) throw fetchErr;
+          order = fullOrder;
+        }
       }
 
       if (paymentMethod === 'razorpay') {
@@ -254,15 +329,21 @@ export default function CheckoutScreen({ navigation }) {
   }
 
   return (
-    <View style={styles.container}>
+    <RequireLogin>
+      <View style={styles.container}>
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         
-        {/* Path badge */}
+        {/* Path & Group badge */}
         <View style={styles.pathInfo}>
           <View style={styles.pathRow}>
-            {storeId ? <MapPin size={16} color={COLORS.textSecondary} /> : <Package size={16} color={COLORS.textSecondary} />}
+            <Layers size={15} color={activeColor} />
+            <Text style={[styles.pathLabel, { color: activeColor, fontWeight: 'bold' }]}>
+              {cartGroupName ? `${cartGroupName} Checkout` : 'Checkout'}
+            </Text>
+            <Text style={{ color: COLORS.textMuted }}>•</Text>
+            {storeId ? <MapPin size={14} color={COLORS.textSecondary} /> : <Package size={14} color={COLORS.textSecondary} />}
             <Text style={styles.pathLabel}>
-              {storeId ? ` ${storeName || 'Store Order'}` : ' Owner Stock Order'}
+              {storeId ? (storeName || 'Store Order') : 'Owner Stock'}
             </Text>
           </View>
         </View>
@@ -485,25 +566,69 @@ export default function CheckoutScreen({ navigation }) {
           )}
         </View>
 
-        {/* Order Summary (Compact Bento Style) */}
+        {/* Order Summary (Bento Style with Section Breakdown) */}
         <View style={styles.section}>
           <View style={styles.summaryHeaderRow}>
             <Text style={styles.sectionTitle}>Order Summary</Text>
             <Text style={styles.summaryItemsText}>{items.length} {items.length === 1 ? 'Item' : 'Items'}</Text>
           </View>
+
+          {itemsBySection.length > 1 && (
+            <View style={styles.multiSecNoticeBox}>
+              <Layers size={14} color={activeColor} />
+              <Text style={styles.multiSecNoticeText}>
+                {paymentMethod === 'cod'
+                  ? `Items will be split into ${itemsBySection.length} section orders.`
+                  : `Online payments are processed per section order below:`}
+              </Text>
+            </View>
+          )}
+
+          {itemsBySection.length > 1 && paymentMethod === 'razorpay' && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.secTabsRow}>
+              {itemsBySection.map((secGroup, sIdx) => {
+                const isSelected = selectedSectionIdx === sIdx;
+                return (
+                  <TouchableOpacity
+                    key={secGroup.sectionId || sIdx}
+                    style={[
+                      styles.secTabChip,
+                      isSelected && { backgroundColor: activeColor, borderColor: activeColor },
+                    ]}
+                    onPress={() => setSelectedSectionIdx(sIdx)}
+                  >
+                    <Text style={[styles.secTabChipText, isSelected && { color: COLORS.white, fontWeight: 'bold' }]}>
+                      {secGroup.section?.name || 'Section'} (₹{secGroup.subtotal.toLocaleString('en-IN')})
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          )}
           
           <View style={styles.summaryCard}>
-            <View style={styles.summaryItemsList}>
-              {items.slice(0, 2).map((item, idx) => (
-                <View key={idx} style={styles.summaryItemRow}>
-                  <Text style={styles.summaryItemName} numberOfLines={1}>{item.productName}</Text>
-                  <Text style={styles.summaryItemPrice}>₹{(item.unitPrice * item.quantity).toLocaleString('en-IN')}</Text>
+            {itemsBySection.map((secGroup, gIdx) => (
+              <View key={secGroup.sectionId || gIdx} style={gIdx > 0 && styles.sectionGroupDivider}>
+                {itemsBySection.length > 1 && (
+                  <View style={styles.secGroupHeader}>
+                    <Text style={[styles.secGroupTitle, { color: secGroup.section?.theme_color || activeColor }]}>
+                      {secGroup.section?.name || 'Category'}
+                    </Text>
+                    <Text style={styles.secGroupSubtotal}>₹{secGroup.subtotal.toLocaleString('en-IN')}</Text>
+                  </View>
+                )}
+                <View style={styles.summaryItemsList}>
+                  {secGroup.items.map((item, idx) => (
+                    <View key={item.id || idx} style={styles.summaryItemRow}>
+                      <Text style={styles.summaryItemName} numberOfLines={1}>
+                        {item.productName} {item.quantity > 1 ? `× ${item.quantity}` : ''}
+                      </Text>
+                      <Text style={styles.summaryItemPrice}>₹{(item.unitPrice * item.quantity).toLocaleString('en-IN')}</Text>
+                    </View>
+                  ))}
                 </View>
-              ))}
-              {items.length > 2 && (
-                <Text style={styles.summaryMoreText}>+ {items.length - 2} more items</Text>
-              )}
-            </View>
+              </View>
+            ))}
             
             <View style={styles.summaryTotalsArea}>
               <View style={styles.summaryTotalRow}>
@@ -512,14 +637,32 @@ export default function CheckoutScreen({ navigation }) {
               </View>
               <View style={styles.summaryTotalRow}>
                 <Text style={styles.summaryTotalLabel}>Delivery Fee</Text>
-                <Text style={styles.summaryTotalLabel}>₹{deliveryCharge.toLocaleString('en-IN')}</Text>
+                <Text style={styles.summaryTotalLabel}>
+                  {!selectedAddress
+                    ? 'Select address'
+                    : checking
+                    ? 'Checking...'
+                    : !zoneResult?.in_range
+                    ? 'Not deliverable'
+                    : `₹${deliveryCharge.toLocaleString('en-IN')}`}
+                </Text>
               </View>
-              {platformFee > 0 && (
-                <View style={styles.summaryTotalRow}>
-                  <Text style={styles.summaryTotalLabel}>Platform Fee ({platformFeePercent}%)</Text>
-                  <Text style={styles.summaryTotalLabel}>₹{platformFee.toLocaleString('en-IN')}</Text>
-                </View>
-              )}
+              <View style={styles.summaryTotalRow}>
+                <Text style={styles.summaryTotalLabel}>
+                  {zoneResult?.in_range
+                    ? `Platform Fee (${platformFeePercent}%)`
+                    : 'Platform Fee'}
+                </Text>
+                <Text style={styles.summaryTotalLabel}>
+                  {!selectedAddress
+                    ? 'Select address'
+                    : checking
+                    ? 'Checking...'
+                    : !zoneResult?.in_range
+                    ? 'Not deliverable'
+                    : `₹${platformFee.toLocaleString('en-IN')}`}
+                </Text>
+              </View>
             </View>
           </View>
         </View>
@@ -553,6 +696,7 @@ export default function CheckoutScreen({ navigation }) {
         </View>
       </View>
     </View>
+    </RequireLogin>
   );
 }
 
@@ -812,4 +956,62 @@ const styles = StyleSheet.create({
   },
   placeBtnText: { ...FONTS.bold, color: COLORS.white, fontSize: 16 },
   disabled: { opacity: 0.5 },
+  multiSecNoticeBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: COLORS.surfaceLight,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: RADIUS.md,
+    marginBottom: SPACING.sm,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+  },
+  multiSecNoticeText: {
+    ...FONTS.medium,
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    flex: 1,
+  },
+  secTabsRow: {
+    gap: 8,
+    paddingBottom: SPACING.sm,
+  },
+  secTabChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: RADIUS.full,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  secTabChipText: {
+    ...FONTS.medium,
+    fontSize: 12,
+    color: COLORS.textSecondary,
+  },
+  sectionGroupDivider: {
+    borderTopWidth: 1,
+    borderTopColor: COLORS.borderLight,
+    paddingTop: SPACING.sm,
+    marginTop: SPACING.sm,
+  },
+  secGroupHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingBottom: 4,
+    marginBottom: 4,
+  },
+  secGroupTitle: {
+    ...FONTS.bold,
+    fontSize: 13,
+    textTransform: 'uppercase',
+  },
+  secGroupSubtotal: {
+    ...FONTS.semibold,
+    fontSize: 13,
+    color: COLORS.textPrimary,
+  },
 });

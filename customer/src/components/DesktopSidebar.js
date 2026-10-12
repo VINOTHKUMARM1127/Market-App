@@ -34,13 +34,16 @@ export default function DesktopSidebar({ navigation, currentCategoryId }) {
   const handleCategoryPress = (category) => {
     if (navigation && navigation.current) {
       // Navigate using the NavigationContainer ref to ProductList
-      navigation.current.navigate('HomeTab', {
-        screen: 'ProductList',
-        params: { 
-          title: category.name,
-          source: 'category',
-          categoryId: category.id, 
-          sectionId: activeSectionId
+      navigation.current.navigate('Main', {
+        screen: 'HomeTab',
+        params: {
+          screen: 'ProductList',
+          params: { 
+            title: category.name,
+            source: 'category',
+            categoryId: category.id, 
+            sectionId: activeSectionId
+          }
         }
       });
     }

@@ -2,16 +2,16 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { showAlert } from '../../lib/alert';
-import { useSelector, useDispatch } from 'react-redux';
-import { addToCartWithSync, selectCartStoreId } from '../../store/slices/cartSlice';
-import { selectActiveColor } from '../../store/slices/themeSlice';
+import { addToCartWithSync, clearCartWithSync, selectCartStoreId, selectCartGroupId, selectCartGroupName } from '../../store/slices/cartSlice';
+import { selectActiveColor, selectSections, selectGroups } from '../../store/slices/themeSlice';
 import { selectActiveStore } from '../../store/slices/storeContextSlice';
 import { selectWishlistIdSet, selectWishlistSyncing, toggleWishlist } from '../../store/slices/wishlistSlice';
 import ImageWithFallback from '../../components/ImageWithFallback';
 import supabase from '../../lib/supabase';
-import { MapPin, Package, AlertTriangle, Heart, Share2, Star, Info, ChevronDown, ChevronUp, Home, Truck, ShieldCheck, CreditCard, ArrowRight } from 'lucide-react-native';
+import { MapPin, Package, AlertTriangle, Heart, Star, Info, ChevronDown, ChevronUp, Truck, Wrench, Car } from 'lucide-react-native';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import ProductCard from '../../components/ProductCard';
+import useRequireAuth from '../../hooks/useRequireAuth';
 
 
 
@@ -23,7 +23,16 @@ export default function ProductDetailScreen({ route, navigation }) {
   const dispatch = useDispatch();
   const activeColor = useSelector(selectActiveColor);
   const cartStoreId = useSelector(selectCartStoreId);
+  const cartGroupId = useSelector(selectCartGroupId);
+  const cartGroupName = useSelector(selectCartGroupName);
+  const cartItemsCount = useSelector((state) => state.cart.items.length);
+  const sections = useSelector(selectSections);
+  const groups = useSelector(selectGroups);
   const activeStore = useSelector(selectActiveStore);
+  
+  const productSectionId = sectionId || product?.section_id;
+  const currentSection = sections.find((s) => s.id === productSectionId);
+  const currentGroup = groups.find((g) => g.id === currentSection?.group_id);
   
   const [quantity, setQuantity] = useState(1);
   const [selectedPackIndex, setSelectedPackIndex] = useState(0);
@@ -36,12 +45,13 @@ export default function ProductDetailScreen({ route, navigation }) {
   const [variantsLoading, setVariantsLoading] = useState(true);
   const { profile, user } = useSelector((state) => state.auth);
   const userId = user?.id || profile?.id;
+  const requireAuth = useRequireAuth();
   
   const wishlistIdSet = useSelector(selectWishlistIdSet);
   const wishlistSyncing = useSelector(selectWishlistSyncing);
   const isWishlisted = product ? wishlistIdSet.has(product.id) : false;
   
-  const { isDesktop, isTablet, isLargeDesktop, width } = useResponsiveLayout();
+  const { isDesktop, isTablet, isLargeDesktop } = useResponsiveLayout();
 
   const [productLoading, setProductLoading] = useState(!initialProduct && !!id);
   const [productError, setProductError] = useState(false);
@@ -56,45 +66,64 @@ export default function ProductDetailScreen({ route, navigation }) {
 
   useEffect(() => {
     fetchProduct();
-  }, [id, initialProduct]);
+  }, [id, initialProduct?.id]);
 
   async function fetchProduct() {
-    if (initialProduct) return;
-    if (!id) {
-      setProductError(true);
-      setProductLoading(false);
+    const targetId = id || initialProduct?.id;
+    if (!targetId) {
+      if (!initialProduct) {
+        setProductError(true);
+        setProductLoading(false);
+      }
       return;
     }
     
-    setProductLoading(true);
+    if (!initialProduct) {
+      setProductLoading(true);
+    }
     setProductError(false);
     
     try {
-      if (!activeStore.isAdminStore) {
+      if (!activeStore.isAdminStore && activeStore.id) {
         const { data, error } = await supabase
           .from('store_products')
           .select('*, product:products!inner(*)')
           .eq('store_id', activeStore.id)
-          .eq('product_id', id)
+          .eq('product_id', targetId)
           .eq('is_available', true)
-          .single();
+          .maybeSingle();
         
-        if (error || !data) throw error;
-        setProduct({ ...data.product, price: data.price, mrp: data.mrp, store_id: data.store_id });
+        if (error) throw error;
+        if (data) {
+          setProduct(prev => ({
+            ...prev,
+            ...data.product,
+            price: data.price,
+            mrp: data.mrp,
+            store_id: data.store_id,
+          }));
+        }
       } else {
         const { data, error } = await supabase
           .from('products')
           .select('*')
-          .eq('id', id)
+          .eq('id', targetId)
           .eq('is_active', true)
-          .single();
+          .maybeSingle();
           
-        if (error || !data) throw error;
-        setProduct(data);
+        if (error) throw error;
+        if (data) {
+          setProduct(prev => ({
+            ...prev,
+            ...data,
+          }));
+        } else if (!initialProduct) {
+          throw new Error('Product not found');
+        }
       }
     } catch (err) {
-      console.error('Failed to load product:', err);
-      setProductError(true);
+      console.error('Failed to load full product:', err);
+      if (!initialProduct) setProductError(true);
     } finally {
       setProductLoading(false);
     }
@@ -235,12 +264,11 @@ export default function ProductDetailScreen({ route, navigation }) {
   const originalPrice = hasDiscount ? `₹${Math.round(mrpNum).toLocaleString('en-IN')}` : null;
   const price = `₹${currentPriceNum.toLocaleString('en-IN')}`;
 
-  // Use the product's real expiry date if the catalog has one; otherwise fall back
-  // to a rolling placeholder (30 days out) instead of a hardcoded past date.
-  const expiryDate = product.expiry_date
-    ? new Date(product.expiry_date)
-    : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-  const expiryLabel = expiryDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  // Show real expiry date only if the product has one
+  const expiryDate = product.expiry_date ? new Date(product.expiry_date) : null;
+  const expiryLabel = expiryDate && !isNaN(expiryDate.getTime())
+    ? expiryDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+    : null;
 
   function handleSelectPack(index) {
     setSelectedPackIndex(index);
@@ -250,13 +278,43 @@ export default function ProductDetailScreen({ route, navigation }) {
 
 
   function handleAddToCart() {
+    if (product?.item_type === 'service' || product?.item_type === 'vehicle_inquiry') return;
+
+    if (cartItemsCount > 0 && cartGroupId && currentGroup?.id && cartGroupId !== currentGroup.id) {
+      showAlert(
+        'Replace Cart Items?',
+        `Your cart already contains items from ${cartGroupName || 'another category group'}. Would you like to clear your cart and start a new order for ${currentGroup.name}?`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Clear & Add',
+            style: 'destructive',
+            onPress: () => {
+              dispatch(clearCartWithSync(userId)).then(() => {
+                doAddToCart();
+              });
+            },
+          },
+        ]
+      );
+      return;
+    }
+
     if (switchingPaths) {
       showAlert(
         'Switch Store?',
         'Adding this item will clear your current cart from a different store.',
         [
           { text: 'Cancel', style: 'cancel' },
-          { text: 'Continue', onPress: doAddToCart },
+          {
+            text: 'Continue',
+            style: 'destructive',
+            onPress: () => {
+              dispatch(clearCartWithSync(userId)).then(() => {
+                doAddToCart();
+              });
+            },
+          },
         ]
       );
       return;
@@ -265,33 +323,49 @@ export default function ProductDetailScreen({ route, navigation }) {
   }
 
   function doAddToCart() {
-    dispatch(addToCartWithSync({
-      userId,
-      item: {
-        productId: product.id,
-        productName: product.name,
-        quantity,
-        unitPrice: currentPriceNum,
-        images: product.images,
-        unit: selectedPack.label,
-        storeId: activeStore.isAdminStore ? null : activeStore.id,
-        storeName: activeStore.isAdminStore ? null : activeStore.name,
-        sectionId,
-        variantId: selectedPack.id,
-      }
-    }));
-    navigation.navigate('CartTab', { screen: 'Cart' });
+    const cartItem = {
+      productId: product.id,
+      productName: product.name,
+      quantity,
+      unitPrice: currentPriceNum,
+      images: product.images,
+      unit: selectedPack.label || product.unit,
+      storeId: activeStore.isAdminStore ? null : activeStore.id,
+      storeName: activeStore.isAdminStore ? null : activeStore.name,
+      sectionId: productSectionId,
+      groupId: currentGroup?.id || null,
+      groupName: currentGroup?.name || null,
+      variantId: selectedPack.id || null,
+      itemType: product.item_type || 'physical',
+    };
+    requireAuth('Sign in to add products to your cart.', { type: 'cart', item: cartItem }, () => {
+      dispatch(
+        addToCartWithSync({
+          userId,
+          item: cartItem,
+        })
+      );
+      showAlert(
+        'Added to Cart',
+        `${product.name} (${quantity}) added to your cart.`,
+        [
+          { text: 'Keep Shopping', style: 'cancel' },
+          { text: 'View Cart', onPress: () => navigation.navigate('CartTab', { screen: 'Cart' }) },
+        ]
+      );
+    });
   }
 
   function handleSelectSimilarProduct(item) {
-    navigation.push('ProductDetail', { product: item, sectionId });
+    navigation.push('ProductDetail', { product: item, sectionId: sectionId || product?.section_id || item.section_id });
   }
 
   const handleToggleWishlist = () => {
-    if (userId && !wishlistSyncing[product.id]) {
-      const wasWishlisted = wishlistIdSet.has(product.id);
+    if (wishlistSyncing[product.id]) return;
+    const wasWishlisted = wishlistIdSet.has(product.id);
+    requireAuth('Sign in to save products to your wishlist.', { type: 'wishlist', productId: product.id }, () => {
       dispatch(toggleWishlist({ userId, productId: product.id, wasWishlisted }));
-    }
+    });
   };
 
   // Warn if switching paths
@@ -348,10 +422,12 @@ export default function ProductDetailScreen({ route, navigation }) {
               <View style={styles.ratingDivider} />
               <Text style={styles.reviewText}>{ratingData.review_count} reviews</Text>
             </View>
-            <View style={styles.expiryBox}>
-              <Info size={12} color={COLORS.textSecondary} />
-              <Text style={styles.expiryText}>Expiry <Text style={{fontWeight: 'bold'}}>{expiryLabel}</Text></Text>
-            </View>
+            {expiryLabel && (
+              <View style={styles.expiryBox}>
+                <Info size={12} color={COLORS.textSecondary} />
+                <Text style={styles.expiryText}>Expiry <Text style={{fontWeight: 'bold'}}>{expiryLabel}</Text></Text>
+              </View>
+            )}
           </View>
             </View>
           </View>
@@ -361,7 +437,7 @@ export default function ProductDetailScreen({ route, navigation }) {
             {/* Product Details Info */}
             <View style={styles.section}>
           <Text style={styles.name}>{product.name}</Text>
-          <Text style={styles.subtitle}>Sourced directly from local farmers</Text>
+          {product.brand ? <Text style={styles.subtitle}>{product.brand}</Text> : null}
           
           {hasDiscount && (
             <View style={styles.specialBadge}>
@@ -376,9 +452,12 @@ export default function ProductDetailScreen({ route, navigation }) {
           </View>
 
           {/* Variants Selector */}
-          {!variantsLoading && variants.length > 0 && (
+          {!variantsLoading && variants.length > 0 && product.item_type !== 'service' && product.item_type !== 'vehicle_inquiry' && (
             <View style={styles.weightSection}>
-              <Text style={styles.weightLabel}>Select Size: <Text style={{fontWeight: 'normal'}}>{selectedPack?.label}</Text></Text>
+              <Text style={styles.weightLabel}>
+                {product.item_type === 'weighted' ? 'Select Weight / Pack: ' : product.item_type === 'menu' ? 'Select Portion: ' : 'Select Size: '}
+                <Text style={{ fontWeight: 'normal' }}>{selectedPack?.label}</Text>
+              </Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.weightScroll}>
                 {variants.map((pack, index) => {
                   const isSelected = index === selectedPackIndex;
@@ -448,10 +527,12 @@ export default function ProductDetailScreen({ route, navigation }) {
                 </View>
               </View>
               
-              <View style={styles.descBox}>
-                <Text style={styles.highlightLabel}>Description</Text>
-                <Text style={styles.descText}>{product.description || 'Premium quality product sourced directly for you. Perfect for everyday use and special occasions.'}</Text>
-              </View>
+              {product.description ? (
+                <View style={styles.descBox}>
+                  <Text style={styles.highlightLabel}>Description</Text>
+                  <Text style={styles.descText}>{product.description}</Text>
+                </View>
+              ) : null}
             </View>
           )}
         </View>
@@ -468,29 +549,8 @@ export default function ProductDetailScreen({ route, navigation }) {
               </View>
             </View>
           </View>
-          
-          <View style={styles.trustBadgesRow}>
-            <View style={styles.trustBadge}>
-              <View style={styles.trustIconBox}>
-                <AlertTriangle size={18} color={COLORS.textSecondary} />
-              </View>
-              <Text style={styles.trustText}>No returns</Text>
-            </View>
-            <View style={styles.trustBadge}>
-              <View style={styles.trustIconBox}>
-                <CreditCard size={18} color={COLORS.textSecondary} />
-              </View>
-              <Text style={styles.trustText}>Cash on Delivery</Text>
-            </View>
-            <View style={styles.trustBadge}>
-              <View style={[styles.trustIconBox, { backgroundColor: activeColor + '20' }]}>
-                <ShieldCheck size={18} color={activeColor} />
-              </View>
-              <Text style={[styles.trustText, { color: activeColor, fontWeight: 'bold' }]}>Quality Assured</Text>
-            </View>
-          </View>
-          </View> 
-        </View>
+      </View>
+    </View>
         </View>
 
         {/* Reviews Section - Full Width Below Product */}
@@ -551,13 +611,41 @@ export default function ProductDetailScreen({ route, navigation }) {
       {/* Sticky Bottom bar */}
       <View style={styles.bottomBar}>
         <View style={styles.bottomPriceCol}>
-          <Text style={styles.bottomOriginalPrice}>{originalPrice}</Text>
+          {hasDiscount && <Text style={styles.bottomOriginalPrice}>{originalPrice}</Text>}
           <Text style={styles.bottomCurrentPrice}>{price}</Text>
         </View>
-        <TouchableOpacity style={[styles.addButton, { backgroundColor: activeColor }]} onPress={handleAddToCart} activeOpacity={0.7}>
-          <Package size={20} color={COLORS.white} />
-          <Text style={styles.addButtonText}>Add to Cart</Text>
-        </TouchableOpacity>
+        {product.item_type === 'service' ? (
+          <TouchableOpacity
+            style={[styles.addButton, { backgroundColor: activeColor }]}
+            onPress={() =>
+              navigation.navigate('ServiceRequest', {
+                service: { id: product.category_id || product.id, name: product.name },
+              })
+            }
+            activeOpacity={0.7}
+          >
+            <Wrench size={20} color={COLORS.white} />
+            <Text style={styles.addButtonText}>Book Service</Text>
+          </TouchableOpacity>
+        ) : product.item_type === 'vehicle_inquiry' ? (
+          <TouchableOpacity
+            style={[styles.addButton, { backgroundColor: activeColor }]}
+            onPress={() =>
+              navigation.navigate('ServiceRequest', {
+                service: { id: product.category_id || product.id, name: product.name },
+              })
+            }
+            activeOpacity={0.7}
+          >
+            <Car size={20} color={COLORS.white} />
+            <Text style={styles.addButtonText}>Check On-Road Price</Text>
+          </TouchableOpacity>
+        ) : (
+          <TouchableOpacity style={[styles.addButton, { backgroundColor: activeColor }]} onPress={handleAddToCart} activeOpacity={0.7}>
+            <Package size={20} color={COLORS.white} />
+            <Text style={styles.addButtonText}>Add to Cart</Text>
+          </TouchableOpacity>
+        )}
       </View>
     </View>
   );

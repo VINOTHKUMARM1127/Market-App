@@ -1,79 +1,129 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
-import { selectSections, selectActiveSectionId, setActiveSection } from '../store/slices/themeSlice';
-import Animated, { useAnimatedStyle, withTiming } from 'react-native-reanimated';
-import { getSectionIcon } from '../lib/sectionIcons';
-import { COLORS, SPACING, RADIUS, FONTS } from '../constants/theme';
+import {
+  selectGroups,
+  selectActiveGroupId,
+  setActiveGroup,
+} from '../store/slices/themeSlice';
+import { ShoppingBasket, Shirt, Monitor, Wrench, Package } from 'lucide-react-native';
+import { SPACING, FONTS } from '../constants/theme';
 
-function SectionTab({ section, isActive, onPress }) {
-  const animatedStyle = useAnimatedStyle(() => {
-    return {
-      backgroundColor: withTiming(isActive ? 'rgba(255,255,255,0.2)' : 'rgba(255,255,255,0.08)', { duration: 250 }),
-    };
-  });
+const DEFAULT_GROUPS = [
+  { id: 'a1111111-1111-4111-a111-111111111111', name: 'Groceries & Food', slug: 'groceries-food', icon: 'shopping-basket' },
+  { id: 'a2222222-2222-4222-a222-222222222222', name: 'Fashion & Lifestyle', slug: 'fashion-lifestyle', icon: 'shirt' },
+  { id: 'a3333333-3333-4333-a333-333333333333', name: 'Electronics & Home', slug: 'electronics-home', icon: 'monitor' },
+  { id: 'a4444444-4444-4444-a444-444444444444', name: 'Services', slug: 'services', icon: 'wrench' },
+];
 
-  return (
-    <TouchableOpacity onPress={onPress} activeOpacity={0.8} style={styles.tabContainer}>
-      <Animated.View style={[styles.iconWrapper, animatedStyle]}>
-        {section.icon ? (
-          getSectionIcon(section.icon, { size: 24, color: COLORS.white })
-        ) : null}
-      </Animated.View>
-      <Text style={[styles.label, { opacity: isActive ? 1 : 0.7 }]}>
-        {section.name}
-      </Text>
-    </TouchableOpacity>
-  );
+function getGroupIcon(group) {
+  const icon = group.icon?.toLowerCase() || '';
+  const slug = group.slug?.toLowerCase() || '';
+  const name = group.name?.toLowerCase() || '';
+
+  if (icon === 'shopping-basket' || slug.includes('grocer') || name.includes('grocer')) {
+    return <ShoppingBasket size={24} color="#FFFFFF" strokeWidth={1.8} />;
+  }
+  if (icon === 'shirt' || slug.includes('fashion') || name.includes('fashion') || slug.includes('cloth')) {
+    return <Shirt size={24} color="#FFFFFF" strokeWidth={1.8} />;
+  }
+  if (icon === 'monitor' || icon === 'tv' || icon === 'laptop' || slug.includes('elect') || name.includes('elect')) {
+    return <Monitor size={24} color="#FFFFFF" strokeWidth={1.8} />;
+  }
+  if (icon === 'wrench' || slug.includes('service') || name.includes('service')) {
+    return <Wrench size={24} color="#FFFFFF" strokeWidth={1.8} />;
+  }
+  return <Package size={24} color="#FFFFFF" strokeWidth={1.8} />;
 }
 
 export default function SectionSwitcher() {
   const dispatch = useDispatch();
-  const sections = useSelector(selectSections);
-  const activeId = useSelector(selectActiveSectionId);
+  const dbGroups = useSelector(selectGroups);
+  const activeGroupId = useSelector(selectActiveGroupId);
+
+  const displayGroups = dbGroups && dbGroups.length > 0 ? dbGroups : DEFAULT_GROUPS;
 
   return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      contentContainerStyle={styles.container}
-    >
-      {sections.map((section) => (
-        <SectionTab
-          key={section.id}
-          section={section}
-          isActive={section.id === activeId}
-          onPress={() => dispatch(setActiveSection(section.id))}
-        />
-      ))}
-    </ScrollView>
+    <View style={styles.wrapper}>
+      <View style={styles.groupsRow}>
+        {displayGroups.slice(0, 4).map((group) => {
+          const isActive = group.id === activeGroupId || (!activeGroupId && group.slug === 'groceries-food');
+          return (
+            <TouchableOpacity
+              key={group.id}
+              onPress={() => dispatch(setActiveGroup(group.id))}
+              activeOpacity={0.75}
+              style={styles.groupItem}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: isActive }}
+            >
+              <View style={[styles.iconCircle, isActive && styles.iconCircleActive]}>
+                {getGroupIcon(group)}
+              </View>
+              <Text
+                style={[styles.groupLabel, isActive && styles.groupLabelActive]}
+                numberOfLines={2}
+              >
+                {group.name}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    paddingHorizontal: SPACING.xl,
-    paddingTop: SPACING.sm,
-    paddingBottom: SPACING.md,
-    gap: SPACING.xl,
+  wrapper: {
+    width: '100%',
+    paddingTop: SPACING.xs,
+    paddingBottom: SPACING.xs,
+  },
+  groupsRow: {
+    flexDirection: 'row',
     justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    paddingHorizontal: SPACING.lg,
     width: '100%',
   },
-  tabContainer: {
+  groupItem: {
     alignItems: 'center',
-    gap: SPACING.xs,
+    flex: 1,
+    maxWidth: 82,
+    ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
   },
-  iconWrapper: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+  iconCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: 'rgba(255, 255, 255, 0.22)',
     justifyContent: 'center',
     alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.1,
+    shadowRadius: 2,
+    elevation: 1,
   },
-  label: {
+  iconCircleActive: {
+    backgroundColor: 'rgba(255, 255, 255, 0.38)',
+    borderWidth: 1.8,
+    borderColor: 'rgba(255, 255, 255, 0.95)',
+  },
+  groupLabel: {
+    ...FONTS.semibold,
+    fontSize: 11,
+    color: '#FFFFFF',
+    textAlign: 'center',
+    marginTop: 6,
+    lineHeight: 14,
+    opacity: 0.9,
+  },
+  groupLabelActive: {
     ...FONTS.bold,
-    fontSize: 10,
-    color: COLORS.white,
-    textTransform: 'uppercase',
+    opacity: 1,
   },
 });
+
+

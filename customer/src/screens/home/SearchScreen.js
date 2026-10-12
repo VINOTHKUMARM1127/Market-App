@@ -1,34 +1,65 @@
-import React, { useState, useCallback, useRef, useEffect } from 'react';
-import { View, Text, TextInput, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator, Modal } from 'react-native';
+import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
+import {
+  View,
+  Text,
+  TextInput,
+  FlatList,
+  TouchableOpacity,
+  StyleSheet,
+  ActivityIndicator,
+  Modal,
+  ScrollView,
+} from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
 import supabase from '../../lib/supabase';
-import { selectActiveColor } from '../../store/slices/themeSlice';
+import { selectActiveColor, selectGroups, selectSections } from '../../store/slices/themeSlice';
 import { selectActiveStore } from '../../store/slices/storeContextSlice';
-import { selectWishlistIds, selectWishlistIdSet, toggleWishlist } from '../../store/slices/wishlistSlice';
+import { selectWishlistIdSet, toggleWishlist } from '../../store/slices/wishlistSlice';
 import ProductCard from '../../components/ProductCard';
 import StoreCard from '../../components/StoreCard';
 import ActiveStoreBanner from '../../components/ActiveStoreBanner';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
-import { ChevronDown, SlidersHorizontal, X } from 'lucide-react-native';
+import { ChevronDown, SlidersHorizontal, X, Layers } from 'lucide-react-native';
+import { getSectionIcon } from '../../lib/sectionIcons';
 import { fetchCatalogProducts, sortByIdOrder } from '../../lib/productHelpers';
-
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
+import useRequireAuth from '../../hooks/useRequireAuth';
 
 const GRID_PADDING = SPACING.lg;
 const CARD_GAP = SPACING.sm;
 
-
 export default function SearchScreen({ route, navigation }) {
-  const { sectionId, initialMode } = route.params || {};
+  const { sectionId: initialSectionId, initialMode } = route.params || {};
   const dispatch = useDispatch();
   const activeColor = useSelector(selectActiveColor);
+  const groups = useSelector(selectGroups);
+  const sections = useSelector(selectSections);
   const activeStore = useSelector(selectActiveStore);
   const { profile, user } = useSelector((state) => state.auth);
   const userId = user?.id || profile?.id;
+  const requireAuth = useRequireAuth();
   const wishlistIdSet = useSelector(selectWishlistIdSet);
 
-  const { numColumns, actualContainerWidth, desktopCardWidth, isWeb, isDesktop, isTablet } = useResponsiveLayout();
-  const CARD_WIDTH = (isWeb && (isDesktop || isTablet)) ? desktopCardWidth : (actualContainerWidth - GRID_PADDING * 2 - CARD_GAP * (numColumns - 1)) / numColumns;
+  const { numColumns, actualContainerWidth, desktopCardWidth, isWeb, isDesktop, isTablet } =
+    useResponsiveLayout();
+  const CARD_WIDTH =
+    isWeb && (isDesktop || isTablet)
+      ? desktopCardWidth
+      : (actualContainerWidth - GRID_PADDING * 2 - CARD_GAP * (numColumns - 1)) / numColumns;
+
+  // Scope state (Group and/or Section)
+  const [selectedGroupId, setSelectedGroupId] = useState(null);
+  const [selectedSectionId, setSelectedSectionId] = useState(initialSectionId || null);
+
+  // Initialize group if initialSectionId provided
+  useEffect(() => {
+    if (initialSectionId && sections.length > 0) {
+      const match = sections.find((s) => s.id === initialSectionId);
+      if (match?.group_id) {
+        setSelectedGroupId(match.group_id);
+      }
+    }
+  }, [initialSectionId, sections]);
 
   const [query, setQuery] = useState('');
   const [mode, setMode] = useState(initialMode || 'products'); // 'products' | 'stores'
@@ -36,7 +67,7 @@ export default function SearchScreen({ route, navigation }) {
   const [stores, setStores] = useState([]);
   const [loading, setLoading] = useState(false);
   const [searchError, setSearchError] = useState('');
-  
+
   // Pagination
   const [page, setPage] = useState(0);
   const [hasMore, setHasMore] = useState(false);
@@ -44,7 +75,7 @@ export default function SearchScreen({ route, navigation }) {
   const PAGE_SIZE = 20;
 
   // Sorting
-  const [sortBy, setSortBy] = useState('relevance'); // relevance, price_asc, price_desc, newest
+  const [sortBy, setSortBy] = useState('relevance'); // relevance, popular, price_asc, price_desc, newest
   const [showSortModal, setShowSortModal] = useState(false);
 
   // Trending
@@ -55,31 +86,79 @@ export default function SearchScreen({ route, navigation }) {
   const debounceTimer = useRef(null);
   const latestRequestId = useRef(0);
 
+  // Derive active group and its sections
+  const activeGroup = useMemo(
+    () => groups.find((g) => g.id === selectedGroupId) || null,
+    [groups, selectedGroupId]
+  );
+  const groupSections = useMemo(
+    () => (selectedGroupId ? sections.filter((s) => s.group_id === selectedGroupId) : []),
+    [sections, selectedGroupId]
+  );
+
+  // Target section IDs array for querying
+  const targetSectionIds = useMemo(() => {
+    if (selectedSectionId) return [selectedSectionId];
+    if (selectedGroupId && groupSections.length > 0) return groupSections.map((s) => s.id);
+    return null; // All sections
+  }, [selectedSectionId, selectedGroupId, groupSections]);
+
+  // Fetch trending products based on scope
   useEffect(() => {
-    // Fetch trending products
     async function fetchTrending() {
       setLoadingTrending(true);
-      const { data: popData } = await supabase
-        .from('popular_products')
-        .select('product_id')
-        .eq('section_id', sectionId)
-        .limit(10);
-      const popIds = (popData || []).map(r => r.product_id);
-      if (popIds.length > 0) {
-        const popProds = await fetchCatalogProducts({ storeContext: activeStore, productIds: popIds }).then(p => sortByIdOrder(p, popIds));
-        setTrending(popProds);
+      try {
+        let q = supabase.from('popular_products').select('product_id').limit(10);
+        if (selectedSectionId) {
+          q = q.eq('section_id', selectedSectionId);
+        } else if (targetSectionIds && targetSectionIds.length > 0) {
+          q = q.in('section_id', targetSectionIds);
+        }
+        const { data: popData } = await q;
+        const popIds = (popData || []).map((r) => r.product_id);
+        if (popIds.length > 0) {
+          const popProds = await fetchCatalogProducts({
+            storeContext: activeStore,
+            productIds: popIds,
+          }).then((p) => sortByIdOrder(p, popIds));
+          setTrending(popProds);
+        } else {
+          // Fallback to top products via list_products RPC
+          const { data: topData } = await supabase.rpc('list_products', {
+            p_section_ids: targetSectionIds,
+            p_category_id: null,
+            p_include_children: true,
+            p_store_id: activeStore?.id || null,
+            p_search: null,
+            p_sort: 'newest',
+            p_page: 1,
+            p_limit: 10,
+          });
+          setTrending(topData?.items || []);
+        }
+      } catch (err) {
+        console.warn('Error fetching trending products:', err);
+      } finally {
+        setLoadingTrending(false);
       }
-      setLoadingTrending(false);
     }
-    if (sectionId) {
+
+    if (query.trim().length < 2) {
       fetchTrending();
     }
-  }, [sectionId]);
+  }, [selectedGroupId, selectedSectionId, targetSectionIds, activeStore, query]);
 
   // Execute search
-  const performSearch = async (text, pageIndex, currentSort, currentMode, isInitial = false) => {
+  const performSearch = async (
+    text,
+    pageIndex,
+    currentSort,
+    currentMode,
+    isInitial = false,
+    filterSectionIds = targetSectionIds
+  ) => {
     const requestId = ++latestRequestId.current;
-    
+
     if (text.trim().length < 2) {
       setProducts([]);
       setStores([]);
@@ -95,71 +174,104 @@ export default function SearchScreen({ route, navigation }) {
 
     const from = pageIndex * PAGE_SIZE;
     const to = from + PAGE_SIZE - 1;
-
-    const escapedQuery = text.trim().replace(/[%_\\]/g, '\\$&');
+    const trimmedQuery = text.trim();
 
     if (currentMode === 'products') {
       try {
-        const { data: matchingCats, error: catErr } = await supabase
-          .from('categories').select('id')
-          .eq('section_id', sectionId)
-          .ilike('name', `%${escapedQuery}%`);
-        if (catErr) console.error('Search category query error:', catErr);
-
-        const catIds = (matchingCats || []).map(c => c.id);
-
-        let data = await fetchCatalogProducts({
-          storeContext: activeStore,
-          sectionId,
-          searchQuery: escapedQuery,
-          categoryId: catIds.length > 0 ? catIds : undefined,
-          from,
-          to,
-          sortBy: currentSort,
-          isSearchOrMode: true
+        // Use list_products RPC for full support of sort, search, store context, section groups
+        const { data, error } = await supabase.rpc('list_products', {
+          p_section_ids: filterSectionIds,
+          p_category_id: null,
+          p_include_children: true,
+          p_store_id: activeStore?.id || null,
+          p_search: trimmedQuery,
+          p_sort: currentSort,
+          p_page: pageIndex + 1,
+          p_limit: PAGE_SIZE,
         });
+
+        if (error) throw error;
+
+        const items = data?.items || [];
 
         if (requestId === latestRequestId.current) {
           setSearchError('');
           if (isInitial) {
-            setProducts(data || []);
+            setProducts(items);
           } else {
-            setProducts(prev => [...prev, ...(data || [])]);
+            setProducts((prev) => [...prev, ...items]);
           }
-          setHasMore((data || []).length === PAGE_SIZE);
+          setHasMore(items.length === PAGE_SIZE);
           setPage(pageIndex);
         }
       } catch (error) {
-        if (requestId === latestRequestId.current) {
-          setSearchError('Something went wrong, try again');
-          if (isInitial) setProducts([]);
+        console.error('Search error:', error);
+        // Fallback to fetchCatalogProducts
+        try {
+          const fallbackData = await fetchCatalogProducts({
+            storeContext: activeStore,
+            sectionId: filterSectionIds && filterSectionIds.length === 1 ? filterSectionIds[0] : undefined,
+            searchQuery: trimmedQuery,
+            from,
+            to,
+            sortBy: currentSort,
+            isSearchOrMode: true,
+          });
+
+          if (requestId === latestRequestId.current) {
+            setSearchError('');
+            if (isInitial) {
+              setProducts(fallbackData || []);
+            } else {
+              setProducts((prev) => [...prev, ...(fallbackData || [])]);
+            }
+            setHasMore((fallbackData || []).length === PAGE_SIZE);
+            setPage(pageIndex);
+          }
+        } catch (fbErr) {
+          console.error('Fallback search error:', fbErr);
+          if (requestId === latestRequestId.current) {
+            setSearchError('Something went wrong, try again');
+            if (isInitial) setProducts([]);
+          }
         }
       }
     } else {
-      let q = supabase
-        .from('stores')
-        .select('*, section:sections(name, theme_color)')
-        .eq('status', 'approved')
-        .eq('is_admin_store', false)
-        .ilike('name', `%${escapedQuery}%`)
-        .range(from, to);
-        
-        if (sectionId) q = q.eq('section_id', sectionId);
-      const { data, error } = await q;
+      // Stores search
+      try {
+        const escapedQuery = trimmedQuery.replace(/[%_\\]/g, '\\$&');
+        let q = supabase
+          .from('stores')
+          .select('*, section:sections(name, theme_color)')
+          .eq('status', 'approved')
+          .eq('is_admin_store', false)
+          .ilike('name', `%${escapedQuery}%`)
+          .range(from, to);
 
-      if (requestId === latestRequestId.current) {
-        if (error) {
-          setSearchError('Something went wrong, try again');
-          if (isInitial) setStores([]);
-        } else {
+        if (filterSectionIds && filterSectionIds.length === 1) {
+          q = q.eq('section_id', filterSectionIds[0]);
+        } else if (filterSectionIds && filterSectionIds.length > 1) {
+          q = q.in('section_id', filterSectionIds);
+        }
+
+        const { data, error } = await q;
+        if (error) throw error;
+
+        if (requestId === latestRequestId.current) {
           setSearchError('');
           if (isInitial) {
             setStores(data || []);
           } else {
-            setStores(prev => [...prev, ...(data || [])]);
+            setStores((prev) => [...prev, ...(data || [])]);
           }
           setHasMore((data || []).length === PAGE_SIZE);
           setPage(pageIndex);
+        }
+      } catch (err) {
+        console.error('Store search error:', err);
+        if (requestId === latestRequestId.current) {
+          setSearchError('Something went wrong, try again');
+          if (isInitial) setStores([]);
         }
       }
     }
@@ -183,15 +295,15 @@ export default function SearchScreen({ route, navigation }) {
     }
     setLoading(true);
     debounceTimer.current = setTimeout(() => {
-      performSearch(text, 0, sortBy, mode, true);
-    }, 500);
+      performSearch(text, 0, sortBy, mode, true, targetSectionIds);
+    }, 400);
   };
 
   const handleSortChange = (newSort) => {
     setSortBy(newSort);
     setShowSortModal(false);
     if (query.trim().length >= 2) {
-      performSearch(query, 0, newSort, mode, true);
+      performSearch(query, 0, newSort, mode, true, targetSectionIds);
     }
   };
 
@@ -201,42 +313,86 @@ export default function SearchScreen({ route, navigation }) {
     setStores([]);
     setHasMore(false);
     if (query.trim().length >= 2) {
-      performSearch(query, 0, sortBy, newMode, true);
+      performSearch(query, 0, sortBy, newMode, true, targetSectionIds);
+    }
+  };
+
+  const handleScopeGroupSelect = (groupId) => {
+    const nextGroupId = selectedGroupId === groupId ? null : groupId;
+    setSelectedGroupId(nextGroupId);
+    setSelectedSectionId(null);
+
+    // Compute next target section IDs
+    let nextSectionIds = null;
+    if (nextGroupId) {
+      const gSecs = sections.filter((s) => s.group_id === nextGroupId);
+      nextSectionIds = gSecs.length > 0 ? gSecs.map((s) => s.id) : null;
+    }
+
+    if (query.trim().length >= 2) {
+      performSearch(query, 0, sortBy, mode, true, nextSectionIds);
+    }
+  };
+
+  const handleScopeSectionSelect = (secId) => {
+    const nextSecId = selectedSectionId === secId ? null : secId;
+    setSelectedSectionId(nextSecId);
+
+    const nextSectionIds = nextSecId
+      ? [nextSecId]
+      : selectedGroupId
+      ? sections.filter((s) => s.group_id === selectedGroupId).map((s) => s.id)
+      : null;
+
+    if (query.trim().length >= 2) {
+      performSearch(query, 0, sortBy, mode, true, nextSectionIds);
     }
   };
 
   const handleLoadMore = () => {
     if (!loading && !loadingMore && hasMore) {
-      performSearch(query, page + 1, sortBy, mode, false);
+      performSearch(query, page + 1, sortBy, mode, false, targetSectionIds);
     }
   };
 
   const getSortLabel = () => {
-    switch(sortBy) {
-      case 'price_asc': return 'Price: Low to High';
-      case 'price_desc': return 'Price: High to Low';
-      case 'newest': return 'Newest';
-      default: return 'Relevance';
+    switch (sortBy) {
+      case 'popular':
+        return 'Popular';
+      case 'price_asc':
+        return 'Price: Low to High';
+      case 'price_desc':
+        return 'Price: High to Low';
+      case 'newest':
+        return 'Newest';
+      default:
+        return 'Relevance';
     }
   };
 
-  const handleProductPress = useCallback((item) => {
-    navigation.navigate('ProductDetail', {
-      product: item,
-      sectionId: item.section_id,
-      storeId: item.store_id || null,
-    });
-  }, [navigation]);
+  const handleProductPress = useCallback(
+    (item) => {
+      navigation.navigate('ProductDetail', {
+        product: item,
+        sectionId: item.section_id,
+        storeId: item.store_id || null,
+      });
+    },
+    [navigation]
+  );
 
   const wishlistIdSetRef = useRef(wishlistIdSet);
   wishlistIdSetRef.current = wishlistIdSet;
 
-  const handleToggleWishlist = useCallback((productId) => {
-    if (userId) {
-      const wasWishlisted = wishlistIdSetRef.current.has(productId);
-      dispatch(toggleWishlist({ userId, productId, wasWishlisted }));
-    }
-  }, [dispatch, userId]);
+  const handleToggleWishlist = useCallback(
+    (productId) => {
+      requireAuth('Sign in to save products to your wishlist.', { type: 'wishlist', productId }, () => {
+        const wasWishlisted = wishlistIdSetRef.current.has(productId);
+        dispatch(toggleWishlist({ userId, productId, wasWishlisted }));
+      });
+    },
+    [dispatch, userId, requireAuth]
+  );
 
   return (
     <View style={styles.container}>
@@ -251,6 +407,128 @@ export default function SearchScreen({ route, navigation }) {
           placeholderTextColor={COLORS.textMuted}
           autoFocus
         />
+      </View>
+
+      {/* Scope Pills Row */}
+      <View style={styles.scopeWrapper}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.scopeScrollView}
+        >
+          <TouchableOpacity
+            style={[
+              styles.scopePill,
+              selectedGroupId === null && styles.scopePillActive,
+            ]}
+            onPress={() => handleScopeGroupSelect(null)}
+          >
+            <Layers
+              size={14}
+              color={selectedGroupId === null ? COLORS.white : COLORS.textSecondary}
+            />
+            <Text
+              style={[
+                styles.scopePillText,
+                selectedGroupId === null && styles.scopePillTextActive,
+              ]}
+            >
+              All
+            </Text>
+          </TouchableOpacity>
+
+          {groups.map((group) => {
+            const isGroupActive = selectedGroupId === group.id;
+            return (
+              <TouchableOpacity
+                key={group.id}
+                style={[
+                  styles.scopePill,
+                  isGroupActive && {
+                    backgroundColor: activeColor || COLORS.textPrimary,
+                    borderColor: activeColor || COLORS.textPrimary,
+                  },
+                ]}
+                onPress={() => handleScopeGroupSelect(group.id)}
+              >
+                {getSectionIcon(group.icon || group.slug, {
+                  size: 14,
+                  color: isGroupActive ? COLORS.white : COLORS.textSecondary,
+                })}
+                <Text
+                  style={[
+                    styles.scopePillText,
+                    isGroupActive && styles.scopePillTextActive,
+                  ]}
+                >
+                  {group.name}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+
+        {/* Secondary Sub-sections chips if a group is active */}
+        {selectedGroupId && groupSections.length > 0 && (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.subSectionScrollView}
+          >
+            <TouchableOpacity
+              style={[
+                styles.subSectionChip,
+                selectedSectionId === null && {
+                  backgroundColor: `${activeColor}20`,
+                  borderColor: activeColor,
+                },
+              ]}
+              onPress={() => handleScopeSectionSelect(null)}
+            >
+              <Text
+                style={[
+                  styles.subSectionChipText,
+                  selectedSectionId === null && { color: activeColor, fontWeight: 'bold' },
+                ]}
+              >
+                All {activeGroup?.name || 'Sections'}
+              </Text>
+            </TouchableOpacity>
+
+            {groupSections.map((sec) => {
+              const isSecActive = selectedSectionId === sec.id;
+              return (
+                <TouchableOpacity
+                  key={sec.id}
+                  style={[
+                    styles.subSectionChip,
+                    isSecActive && {
+                      backgroundColor: `${sec.theme_color || activeColor}25`,
+                      borderColor: sec.theme_color || activeColor,
+                    },
+                  ]}
+                  onPress={() => handleScopeSectionSelect(sec.id)}
+                >
+                  {getSectionIcon(sec.icon, {
+                    size: 12,
+                    color: isSecActive ? sec.theme_color || activeColor : COLORS.textSecondary,
+                  })}
+                  <Text
+                    style={[
+                      styles.subSectionChipText,
+                      isSecActive && {
+                        color: sec.theme_color || activeColor,
+                        fontWeight: 'bold',
+                      },
+                    ]}
+                  >
+                    {sec.name}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        )}
       </View>
 
       <View style={styles.toggleRow}>
@@ -272,92 +550,114 @@ export default function SearchScreen({ route, navigation }) {
         </TouchableOpacity>
       </View>
 
-      {/* Before you type state */}
-      {query.trim().length < 2 && mode === 'products' && !loadingTrending && trending.length > 0 && (
+      {/* Before you type state: Trending */}
+      {query.trim().length < 2 && mode === 'products' && (
         <View style={{ flex: 1 }}>
-          <Text style={styles.trendingTitle}>Trending Now</Text>
-          <FlatList
-            data={trending}
-            key={`grid-${numColumns}`}
-            numColumns={numColumns}
-            contentContainerStyle={{ paddingHorizontal: GRID_PADDING, paddingVertical: SPACING.md }}
-            columnWrapperStyle={{ gap: CARD_GAP, marginBottom: CARD_GAP, justifyContent: 'flex-start' }}
-            keyExtractor={(item) => item.id}
-            initialNumToRender={8}
-            maxToRenderPerBatch={6}
-            windowSize={5}
-            removeClippedSubviews={true}
-            getItemLayout={(data, index) => ({
-              length: CARD_WIDTH + 140,
-              offset: (CARD_WIDTH + 140) * Math.floor(index / 2),
-              index,
-            })}
-            renderItem={({ item }) => (
-              <View style={{ width: CARD_WIDTH }}>
-                <ProductCard
-                  product={item}
-                  themeColor={activeColor}
-                  isWishlisted={wishlistIdSet.has(item.id)}
-                  onToggleWishlist={handleToggleWishlist}
-                  onPress={handleProductPress}
-                />
-              </View>
-            )}
-          />
+          <Text style={styles.trendingTitle}>
+            {selectedSectionId
+              ? `Trending in ${sections.find((s) => s.id === selectedSectionId)?.name || 'Section'}`
+              : selectedGroupId
+              ? `Trending in ${activeGroup?.name || 'Group'}`
+              : 'Trending Now'}
+          </Text>
+          {loadingTrending ? (
+            <ActivityIndicator color={activeColor} style={{ marginTop: SPACING.xl }} />
+          ) : trending.length === 0 ? (
+            <Text style={styles.empty}>No trending items found</Text>
+          ) : (
+            <FlatList
+              data={trending}
+              key={`grid-${numColumns}`}
+              numColumns={numColumns}
+              contentContainerStyle={{ paddingHorizontal: GRID_PADDING, paddingVertical: SPACING.md }}
+              columnWrapperStyle={{ gap: CARD_GAP, marginBottom: CARD_GAP, justifyContent: 'flex-start' }}
+              keyExtractor={(item) => item.id}
+              initialNumToRender={8}
+              maxToRenderPerBatch={6}
+              windowSize={5}
+              removeClippedSubviews={true}
+              getItemLayout={(data, index) => ({
+                length: CARD_WIDTH + 140,
+                offset: (CARD_WIDTH + 140) * Math.floor(index / numColumns),
+                index,
+              })}
+              renderItem={({ item }) => (
+                <View style={{ width: CARD_WIDTH }}>
+                  <ProductCard
+                    product={item}
+                    themeColor={item.section_theme_color || activeColor}
+                    isWishlisted={wishlistIdSet.has(item.id)}
+                    onToggleWishlist={handleToggleWishlist}
+                    onPress={handleProductPress}
+                  />
+                </View>
+              )}
+            />
+          )}
         </View>
       )}
 
-      {loading && query.trim().length >= 2 && <ActivityIndicator color={activeColor} style={{ marginTop: SPACING.xl }} />}
+      {loading && query.trim().length >= 2 && (
+        <ActivityIndicator color={activeColor} style={{ marginTop: SPACING.xl }} />
+      )}
 
       {searchError ? (
         <View style={styles.errorContainer}>
           <Text style={styles.errorText}>{searchError}</Text>
         </View>
-      ) : query.trim().length >= 2 && !loading && mode === 'products' && (
-        <>
-          <View style={styles.filterContainer}>
-            <TouchableOpacity style={styles.filterChip} onPress={() => setShowSortModal(true)}>
-              <Text style={styles.filterChipText}>Sort: {getSortLabel()}</Text>
-              <ChevronDown size={14} color={COLORS.textPrimary} />
-            </TouchableOpacity>
-            <View style={styles.filterChip}>
-              <Text style={styles.filterChipText}>Filter</Text>
-              <SlidersHorizontal size={14} color={COLORS.textPrimary} />
-            </View>
-          </View>
-          <FlatList
-            data={products}
-            key={`grid-search-${numColumns}`}
-            numColumns={numColumns}
-            contentContainerStyle={{ paddingHorizontal: GRID_PADDING, paddingVertical: SPACING.md }}
-            columnWrapperStyle={{ gap: CARD_GAP, marginBottom: CARD_GAP, justifyContent: 'flex-start' }}
-            keyExtractor={(item) => item.id}
-            initialNumToRender={8}
-            maxToRenderPerBatch={6}
-            windowSize={5}
-            removeClippedSubviews={true}
-            getItemLayout={(data, index) => ({
-              length: CARD_WIDTH + 140,
-              offset: (CARD_WIDTH + 140) * Math.floor(index / 2),
-              index,
-            })}
-            onEndReached={handleLoadMore}
-            onEndReachedThreshold={0.5}
-            ListFooterComponent={loadingMore ? <ActivityIndicator size="small" color={activeColor} style={{ margin: SPACING.md }} /> : null}
-            ListEmptyComponent={<Text style={styles.empty}>No products found</Text>}
-            renderItem={({ item }) => (
-              <View style={{ width: CARD_WIDTH }}>
-                <ProductCard
-                  product={item}
-                  themeColor={activeColor}
-                  isWishlisted={wishlistIdSet.has(item.id)}
-                  onToggleWishlist={handleToggleWishlist}
-                  onPress={handleProductPress}
-                />
+      ) : (
+        query.trim().length >= 2 &&
+        !loading &&
+        mode === 'products' && (
+          <>
+            <View style={styles.filterContainer}>
+              <TouchableOpacity style={styles.filterChip} onPress={() => setShowSortModal(true)}>
+                <Text style={styles.filterChipText}>Sort: {getSortLabel()}</Text>
+                <ChevronDown size={14} color={COLORS.textPrimary} />
+              </TouchableOpacity>
+              <View style={styles.filterChip}>
+                <Text style={styles.filterChipText}>Filter</Text>
+                <SlidersHorizontal size={14} color={COLORS.textPrimary} />
               </View>
-            )}
-          />
-        </>
+            </View>
+            <FlatList
+              data={products}
+              key={`grid-search-${numColumns}`}
+              numColumns={numColumns}
+              contentContainerStyle={{ paddingHorizontal: GRID_PADDING, paddingVertical: SPACING.md }}
+              columnWrapperStyle={{ gap: CARD_GAP, marginBottom: CARD_GAP, justifyContent: 'flex-start' }}
+              keyExtractor={(item) => item.id}
+              initialNumToRender={8}
+              maxToRenderPerBatch={6}
+              windowSize={5}
+              removeClippedSubviews={true}
+              getItemLayout={(data, index) => ({
+                length: CARD_WIDTH + 140,
+                offset: (CARD_WIDTH + 140) * Math.floor(index / numColumns),
+                index,
+              })}
+              onEndReached={handleLoadMore}
+              onEndReachedThreshold={0.5}
+              ListFooterComponent={
+                loadingMore ? (
+                  <ActivityIndicator size="small" color={activeColor} style={{ margin: SPACING.md }} />
+                ) : null
+              }
+              ListEmptyComponent={<Text style={styles.empty}>No products found</Text>}
+              renderItem={({ item }) => (
+                <View style={{ width: CARD_WIDTH }}>
+                  <ProductCard
+                    product={item}
+                    themeColor={item.section_theme_color || activeColor}
+                    isWishlisted={wishlistIdSet.has(item.id)}
+                    onToggleWishlist={handleToggleWishlist}
+                    onPress={handleProductPress}
+                  />
+                </View>
+              )}
+            />
+          </>
+        )
       )}
 
       {!searchError && query.trim().length >= 2 && !loading && mode === 'stores' && (
@@ -371,24 +671,39 @@ export default function SearchScreen({ route, navigation }) {
           removeClippedSubviews={true}
           onEndReached={handleLoadMore}
           onEndReachedThreshold={0.5}
-          ListFooterComponent={loadingMore ? <ActivityIndicator size="small" color={activeColor} style={{ margin: SPACING.md }} /> : null}
+          ListFooterComponent={
+            loadingMore ? (
+              <ActivityIndicator size="small" color={activeColor} style={{ margin: SPACING.md }} />
+            ) : null
+          }
           ListEmptyComponent={<Text style={styles.empty}>No stores found</Text>}
           renderItem={({ item }) => (
             <StoreCard
               store={item}
-              onPress={() => navigation.navigate('StoreDetail', {
-                storeId: item.id,
-                name: item.name,
-                sectionId: item.section_id,
-              })}
+              onPress={() =>
+                navigation.navigate('StoreDetail', {
+                  storeId: item.id,
+                  name: item.name,
+                  sectionId: item.section_id,
+                })
+              }
             />
           )}
         />
       )}
 
       {/* Sort Modal */}
-      <Modal visible={showSortModal} transparent animationType="slide" onRequestClose={() => setShowSortModal(false)}>
-        <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setShowSortModal(false)}>
+      <Modal
+        visible={showSortModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowSortModal(false)}
+      >
+        <TouchableOpacity
+          style={styles.modalOverlay}
+          activeOpacity={1}
+          onPress={() => setShowSortModal(false)}
+        >
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Sort By</Text>
@@ -396,17 +711,20 @@ export default function SearchScreen({ route, navigation }) {
                 <X size={24} color={COLORS.textPrimary} />
               </TouchableOpacity>
             </View>
-            {['relevance', 'price_asc', 'price_desc', 'newest'].map((sortKey) => (
-              <TouchableOpacity 
-                key={sortKey} 
-                style={styles.sortOption} 
+            {['relevance', 'popular', 'price_asc', 'price_desc', 'newest'].map((sortKey) => (
+              <TouchableOpacity
+                key={sortKey}
+                style={styles.sortOption}
                 onPress={() => handleSortChange(sortKey)}
               >
-                <Text style={[
-                  styles.sortOptionText, 
-                  sortBy === sortKey && { color: activeColor, fontWeight: 'bold' }
-                ]}>
+                <Text
+                  style={[
+                    styles.sortOptionText,
+                    sortBy === sortKey && { color: activeColor, fontWeight: 'bold' },
+                  ]}
+                >
                   {sortKey === 'relevance' && 'Relevance'}
+                  {sortKey === 'popular' && 'Popular'}
                   {sortKey === 'price_asc' && 'Price: Low to High'}
                   {sortKey === 'price_desc' && 'Price: High to Low'}
                   {sortKey === 'newest' && 'Newest'}
@@ -423,15 +741,91 @@ export default function SearchScreen({ route, navigation }) {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
   searchContainer: { paddingHorizontal: SPACING.lg, paddingTop: SPACING.md },
-  searchInput: { backgroundColor: COLORS.surfaceLight, borderRadius: RADIUS.md, paddingHorizontal: SPACING.lg, paddingVertical: 12, color: COLORS.textPrimary, fontSize: 15, borderWidth: 1, borderColor: COLORS.border },
-  toggleRow: { flexDirection: 'row', paddingHorizontal: SPACING.lg, paddingTop: SPACING.md, gap: SPACING.sm, marginBottom: SPACING.sm },
-  toggle: { paddingHorizontal: SPACING.lg, paddingVertical: SPACING.sm, borderRadius: RADIUS.full, backgroundColor: COLORS.surfaceLight },
+  searchInput: {
+    backgroundColor: COLORS.surfaceLight,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: 12,
+    color: COLORS.textPrimary,
+    fontSize: 15,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  scopeWrapper: {
+    paddingTop: SPACING.sm,
+    backgroundColor: COLORS.bg,
+  },
+  scopeScrollView: {
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: 4,
+    gap: 8,
+  },
+  scopePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: RADIUS.full,
+    backgroundColor: COLORS.surfaceLight,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  scopePillActive: {
+    backgroundColor: COLORS.textPrimary,
+    borderColor: COLORS.textPrimary,
+  },
+  scopePillText: {
+    ...FONTS.medium,
+    fontSize: 12,
+    color: COLORS.textSecondary,
+  },
+  scopePillTextActive: {
+    color: COLORS.white,
+    fontWeight: 'bold',
+  },
+  subSectionScrollView: {
+    paddingHorizontal: SPACING.lg,
+    paddingTop: 6,
+    paddingBottom: 2,
+    gap: 6,
+  },
+  subSectionChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: RADIUS.full,
+    backgroundColor: COLORS.surfaceLight,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+  },
+  subSectionChipText: {
+    ...FONTS.medium,
+    fontSize: 11,
+    color: COLORS.textMuted,
+  },
+  toggleRow: {
+    flexDirection: 'row',
+    paddingHorizontal: SPACING.lg,
+    paddingTop: SPACING.sm,
+    gap: SPACING.sm,
+    marginBottom: SPACING.xs,
+  },
+  toggle: {
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: SPACING.xs + 2,
+    borderRadius: RADIUS.full,
+    backgroundColor: COLORS.surfaceLight,
+  },
   toggleText: { ...FONTS.medium, fontSize: 13, color: COLORS.textSecondary },
   empty: { ...FONTS.caption, textAlign: 'center', padding: SPACING.xxl },
   errorContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: SPACING.xl },
   errorText: { ...FONTS.medium, color: COLORS.danger, textAlign: 'center' },
   filterContainer: {
     flexDirection: 'row',
+    alignItems: 'center',
     paddingHorizontal: SPACING.lg,
     paddingVertical: SPACING.sm,
     gap: SPACING.sm,

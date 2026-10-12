@@ -9,6 +9,7 @@ import ProductCard from '../../components/ProductCard';
 import { COLORS, SPACING, FONTS } from '../../constants/theme';
 import { fetchWishlistProducts } from '../../lib/productHelpers';
 import { showAlert } from '../../lib/alert';
+import RequireLogin from '../../components/RequireLogin';
 
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 
@@ -19,7 +20,7 @@ export default function WishlistScreen({ navigation }) {
   const dispatch = useDispatch();
   const activeColor = useSelector(selectActiveColor);
   const activeStore = useSelector(selectActiveStore);
-  const { profile, user } = useSelector((state) => state.auth);
+  const { session, profile, user } = useSelector((state) => state.auth);
   const wishlistIds = useSelector(selectWishlistIds);
   const wishlistIdSet = useSelector(selectWishlistIdSet);
   const removedIds = useSelector(selectWishlistRemovedIds);
@@ -150,6 +151,10 @@ export default function WishlistScreen({ navigation }) {
 
   const visibleProducts = products.filter(p => wishlistIdSet.has(p.id));
 
+  if (!session) {
+    return <RequireLogin />;
+  }
+
   if ((loading || !hasFetched || !hasLoadedAtLeastOnce) && !refreshing) {
     return (
       <View style={styles.center}>
@@ -159,7 +164,8 @@ export default function WishlistScreen({ navigation }) {
   }
 
   return (
-    <View style={styles.container}>
+    <RequireLogin>
+      <View style={styles.container}>
       <FlatList
         data={visibleProducts}
         key={`grid-wishlist-${numColumns}`}
@@ -195,7 +201,8 @@ export default function WishlistScreen({ navigation }) {
           );
         }}
       />
-    </View>
+      </View>
+    </RequireLogin>
   );
 }
 

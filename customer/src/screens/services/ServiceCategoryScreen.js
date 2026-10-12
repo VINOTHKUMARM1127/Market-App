@@ -43,6 +43,7 @@ export default function ServiceCategoryScreen({ navigation }) {
         .from('categories')
         .select('*')
         .eq('is_active', true)
+        .is('parent_id', null)
         .order('sort_order');
       if (sectionId) {
         query = query.eq('section_id', sectionId);

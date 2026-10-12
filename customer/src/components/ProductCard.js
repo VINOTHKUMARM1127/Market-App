@@ -3,10 +3,13 @@ import { View, Text, Pressable, StyleSheet, TouchableOpacity, Platform } from 'r
 import Animated, { FadeInUp, useSharedValue, useAnimatedStyle, withSpring } from 'react-native-reanimated';
 import ImageWithFallback from './ImageWithFallback';
 import { COLORS, SPACING, RADIUS, FONTS } from '../constants/theme';
-import { Heart, Plus, Star, Truck } from 'lucide-react-native';
+import { Heart, Plus } from 'lucide-react-native';
 import { useDispatch, useSelector } from 'react-redux';
-import { addToCartWithSync } from '../store/slices/cartSlice';
+import { addToCartWithSync, clearCartWithSync, selectCartGroupId, selectCartGroupName, selectCartStoreId, selectCartStoreName } from '../store/slices/cartSlice';
+import { selectSections, selectGroups } from '../store/slices/themeSlice';
+import { showAlert } from '../lib/alert';
 import { thumbnailUrl } from '../lib/imageUtils';
+import useRequireAuth from '../hooks/useRequireAuth';
 
 const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = false, onToggleWishlist, skipEntrance = false, unavailableLabel }) => {
   const isUnavailable = Boolean(unavailableLabel);
@@ -17,10 +20,26 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
   const rawUri = product.images?.[0] || null;
   const imageUri = thumbnailUrl(rawUri, 300, 80);
   const dispatch = useDispatch();
+  const requireAuth = useRequireAuth();
   const { profile } = useSelector((state) => state.auth);
+  const sections = useSelector(selectSections);
+  const groups = useSelector(selectGroups);
+  const cartGroupId = useSelector(selectCartGroupId);
+  const cartGroupName = useSelector(selectCartGroupName);
+  const cartItemsCount = useSelector((state) => state.cart.items.length);
+  const cartStoreId = useSelector(selectCartStoreId);
+  const cartStoreName = useSelector(selectCartStoreName);
+
+  const itemSection = sections.find((s) => s.id === product.section_id);
+  const itemGroup = groups.find((g) => g.id === itemSection?.group_id);
   
+  const itemType = product.item_type || 'physical';
+  const isService = itemType === 'service';
+  const isVehicle = itemType === 'vehicle_inquiry';
+  const isWeighted = itemType === 'weighted';
+
   const isOwnerStock = !product.store_id; // Owner stock (Path A) doesn't have a specific partner store_id
-  const activeVariants = isOwnerStock ? (product.variants || []).filter(v => v.is_active) : [];
+  const activeVariants = isOwnerStock ? (product.variants || []).filter(v => v.is_active !== false) : [];
   const hasVariants = activeVariants.length > 0;
   const defaultVariant = hasVariants ? (activeVariants.find(v => v.is_default) || activeVariants[0]) : null;
 
@@ -34,7 +53,20 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
   
   const hasMultipleVariants = hasVariants && activeVariants.length > 1;
   const minPrice = hasMultipleVariants ? Math.min(...activeVariants.map(v => v.price)) : null;
-  const price = hasMultipleVariants ? `From ₹${minPrice.toLocaleString('en-IN')}` : (validPrice ? `₹${currentPriceNum.toLocaleString('en-IN')}` : 'Price unavailable');
+
+  let price = 'Price unavailable';
+  if (isService) {
+    price = validPrice && currentPriceNum > 0 ? `From ₹${currentPriceNum.toLocaleString('en-IN')}` : 'Consultation';
+  } else if (isVehicle) {
+    price = validPrice && currentPriceNum > 0 ? `From ₹${currentPriceNum.toLocaleString('en-IN')}` : 'Price on request';
+  } else if (isWeighted) {
+    const effPrice = product.min_price || currentPriceNum;
+    price = effPrice > 0 ? `From ₹${effPrice.toLocaleString('en-IN')} / ${product.unit || 'kg'}` : 'Price unavailable';
+  } else if (hasMultipleVariants) {
+    price = `From ₹${minPrice.toLocaleString('en-IN')}`;
+  } else if (validPrice) {
+    price = `₹${currentPriceNum.toLocaleString('en-IN')}`;
+  }
   
   const scale = useSharedValue(1);
 
@@ -58,7 +90,7 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
         <CardInner style={[styles.card, !isWeb ? animatedStyle : undefined, isUnavailable && { opacity: 0.55 }]}>
           
           {/* Top Badges & Actions */}
-          {index % 3 === 0 && (
+          {Boolean(product.is_bestseller) && (
             <View style={styles.bestsellerBadge}>
               <Text style={styles.bestsellerText}>BESTSELLER</Text>
             </View>
@@ -87,7 +119,7 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
           </View>
           
           <View style={styles.info}>
-            <Text style={styles.brand}>GENERIC</Text>
+            {product.brand ? <Text style={styles.brand}>{product.brand}</Text> : null}
             <Text style={styles.name} numberOfLines={2}>{product.name}</Text>
             
             <View style={styles.priceRow}>
@@ -99,50 +131,117 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
               {hasDiscount && <Text style={styles.originalPrice}>{originalPrice}</Text>}
               <Text style={[styles.currentPrice, !validPrice && { fontSize: 12, color: COLORS.textMuted }]}>{price}</Text>
             </View>
-            
-            <View style={styles.tagsRow}>
-              <View style={styles.dealBadge}>
-                <Text style={styles.dealText}>Value 365</Text>
-              </View>
-            </View>
-            
-
-            
-            <View style={styles.deliveryRow}>
-              <Truck size={10} color={COLORS.textSecondary} />
-              <Text style={styles.deliveryText}>Delivery tomorrow</Text>
-            </View>
           </View>
 
-          {/* Add Button */}
+          {/* Action / Add Button */}
           {!isUnavailable && (
-            <TouchableOpacity 
-              style={[
-                styles.addBtn, 
-                themeColor ? { backgroundColor: themeColor } : {},
-                !validPrice && { backgroundColor: COLORS.border }
-              ]}
-              disabled={!validPrice}
-              accessibilityLabel={`Add ${product.name} to cart`}
-              onPress={() => {
-                if (!validPrice) return;
-                dispatch(addToCartWithSync({
-                  userId: profile?.id,
-                  item: {
-                    productId: product.id,
-                    productName: product.name,
-                    unitPrice: currentPriceNum,
-                    images: product.images,
-                    storeId: product.store_id || null,
-                    sectionId: product.section_id || null,
-                    variantId: hasVariants ? defaultVariant.id : null,
-                    unit: hasVariants ? defaultVariant.label : product.unit,
+            isService || isVehicle ? (
+              <TouchableOpacity 
+                style={[
+                  styles.serviceBtn, 
+                  themeColor ? { backgroundColor: themeColor } : { backgroundColor: COLORS.brand }
+                ]}
+                onPress={handlePress}
+                accessibilityLabel={`${isService ? 'Book service' : 'Inquire for'} ${product.name}`}
+              >
+                <Text style={styles.serviceBtnText}>{isService ? 'Book' : 'Inquire'}</Text>
+              </TouchableOpacity>
+            ) : isWeighted ? (
+              <TouchableOpacity 
+                style={[
+                  styles.addBtn, 
+                  themeColor ? { backgroundColor: themeColor } : {},
+                  !validPrice && { backgroundColor: COLORS.border }
+                ]}
+                disabled={!validPrice}
+                accessibilityLabel={`Select pack size for ${product.name}`}
+                onPress={handlePress}
+              >
+                <Plus size={16} color={COLORS.white} />
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity 
+                style={[
+                  styles.addBtn, 
+                  themeColor ? { backgroundColor: themeColor } : {},
+                  !validPrice && { backgroundColor: COLORS.border }
+                ]}
+                disabled={!validPrice}
+                accessibilityLabel={`Add ${product.name} to cart`}
+                onPress={() => {
+                  if (!validPrice || isService || isVehicle) return;
+
+                  const doAdd = () => {
+                    const cartItem = {
+                      productId: product.id,
+                      productName: product.name,
+                      unitPrice: currentPriceNum,
+                      images: product.images,
+                      storeId: product.store_id || null,
+                      storeName: product.store?.name || null,
+                      sectionId: product.section_id || null,
+                      groupId: itemGroup?.id || null,
+                      groupName: itemGroup?.name || null,
+                      variantId: hasVariants ? defaultVariant.id : null,
+                      unit: hasVariants ? defaultVariant.label : product.unit,
+                      itemType,
+                    };
+                    requireAuth('Sign in to add products to your cart.', { type: 'cart', item: cartItem }, () => {
+                      dispatch(
+                        addToCartWithSync({
+                          userId: profile?.id,
+                          item: cartItem,
+                        })
+                      );
+                    });
+                  };
+
+                  if (cartItemsCount > 0 && cartGroupId && itemGroup?.id && cartGroupId !== itemGroup.id) {
+                    showAlert(
+                      'Replace Cart Items?',
+                      `Your cart already contains items from ${cartGroupName || 'another category group'}. Clear your cart to add items from ${itemGroup.name}?`,
+                      [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                          text: 'Clear & Add',
+                          style: 'destructive',
+                          onPress: () => {
+                            dispatch(clearCartWithSync(profile?.id)).then(() => {
+                              doAdd();
+                            });
+                          },
+                        },
+                      ]
+                    );
+                    return;
                   }
-                }));
-              }}
-            >
-              <Plus size={16} color={COLORS.white} />
-            </TouchableOpacity>
+
+                  if (cartItemsCount > 0 && (cartStoreId || null) !== (product.store_id || null)) {
+                    showAlert(
+                      'Replace Cart Items?',
+                      `Your cart already contains items from ${cartStoreName || 'another store'}. Clear your cart to add items from this store?`,
+                      [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                          text: 'Clear & Add',
+                          style: 'destructive',
+                          onPress: () => {
+                            dispatch(clearCartWithSync(profile?.id)).then(() => {
+                              doAdd();
+                            });
+                          },
+                        },
+                      ]
+                    );
+                    return;
+                  }
+
+                  doAdd();
+                }}
+              >
+                <Plus size={16} color={COLORS.white} />
+              </TouchableOpacity>
+            )
           )}
 
         </CardInner>
@@ -341,5 +440,21 @@ const styles = StyleSheet.create({
         shadowRadius: 2,
       }
     }),
+  },
+  serviceBtn: {
+    position: 'absolute',
+    bottom: SPACING.sm,
+    right: SPACING.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADIUS.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 2,
+  },
+  serviceBtnText: {
+    ...FONTS.bold,
+    fontSize: 10,
+    color: COLORS.white,
   },
 });

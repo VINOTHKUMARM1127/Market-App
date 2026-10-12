@@ -40,9 +40,19 @@ export async function fetchHouseStockProducts({
 
     if (sectionId) query = query.eq('section_id', sectionId);
 
-    if (isSearchOrMode && searchQuery && categoryId && Array.isArray(categoryId) && categoryId.length > 0) {
-      const catList = categoryId.join(',');
-      query = query.or(`name.ilike.%${searchQuery}%,category_id.in.(${catList})`);
+    if (isSearchOrMode && searchQuery) {
+      // Sanitize characters that break PostgREST .or() syntax (commas, parentheses, quotes)
+      const safeQuery = searchQuery.replace(/[(),"\\]/g, ' ').replace(/\s+/g, ' ').trim();
+      const hasCategories = categoryId && Array.isArray(categoryId) && categoryId.length > 0;
+      
+      if (safeQuery && hasCategories) {
+        const catList = categoryId.join(',');
+        query = query.or(`name.ilike.%${safeQuery}%,category_id.in.(${catList})`);
+      } else if (safeQuery) {
+        query = query.ilike('name', `%${safeQuery}%`);
+      } else if (hasCategories) {
+        query = query.in('category_id', categoryId);
+      }
     } else {
       if (categoryId) {
         if (Array.isArray(categoryId)) {
@@ -146,9 +156,19 @@ export async function fetchCatalogProducts({
 
     if (sectionId) query = query.eq('product.section_id', sectionId);
 
-    if (isSearchOrMode && searchQuery && categoryId && Array.isArray(categoryId) && categoryId.length > 0) {
-      const catList = categoryId.join(',');
-      query = query.or(`name.ilike.%${searchQuery}%,category_id.in.(${catList})`, { referencedTable: 'products' });
+    if (isSearchOrMode && searchQuery) {
+      // Sanitize characters that break PostgREST .or() syntax (commas, parentheses, quotes)
+      const safeQuery = searchQuery.replace(/[(),"\\]/g, ' ').replace(/\s+/g, ' ').trim();
+      const hasCategories = categoryId && Array.isArray(categoryId) && categoryId.length > 0;
+
+      if (safeQuery && hasCategories) {
+        const catList = categoryId.join(',');
+        query = query.or(`name.ilike.%${safeQuery}%,category_id.in.(${catList})`, { referencedTable: 'products' });
+      } else if (safeQuery) {
+        query = query.ilike('product.name', `%${safeQuery}%`);
+      } else if (hasCategories) {
+        query = query.in('product.category_id', categoryId);
+      }
     } else {
       if (categoryId) {
         if (Array.isArray(categoryId)) {

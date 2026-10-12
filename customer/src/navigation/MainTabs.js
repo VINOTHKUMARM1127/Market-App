@@ -1,7 +1,8 @@
 import React from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { View, Text, StyleSheet, Platform } from 'react-native';
-import { useSelector } from 'react-redux';
+import { View, Platform } from 'react-native';
+import { useSelector, useDispatch } from 'react-redux';
+import { showLoginPrompt } from '../store/slices/authSlice';
 import HomeStack from './HomeStack';
 import CategoriesStack from './CategoriesStack';
 import CartStack from './CartStack';
@@ -9,7 +10,7 @@ import OrdersStack from './OrdersStack';
 import ProfileStack from './ProfileStack';
 import { selectActiveColor } from '../store/slices/themeSlice';
 import { selectCartCount } from '../store/slices/cartSlice';
-import { COLORS, SPACING } from '../constants/theme';
+import { COLORS } from '../constants/theme';
 
 const Tab = createBottomTabNavigator();
 
@@ -57,6 +58,8 @@ function TabIcon({ name, focused, color }) {
 import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 
 export default function MainTabs() {
+  const dispatch = useDispatch();
+  const { session } = useSelector((state) => state.auth);
   const activeColor = useSelector(selectActiveColor);
   const cartCount = useSelector(selectCartCount);
   const { showDesktopHeader } = useResponsiveLayout();
@@ -116,13 +119,28 @@ export default function MainTabs() {
           tabBarLabel: 'Orders',
         }}
         listeners={({ navigation }) => ({
-          tabPress: () => navigation.navigate('OrdersTab', { screen: 'Orders' }),
+          tabPress: (e) => {
+            if (!session) {
+              e.preventDefault();
+              dispatch(showLoginPrompt({ message: 'Sign in to view your orders.' }));
+            } else {
+              navigation.navigate('OrdersTab', { screen: 'Orders' });
+            }
+          },
         })}
       />
       <Tab.Screen
         name="ProfileTab"
         component={ProfileStack}
         options={{ tabBarLabel: 'Profile' }}
+        listeners={() => ({
+          tabPress: (e) => {
+            if (!session) {
+              e.preventDefault();
+              dispatch(showLoginPrompt({ message: 'Sign in to view your profile.' }));
+            }
+          },
+        })}
       />
     </Tab.Navigator>
   );

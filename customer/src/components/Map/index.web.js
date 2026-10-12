@@ -1,7 +1,7 @@
 import React, { useRef, useState, useMemo, useEffect } from 'react';
 import { View, StyleSheet, ActivityIndicator, Text } from 'react-native';
 import { COLORS } from '../../constants/theme';
-import { TILE_URL_TEMPLATE, TILE_ATTRIBUTION, TILE_MAX_ZOOM } from '../../constants/mapConfig';
+import { TILE_URL_TEMPLATE, TILE_ATTRIBUTION, TILE_MAX_ZOOM, MAP_KEY_MISSING } from '../../constants/mapConfig';
 
 export const Marker = () => null;
 
@@ -20,6 +20,12 @@ export const MapView = ({
   const [mapReady, setMapReady] = useState(false);
   const [mapError, setMapError] = useState(false);
   const pendingCommandsRef = useRef([]);
+
+  useEffect(() => {
+    if (MAP_KEY_MISSING) {
+      console.warn('Map API key missing');
+    }
+  }, []);
 
   const targetRegion = region || initialRegion;
 
@@ -71,7 +77,13 @@ export const MapView = ({
       L.tileLayer('${TILE_URL_TEMPLATE}', {
         maxZoom: ${TILE_MAX_ZOOM},
         attribution: '${TILE_ATTRIBUTION}'
+      }).on('tileerror', function() {
+        window.parent.postMessage(JSON.stringify({ type: 'error', message: 'Tile failed' }), '*');
       }).addTo(map);
+
+      // Fix gray map rendering issue on some devices/mounts
+      setTimeout(() => { map.invalidateSize(); }, 200);
+      window.addEventListener('resize', () => { map.invalidateSize(); });
 
       // Remove Leaflet prefix
       map.attributionControl.setPrefix(false);
@@ -182,6 +194,7 @@ export const MapView = ({
 
   useEffect(() => {
     const handleMessage = (event) => {
+      if (event.source !== iframeRef.current?.contentWindow) return;
       try {
         const data = JSON.parse(event.data);
         if (data.type === 'ready') {
@@ -269,13 +282,19 @@ export const MapView = ({
       <iframe
         ref={iframeRef}
         srcDoc={html}
-        style={{ border: 0, width: '100%', height: '100%', backgroundColor: 'transparent' }}
+        style={{
+          border: 0,
+          width: '100%',
+          height: '100%',
+          backgroundColor: 'transparent',
+          pointerEvents: (!scrollEnabled && !zoomEnabled && !onPress) ? 'none' : 'auto',
+        }}
         title="Map"
         sandbox="allow-scripts allow-same-origin"
       />
-      {mapError && (
+      {(MAP_KEY_MISSING || mapError) && (
         <View style={styles.errorOverlay}>
-          <Text style={styles.errorText}>Map could not load.</Text>
+          <Text style={styles.errorText}>{MAP_KEY_MISSING ? 'Map key missing' : 'Map could not load.'}</Text>
         </View>
       )}
     </View>

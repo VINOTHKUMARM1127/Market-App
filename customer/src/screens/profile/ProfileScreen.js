@@ -33,6 +33,7 @@ import supabase from '../../lib/supabase';
 import { clearAuth, fetchProfile } from '../../store/slices/authSlice';
 import { selectActiveColor } from '../../store/slices/themeSlice';
 import { selectWishlistIds } from '../../store/slices/wishlistSlice';
+import RequireLogin from '../../components/RequireLogin';
 import { COLORS, SPACING, RADIUS, FONTS, SHADOWS } from '../../constants/theme';
 import Animated, {
   useSharedValue,
@@ -113,11 +114,12 @@ export default function ProfileScreen({ navigation }) {
   const isVerified = profile?.verification_status === 'verified';
 
   return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={styles.scroll}
-      showsVerticalScrollIndicator={false}
-    >
+    <RequireLogin>
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
+      >
       {/* ──── Profile Header Card ──── */}
       <Animated.View
         entering={FadeIn.duration(400)}
@@ -346,6 +348,7 @@ export default function ProfileScreen({ navigation }) {
             icon={<Shield size={20} color={activeColor} />}
             label="Privacy & Security"
             subtitle="Manage your data preferences"
+            onPress={() => navigation.navigate('PrivacySecurity')}
           />
         </View>
       </Animated.View>
@@ -368,6 +371,7 @@ export default function ProfileScreen({ navigation }) {
       {/* Bottom safe spacing */}
       <View style={{ height: 32 }} />
     </ScrollView>
+    </RequireLogin>
   );
 }
 

@@ -2,48 +2,94 @@ import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import supabase from '../../lib/supabase';
 
 /**
- * Hardcoded fallback sections — matches the 4 seeded sections in 012_seed_data.sql.
- * Used for first-frame rendering before fetchSections() resolves.
- * IDs are placeholder strings (prefixed with 'fallback_') so we can detect them.
- */
-const FALLBACK_SECTIONS = [
-  { id: 'fallback_groceries',  name: 'Groceries', theme_color: '#22c55e', icon: 'shopping-basket', sort_order: 1 },
-  { id: 'fallback_meat',       name: 'Meat',      theme_color: '#ef4444', icon: 'beef',            sort_order: 2 },
-  { id: 'fallback_clothing',   name: 'Clothing',  theme_color: '#8b5cf6', icon: 'shirt',           sort_order: 3 },
-  { id: 'fallback_services',   name: 'Services',  theme_color: '#3b82f6', icon: 'wrench',          sort_order: 4 },
-];
-
-/**
- * Theme slice — reads sections from DB so that colors/icons
- * update live when admin edits ThemeSettings, with zero app code changes.
+ * Hydrates groups and sections from DB (via get_catalog_tree RPC or direct query).
+ * Groups: Groceries & Food, Fashion & Lifestyle, Electronics & Home, Services.
+ * Sections: 9 business categories attached to their groups.
  */
 export const fetchSections = createAsyncThunk(
   'theme/fetchSections',
   async () => {
-    const { data, error } = await supabase
-      .from('sections')
-      .select('id, name, theme_color, icon, sort_order')
-      .eq('is_active', true)
-      .order('sort_order');
-    if (error) throw error;
-    return data;
+    // 1. Feature Flag: check if catalog groups feature is enabled (defaults to true)
+    const isGroupsEnabled = process.env.EXPO_PUBLIC_ENABLE_CATALOG_GROUPS !== 'false';
+
+    if (isGroupsEnabled) {
+      try {
+        const { data: tree, error: rpcError } = await supabase.rpc('get_catalog_tree', {
+          p_include_inactive: false,
+        });
+
+      if (!rpcError && Array.isArray(tree) && tree.length > 0) {
+        const groups = tree.map((g) => ({
+          id: g.id,
+          name: g.name,
+          slug: g.slug,
+          icon: g.icon,
+          image_url: g.image_url,
+          sort_order: g.sort_order,
+          sections: (g.sections || []).map((s) => ({
+            ...s,
+            group_id: g.id,
+          })),
+        }));
+
+        const allSections = groups.flatMap((g) => g.sections || []);
+        return { groups, sections: allSections };
+      }
+    } catch {
+      // Fallback to table queries below
+    }
+  }
+
+    // 2. Direct tables fallback (or when feature flag is disabled)
+    const [groupRes, secRes] = await Promise.all([
+      isGroupsEnabled ? supabase.from('section_groups').select('*').eq('is_active', true).order('sort_order') : Promise.resolve({ data: [] }),
+      supabase.from('sections').select('*').eq('is_active', true).order('sort_order'),
+    ]);
+
+    if (secRes.error) throw secRes.error;
+
+    const rawGroups = groupRes.data || [];
+    const rawSections = secRes.data || [];
+
+    const groups = rawGroups.map((g) => ({
+      ...g,
+      sections: rawSections.filter((s) => s.group_id === g.id),
+    }));
+
+    return { groups, sections: rawSections };
   }
 );
 
 const themeSlice = createSlice({
   name: 'theme',
   initialState: {
-    sections: FALLBACK_SECTIONS,
-    activeSectionId: FALLBACK_SECTIONS[0].id,
-    activeColor: FALLBACK_SECTIONS[0].theme_color,
-    loading: false,
+    groups: [],
+    activeGroupId: null,
+    sections: [],
+    activeSectionId: null,
+    activeColor: '#22c55e',
+    loading: true,
   },
   reducers: {
+    setActiveGroup(state, action) {
+      const groupId = action.payload;
+      state.activeGroupId = groupId;
+      const group = state.groups.find((g) => g.id === groupId);
+      const groupSections = group?.sections || state.sections.filter((s) => s.group_id === groupId);
+      if (groupSections.length > 0) {
+        state.activeSectionId = groupSections[0].id;
+        state.activeColor = groupSections[0].theme_color || '#22c55e';
+      }
+    },
     setActiveSection(state, action) {
-      state.activeSectionId = action.payload;
-      const section = state.sections.find((s) => s.id === action.payload);
+      const sectionId = action.payload;
+      state.activeSectionId = sectionId;
+      const section = state.sections.find((s) => s.id === sectionId);
       if (section) {
-        state.activeColor = section.theme_color;
+        state.activeColor = section.theme_color || '#22c55e';
+        if (section.group_id && section.group_id !== state.activeGroupId) {
+          state.activeGroupId = section.group_id;
+        }
       }
     },
   },
@@ -54,24 +100,30 @@ const themeSlice = createSlice({
       })
       .addCase(fetchSections.fulfilled, (state, action) => {
         state.loading = false;
-        const liveData = action.payload;
-        if (liveData.length === 0) return; // safety: don't clear if DB returned nothing
+        const { groups = [], sections = [] } = action.payload || {};
+        state.groups = groups;
+        state.sections = sections;
 
-        // Find which section the user was viewing (by name, since fallback IDs differ)
-        const currentSection = state.sections.find(s => s.id === state.activeSectionId);
-        const currentName = currentSection?.name?.toLowerCase();
+        if (groups.length === 0 || sections.length === 0) return;
 
-        state.sections = liveData;
+        // Preserve current active group or default to first
+        let currentGroup = groups.find((g) => g.id === state.activeGroupId);
+        if (!currentGroup) {
+          currentGroup = groups[0];
+          state.activeGroupId = currentGroup.id;
+        }
 
-        // Try to preserve the user's active section by matching name
-        const matchByName = liveData.find(s => s.name?.toLowerCase() === currentName);
-        if (matchByName) {
-          state.activeSectionId = matchByName.id;
-          state.activeColor = matchByName.theme_color;
-        } else {
-          // Fallback to first live section
-          state.activeSectionId = liveData[0].id;
-          state.activeColor = liveData[0].theme_color;
+        // Preserve current active section or default to first section of current group
+        const groupSections = sections.filter((s) => s.group_id === state.activeGroupId);
+        let currentSection = groupSections.find((s) => s.id === state.activeSectionId);
+        if (!currentSection) {
+          currentSection = groupSections[0] || sections[0];
+          state.activeSectionId = currentSection?.id || null;
+        }
+
+        if (currentSection) {
+          state.activeColor = currentSection.theme_color || '#22c55e';
+          state.activeGroupId = currentSection.group_id || state.activeGroupId;
         }
       })
       .addCase(fetchSections.rejected, (state) => {
@@ -80,8 +132,27 @@ const themeSlice = createSlice({
   },
 });
 
-export const { setActiveSection } = themeSlice.actions;
-export const selectSections = (state) => state.theme.sections;
+export const { setActiveGroup, setActiveSection } = themeSlice.actions;
+
+export const selectGroups = (state) => state.theme.groups || [];
+export const selectActiveGroupId = (state) => state.theme.activeGroupId;
+export const selectSections = (state) => state.theme.sections || [];
 export const selectActiveSectionId = (state) => state.theme.activeSectionId;
-export const selectActiveColor = (state) => state.theme.activeColor;
+export const selectActiveColor = (state) => state.theme.activeColor || '#22c55e';
+
+export const selectActiveGroup = (state) =>
+  state.theme.groups?.find((g) => g.id === state.theme.activeGroupId) || null;
+
+export const selectActiveSection = (state) =>
+  state.theme.sections?.find((s) => s.id === state.theme.activeSectionId) || null;
+
+export const selectCurrentGroupSections = (state) =>
+  state.theme.sections?.filter((s) => s.group_id === state.theme.activeGroupId) || [];
+
+export const selectIsServiceSection = (state) => {
+  const activeSection = selectActiveSection(state);
+  const activeGroup = selectActiveGroup(state);
+  return activeSection?.item_type === 'service' || activeGroup?.slug === 'services';
+};
+
 export default themeSlice.reducer;

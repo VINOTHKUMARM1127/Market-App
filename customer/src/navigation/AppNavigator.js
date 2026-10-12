@@ -1,17 +1,23 @@
 import React, { useEffect, useState } from 'react';
 import { View, Platform } from 'react-native';
 import { NavigationContainer, DefaultTheme, useNavigationContainerRef } from '@react-navigation/native';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import * as Linking from 'expo-linking';
-import { useSelector, useDispatch } from 'react-redux';
-import { setSession, setLoading, fetchProfile, clearAuth } from '../store/slices/authSlice';
+import { useSelector, useDispatch, useStore } from 'react-redux';
+import { setSession, setLoading, fetchProfile, clearAuth, hideLoginPrompt } from '../store/slices/authSlice';
 import { fetchSections } from '../store/slices/themeSlice';
-import { fetchWishlist } from '../store/slices/wishlistSlice';
-import { fetchCart } from '../store/slices/cartSlice';
+import { fetchWishlist, toggleWishlist } from '../store/slices/wishlistSlice';
+import { fetchCart, addToCartWithSync } from '../store/slices/cartSlice';
 import supabase from '../lib/supabase';
 import { showAlert } from '../lib/alert';
-import AuthStack from './AuthStack';
 import MainTabs from './MainTabs';
 import SplashScreen from '../screens/auth/SplashScreen';
+import LoginScreen from '../screens/auth/LoginScreen';
+import OtpScreen from '../screens/auth/OtpScreen';
+import ProfileSetupScreen from '../screens/auth/ProfileSetupScreen';
+import LocationPermissionScreen from '../screens/auth/LocationPermissionScreen';
+import NotFoundScreen from '../screens/auth/NotFoundScreen';
+import LoginPromptModal from '../components/LoginPromptModal';
 import { COLORS } from '../constants/theme';
 import DesktopHeader from '../components/DesktopHeader';
 import DesktopSidebar from '../components/DesktopSidebar';
@@ -31,61 +37,67 @@ const navTheme = {
 };
 const prefix = Linking.createURL('/');
 
+const RootStack = createNativeStackNavigator();
+
 const webLinkingConfig = {
   prefixes: [prefix, 'http://localhost:8081', 'https://door2life.in'],
   config: {
     screens: {
       // Auth Routes
       Login: 'login',
-      Register: 'register',
-      OTP: 'otp',
+      Otp: 'otp',
       ProfileSetup: 'profile-setup',
       
       // Main Routes
-      HomeTab: {
+      Main: {
         path: '',
         screens: {
-          Home: '',
-          Category: 'category/:id',
-          ProductList: 'products',
-          ProductDetail: 'product/:id',
-          StoreList: 'stores',
-          StoreDetail: 'store/:storeId',
-          Search: 'search',
-          Wishlist: 'wishlist',
-          ServiceCategories: 'services',
-          ServiceRequest: 'services/request',
-        }
-      },
-      CategoriesTab: {
-        screens: {
-          AllCategories: 'categories',
-        }
-      },
-      CartTab: {
-        screens: {
-          Cart: 'cart',
-          Checkout: 'checkout',
-          Payment: 'payment/:orderId',
-          PaymentPending: 'payment-pending/:orderId',
-          OrderConfirmation: 'order-confirmation/:orderId',
-        }
-      },
-      OrdersTab: {
-        screens: {
-          Orders: 'orders',
-          OrderDetail: 'orders/:orderId',
-          OrderTracking: 'orders/:orderId/track',
-          Review: 'review/:orderId',
-        }
-      },
-      ProfileTab: {
-        screens: {
-          Profile: 'profile',
-          Addresses: 'addresses',
-          AddAddress: 'addresses/new',
-          Support: 'support',
-          Language: 'language',
+          HomeTab: {
+            path: '',
+            screens: {
+              Home: '',
+              Category: 'category/:id',
+              ProductList: 'products',
+              ProductDetail: 'product/:id',
+              StoreList: 'stores',
+              StoreDetail: 'store/:storeId',
+              Search: 'search',
+              Wishlist: 'wishlist',
+              ServiceCategories: 'services',
+              ServiceRequest: 'services/request',
+            }
+          },
+          CategoriesTab: {
+            screens: {
+              AllCategories: 'categories',
+            }
+          },
+          CartTab: {
+            screens: {
+              Cart: 'cart',
+              Checkout: 'checkout',
+              Payment: 'payment/:orderId',
+              PaymentPending: 'payment-pending/:orderId',
+              OrderConfirmation: 'order-confirmation/:orderId',
+            }
+          },
+          OrdersTab: {
+            screens: {
+              Orders: 'orders',
+              OrderDetail: 'orders/:orderId',
+              OrderTracking: 'orders/:orderId/track',
+              Review: 'review/:orderId',
+            }
+          },
+          ProfileTab: {
+            screens: {
+              Profile: 'profile',
+              Addresses: 'addresses',
+              AddAddress: 'addresses/new',
+              Support: 'support',
+              Language: 'language',
+            }
+          },
         }
       },
       NotFound: '*'
@@ -105,6 +117,7 @@ const linking = Platform.OS === 'web' ? webLinkingConfig : undefined;
 
 export default function AppNavigator() {
   const dispatch = useDispatch();
+  const store = useStore();
   const { session, profile, loading } = useSelector((state) => state.auth);
   const { showDesktopHeader, showDesktopSidebar, maxContentWidth, isWeb, isDesktop } = useResponsiveLayout();
   const navigationRef = useNavigationContainerRef();
@@ -119,7 +132,7 @@ export default function AppNavigator() {
       // Don't hide splash yet — wait for profile fetch triggered by onAuthStateChange.
       // If there's no session, we can safely hide splash now.
       if (!s) dispatch(setLoading(false));
-    });
+    }).catch(() => dispatch(setLoading(false)));
 
     // Listen for auth changes
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
@@ -128,12 +141,24 @@ export default function AppNavigator() {
         // Fetch data on sign-in, initial session, or token refresh
         if ((event === 'SIGNED_IN' || event === 'INITIAL_SESSION') && newSession?.user) {
           
-          const loadUserData = () => {
+          const loadUserData = async () => {
             if (!initialLoadDone.current || event === 'INITIAL_SESSION') {
-              dispatch(fetchProfile(newSession.user.id));
-              dispatch(fetchWishlist(newSession.user.id));
-              dispatch(fetchCart(newSession.user.id));
+              await Promise.all([
+                dispatch(fetchProfile(newSession.user.id)),
+                dispatch(fetchWishlist(newSession.user.id)),
+                dispatch(fetchCart(newSession.user.id)),
+              ]);
               initialLoadDone.current = true;
+            }
+
+            const pending = store.getState().auth.loginPrompt?.pending;
+            if (pending) {
+              if (pending.type === 'wishlist' && pending.productId) {
+                dispatch(toggleWishlist({ userId: newSession.user.id, productId: pending.productId, wasWishlisted: false }));
+              } else if (pending.type === 'cart' && pending.item) {
+                dispatch(addToCartWithSync({ userId: newSession.user.id, item: pending.item }));
+              }
+              dispatch(hideLoginPrompt());
             }
 
             if (Platform.OS === 'web' && event === 'SIGNED_IN') {
@@ -182,7 +207,13 @@ export default function AppNavigator() {
     return () => subscription.unsubscribe();
   }, [dispatch]);
 
-  if (loading) {
+  const [minDone, setMinDone] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setMinDone(true), 1500);
+    return () => clearTimeout(t);
+  }, []);
+
+  if (loading || !minDone) {
     return <SplashScreen />;
   }
 
@@ -210,22 +241,33 @@ export default function AppNavigator() {
         <View style={{ flex: 1, alignItems: 'center' }}>
           <View style={{ flex: 1, width: '100%', flexDirection: 'row', maxWidth: isDesktop ? maxContentWidth : maxContentWidth, justifyContent: 'center' }}>
             
-            {showDesktopSidebar && session && !needsProfileSetup && (
+            {showDesktopSidebar && !needsProfileSetup && (
               <DesktopSidebar navigation={navigationRef} currentCategoryId={currentCategoryId} />
             )}
 
             <View style={{ flex: 1, maxWidth: '100%' }}>
-              {!session ? (
-                <AuthStack />
-              ) : needsProfileSetup ? (
-                <AuthStack initialRoute="ProfileSetup" />
-              ) : (
-                <MainTabs />
-              )}
+              <RootStack.Navigator screenOptions={{ headerShown: false }}>
+                {session && needsProfileSetup ? (
+                  <RootStack.Screen name="ProfileSetup" component={ProfileSetupScreen} />
+                ) : (
+                  <>
+                    <RootStack.Screen name="Main" component={MainTabs} />
+                    {!session && (
+                      <RootStack.Group screenOptions={{ presentation: 'modal' }}>
+                        <RootStack.Screen name="Login" component={LoginScreen} />
+                        <RootStack.Screen name="Otp" component={OtpScreen} />
+                      </RootStack.Group>
+                    )}
+                    <RootStack.Screen name="LocationPermission" component={LocationPermissionScreen} />
+                    <RootStack.Screen name="NotFound" component={NotFoundScreen} />
+                  </>
+                )}
+              </RootStack.Navigator>
             </View>
           </View>
         </View>
       </View>
+      <LoginPromptModal navigation={navigationRef} />
     </NavigationContainer>
   );
 }

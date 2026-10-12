@@ -296,12 +296,12 @@ const styles = StyleSheet.create({
   categorySkelItem: {
     alignItems: 'center',
     gap: SPACING.xs,
-    width: 60,
+    width: 82,
   },
   categorySkelIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: RADIUS.md,
+    width: 82,
+    height: 56,
+    borderRadius: 14,
   },
   categorySkelIconRound: {
     width: 64,

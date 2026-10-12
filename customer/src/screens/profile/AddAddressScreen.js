@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, ActivityIndicator, Platform } from 'react-native';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { showAlert } from '../../lib/alert';
@@ -11,6 +11,7 @@ import { MapPin, Check, AlertTriangle } from 'lucide-react-native';
 import Animated, { useSharedValue, useAnimatedStyle, withSpring } from 'react-native-reanimated';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import MapView, { Marker } from '../../components/Map';
+import { MAP_API_KEY } from '../../constants/mapConfig';
 
 export default function AddAddressScreen({ navigation }) {
   const { profile } = useSelector((state) => state.auth);
@@ -25,6 +26,41 @@ export default function AddAddressScreen({ navigation }) {
   const [searching, setSearching] = useState(false);
   const [locationHint, setLocationHint] = useState(null);
   const [lowConfidenceWarning, setLowConfidenceWarning] = useState(false);
+  const [suggestions, setSuggestions] = useState([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const abortControllerRef = useRef(null);
+
+  useEffect(() => {
+    if (address.length < 3) {
+      setSuggestions([]);
+      setShowSuggestions(false);
+      return;
+    }
+    const handler = setTimeout(() => {
+      fetchSuggestions(address);
+    }, 400);
+    return () => clearTimeout(handler);
+  }, [address]);
+
+  const fetchSuggestions = async (query) => {
+    if (abortControllerRef.current) abortControllerRef.current.abort();
+    abortControllerRef.current = new AbortController();
+    setSearching(true);
+    try {
+      const res = await fetch(`https://api.geoapify.com/v1/geocode/autocomplete?text=${encodeURIComponent(query)}&filter=countrycode:in&apiKey=${MAP_API_KEY}`, {
+        signal: abortControllerRef.current.signal
+      });
+      const data = await res.json();
+      if (data && data.features) {
+        setSuggestions(data.features);
+        setShowSuggestions(true);
+      }
+    } catch (err) {
+      if (err.name !== 'AbortError') console.warn('Autocomplete error', err);
+    } finally {
+      setSearching(false);
+    }
+  };
 
   const btnScale = useSharedValue(1);
   const animatedBtnStyle = useAnimatedStyle(() => ({
@@ -56,25 +92,14 @@ export default function AddAddressScreen({ navigation }) {
       const location = { coords };
 
       // Reverse geocode
-      if (Platform.OS === 'web') {
-        try {
-          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${location.coords.latitude}&lon=${location.coords.longitude}`);
-          const data = await res.json();
-          if (data && data.display_name) {
-            setAddress(data.display_name);
-          }
-        } catch (e) {
-          console.warn('OSM reverse geocode failed', e);
+      try {
+        const res = await fetch(`https://api.geoapify.com/v1/geocode/reverse?lat=${location.coords.latitude}&lon=${location.coords.longitude}&apiKey=${MAP_API_KEY}`);
+        const data = await res.json();
+        if (data && data.features && data.features.length > 0) {
+          setAddress(data.features[0].properties.formatted);
         }
-      } else {
-        const [geocode] = await Location.reverseGeocodeAsync({
-          latitude: location.coords.latitude,
-          longitude: location.coords.longitude,
-        });
-        if (geocode) {
-          const parts = [geocode.name, geocode.street, geocode.city, geocode.region, geocode.postalCode].filter(Boolean);
-          setAddress(parts.join(', '));
-        }
+      } catch (e) {
+        console.warn('Reverse geocode failed', e);
       }
     } catch (err) {
       showAlert('Error', err.message);
@@ -89,27 +114,32 @@ export default function AddAddressScreen({ navigation }) {
       return;
     }
     setSearching(true);
+    setShowSuggestions(false);
     try {
-      if (Platform.OS === 'web') {
-        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(address)}`);
-        const data = await res.json();
-        if (data && data.length > 0) {
-          setLat(parseFloat(data[0].lat));
-          setLng(parseFloat(data[0].lon));
-        } else {
-          showAlert('Not Found', 'Could not find coordinates for this address on the map.');
-        }
+      const fetchGeo = async (q) => {
+        const res = await fetch(`https://api.geoapify.com/v1/geocode/search?text=${encodeURIComponent(q)}&filter=countrycode:in&apiKey=${MAP_API_KEY}`);
+        return await res.json();
+      };
+      
+      let data = await fetchGeo(address);
+      
+      if (!data?.features?.length) {
+        data = await fetchGeo(address + ', Tamil Nadu, India');
+      }
+
+      if (data?.features?.length === 1) {
+        const best = data.features[0];
+        setLat(best.geometry.coordinates[1]);
+        setLng(best.geometry.coordinates[0]);
+        setAddress(best.properties.formatted || best.properties.address_line1 || address);
+      } else if (data?.features?.length > 1) {
+        setSuggestions(data.features);
+        setShowSuggestions(true);
       } else {
-        const geocode = await Location.geocodeAsync(address);
-        if (geocode && geocode.length > 0) {
-          setLat(geocode[0].latitude);
-          setLng(geocode[0].longitude);
-        } else {
-          showAlert('Not Found', 'Could not find coordinates for this address on the map.');
-        }
+        showAlert('Not Found', 'We could not find this place automatically. Please zoom and drag the map pin to your location.');
       }
     } catch (err) {
-      showAlert('Error', 'Failed to search address on map.');
+      showAlert('Error', 'Failed to connect to search provider. You can still drop the pin manually.');
     } finally {
       setSearching(false);
     }
@@ -200,75 +230,87 @@ export default function AddAddressScreen({ navigation }) {
           )}
         </TouchableOpacity>
       </View>
-      <TextInput
-        style={[styles.input, styles.textarea]}
-        value={address}
-        onChangeText={setAddress}
-        placeholder="Enter full address"
-        placeholderTextColor={COLORS.textMuted}
-        multiline
-        accessibilityLabel="Full Address"
-      />
+      <View style={{ position: 'relative', zIndex: 10 }}>
+        <TextInput
+          style={[styles.input, styles.textarea]}
+          value={address}
+          onChangeText={setAddress}
+          placeholder="Enter full address"
+          placeholderTextColor={COLORS.textMuted}
+          multiline
+          accessibilityLabel="Full Address"
+        />
+        {showSuggestions && (
+          <View style={styles.suggestionsContainer}>
+            {searching && suggestions.length === 0 ? (
+              <ActivityIndicator style={{ margin: SPACING.md }} color={activeColor} />
+            ) : suggestions.length > 0 ? (
+              suggestions.map((item, idx) => (
+                <TouchableOpacity
+                  key={idx}
+                  style={styles.suggestionItem}
+                  onPress={() => {
+                    setAddress(item.properties.formatted || item.properties.address_line1 || address);
+                    setLat(item.geometry.coordinates[1]);
+                    setLng(item.geometry.coordinates[0]);
+                    setShowSuggestions(false);
+                  }}
+                >
+                  <MapPin size={14} color={COLORS.textSecondary} style={{ marginRight: SPACING.sm }} />
+                  <Text style={styles.suggestionText}>{item.properties.formatted}</Text>
+                </TouchableOpacity>
+              ))
+            ) : (
+              <Text style={styles.noResultsText}>No results found</Text>
+            )}
+          </View>
+        )}
+      </View>
 
       {/* Map Preview */}
-      {lat && lng ? (
-        <View style={styles.mapContainer}>
-          <MapView
-            style={styles.mapPreview}
-            region={{
-              latitude: lat,
-              longitude: lng,
-              latitudeDelta: 0.005,
-              longitudeDelta: 0.005,
-            }}
-            onPress={async (e) => {
-              if (e.nativeEvent.coordinate) {
-                const newLat = e.nativeEvent.coordinate.latitude;
-                const newLng = e.nativeEvent.coordinate.longitude;
-                setLat(newLat);
-                setLng(newLng);
-                // Reverse geocode when map is tapped
-                try {
-                  if (Platform.OS === 'web') {
-                    const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${newLat}&lon=${newLng}`);
-                    const data = await res.json();
-                    if (data && data.display_name) {
-                      setAddress(data.display_name);
-                    }
-                  } else {
-                    const [geocode] = await Location.reverseGeocodeAsync({ latitude: newLat, longitude: newLng });
-                    if (geocode) {
-                      const parts = [geocode.name, geocode.street, geocode.city, geocode.region, geocode.postalCode].filter(Boolean);
-                      setAddress(parts.join(', '));
-                    }
-                  }
-                } catch (err) {
-                  console.warn('Reverse geocode failed', err);
+      <View style={styles.mapContainer}>
+        <MapView
+          style={styles.mapPreview}
+          region={{
+            latitude: lat || 11.3323,
+            longitude: lng || 77.1264,
+            latitudeDelta: 0.005,
+            longitudeDelta: 0.005,
+          }}
+          onPress={async (e) => {
+            if (e.nativeEvent.coordinate) {
+              const newLat = e.nativeEvent.coordinate.latitude;
+              const newLng = e.nativeEvent.coordinate.longitude;
+              setLat(newLat);
+              setLng(newLng);
+              // Reverse geocode when map is tapped
+              try {
+                const res = await fetch(`https://api.geoapify.com/v1/geocode/reverse?lat=${newLat}&lon=${newLng}&apiKey=${MAP_API_KEY}`);
+                const data = await res.json();
+                if (data && data.features && data.features.length > 0) {
+                  setAddress(data.features[0].properties.formatted);
                 }
+              } catch (err) {
+                console.warn('Reverse geocode failed', err);
               }
-            }}
-          >
-            <Marker coordinate={{ latitude: lat, longitude: lng }} />
-          </MapView>
-          <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: SPACING.sm }}>
-            <MapPin size={14} color={COLORS.textMuted} style={{ marginRight: 4 }} />
-            <Text style={styles.coords}>{lat.toFixed(4)}, {lng.toFixed(4)} (Tap map to move pin)</Text>
-          </View>
-          {lowConfidenceWarning && (
-            <View style={styles.warningBox}>
-              <AlertTriangle size={16} color={COLORS.warning} />
-              <Text style={styles.warningText}>This location may not be precise — drag the pin to your exact spot</Text>
-            </View>
-          )}
-        </View>
-      ) : (
-        <View style={styles.emptyMapPlaceholder}>
-          <MapPin size={32} color={COLORS.border} style={{ marginBottom: SPACING.sm }} />
-          <Text style={{ ...FONTS.medium, color: COLORS.textMuted, fontSize: 13, textAlign: 'center' }}>
-            Use 'Current Location' to drop a pin on the map.
+            }
+          }}
+        >
+          {lat && lng && <Marker coordinate={{ latitude: lat, longitude: lng }} />}
+        </MapView>
+        <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: SPACING.sm }}>
+          <MapPin size={14} color={COLORS.textMuted} style={{ marginRight: 4 }} />
+          <Text style={styles.coords}>
+            {lat ? `${lat.toFixed(4)}, ${lng.toFixed(4)}` : 'No pin set'} (Tap map to {lat ? 'move pin' : 'drop pin'})
           </Text>
         </View>
-      )}
+        {lowConfidenceWarning && (
+          <View style={styles.warningBox}>
+            <AlertTriangle size={16} color={COLORS.warning} />
+            <Text style={styles.warningText}>This location may not be precise — drag the pin to your exact spot</Text>
+          </View>
+        )}
+      </View>
 
       {/* Default toggle */}
       <TouchableOpacity style={styles.defaultRow} onPress={() => setIsDefault(!isDefault)}>
@@ -315,9 +357,12 @@ const styles = StyleSheet.create({
   disabled: { opacity: 0.6 },
   mapContainer: { marginTop: SPACING.lg, marginBottom: SPACING.sm },
   mapPreview: { height: 180, width: '100%', borderRadius: RADIUS.md, borderWidth: 1, borderColor: COLORS.borderLight, overflow: 'hidden' },
-  emptyMapPlaceholder: { height: 180, width: '100%', borderRadius: RADIUS.md, backgroundColor: COLORS.surfaceLight, borderWidth: 1, borderColor: COLORS.border, borderStyle: 'dashed', marginTop: SPACING.lg, justifyContent: 'center', alignItems: 'center', padding: SPACING.lg },
   warningBox: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, backgroundColor: COLORS.warning + '15', padding: SPACING.sm, borderRadius: RADIUS.sm, marginTop: SPACING.sm, borderWidth: 1, borderColor: COLORS.warning + '30' },
   warningText: { ...FONTS.medium, fontSize: 12, color: '#9a6300', flex: 1 },
+  suggestionsContainer: { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: RADIUS.md, marginTop: 4, maxHeight: 200, overflow: 'hidden' },
+  suggestionItem: { flexDirection: 'row', alignItems: 'center', padding: SPACING.md, borderBottomWidth: 1, borderBottomColor: COLORS.borderLight },
+  suggestionText: { ...FONTS.medium, fontSize: 13, color: COLORS.textPrimary, flex: 1 },
+  noResultsText: { ...FONTS.medium, fontSize: 13, color: COLORS.textMuted, padding: SPACING.md, textAlign: 'center' },
   
   /* Desktop Layout Styles */
   desktopScroll: {

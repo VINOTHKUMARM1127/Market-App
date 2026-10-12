@@ -52,10 +52,22 @@ export default function DesktopHeader({ currentRouteName = 'HomeTab', navigation
   
   // Navigate function matching the logic of bottom tabs
   function handleNav(tabName, screenName) {
-    if (navigation?.isReady?.() || navigation) {
-      navigation.navigate(tabName, screenName ? { screen: screenName } : undefined);
+    const nav = navigation?.current || navigation;
+    if (nav?.isReady?.() || nav) {
+      nav.navigate('Main', {
+        screen: tabName,
+        params: screenName ? { screen: screenName } : undefined,
+      });
     }
   }
+
+  const handleSignIn = () => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.sessionStorage) {
+      sessionStorage.setItem('door2life_redirect', window.location.pathname);
+    }
+    const nav = navigation?.current || navigation;
+    nav?.navigate('Login');
+  };
 
   return (
     <View style={styles.header}>
@@ -66,49 +78,47 @@ export default function DesktopHeader({ currentRouteName = 'HomeTab', navigation
         </TouchableOpacity>
 
         {/* Desktop Search */}
-        {session && (
-          <TouchableOpacity 
-            style={styles.searchBar} 
-            onPress={() => navigation.navigate('HomeTab', { screen: 'Search' })}
-            activeOpacity={0.8}
-          >
-            <Search size={20} color={COLORS.textMuted} />
-            <Text style={styles.searchText}>Search for products...</Text>
-          </TouchableOpacity>
-        )}
+        <TouchableOpacity 
+          style={styles.searchBar} 
+          onPress={() => handleNav('HomeTab', 'Search')}
+          activeOpacity={0.8}
+        >
+          <Search size={20} color={COLORS.textMuted} />
+          <Text style={styles.searchText}>Search for products...</Text>
+        </TouchableOpacity>
 
         {/* Navigation Links */}
-        {session ? (
-          <View style={styles.navLinks}>
-            {NAV_ITEMS.map((item) => (
-              <NavItem
-                key={item.name}
-                label={item.label}
-                icon={item.icon}
-                isActive={currentRouteName === item.name}
-                activeColor={activeColor}
-                onPress={() => handleNav(item.name, item.screen)}
-              />
-            ))}
-
+        <View style={styles.navLinks}>
+          {NAV_ITEMS.map((item) => (
             <NavItem
-              label="Cart"
-              icon={ShoppingCart}
-              isActive={currentRouteName === 'CartTab'}
+              key={item.name}
+              label={item.label}
+              icon={item.icon}
+              isActive={currentRouteName === item.name}
               activeColor={activeColor}
-              badgeCount={cartCount}
-              onPress={() => handleNav('CartTab', 'Cart')}
+              onPress={() => handleNav(item.name, item.screen)}
             />
+          ))}
 
-            <NavItem
-              label="Wishlist"
-              icon={Heart}
-              isActive={currentRouteName === 'Wishlist'}
-              activeColor={activeColor}
-              badgeCount={wishlistCount}
-              onPress={() => handleNav('HomeTab', 'Wishlist')}
-            />
+          <NavItem
+            label="Cart"
+            icon={ShoppingCart}
+            isActive={currentRouteName === 'CartTab'}
+            activeColor={activeColor}
+            badgeCount={cartCount}
+            onPress={() => handleNav('CartTab', 'Cart')}
+          />
 
+          <NavItem
+            label="Wishlist"
+            icon={Heart}
+            isActive={currentRouteName === 'Wishlist'}
+            activeColor={activeColor}
+            badgeCount={wishlistCount}
+            onPress={() => handleNav('HomeTab', 'Wishlist')}
+          />
+
+          {session ? (
             <NavItem
               label="Profile"
               icon={User}
@@ -116,13 +126,16 @@ export default function DesktopHeader({ currentRouteName = 'HomeTab', navigation
               activeColor={activeColor}
               onPress={() => handleNav('ProfileTab', 'Profile')}
             />
-          </View>
-        ) : (
-          <View style={styles.navLinks}>
-             {/* If not logged in, we only have AuthStack */}
-             <Text style={styles.navLabel}>Welcome to Door2Life</Text>
-          </View>
-        )}
+          ) : (
+            <TouchableOpacity
+              style={[styles.signInBtn, { backgroundColor: activeColor }]}
+              onPress={handleSignIn}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.signInBtnText}>Sign In</Text>
+            </TouchableOpacity>
+          )}
+        </View>
       </View>
     </View>
   );
@@ -214,5 +227,22 @@ const styles = StyleSheet.create({
     color: COLORS.surface,
     fontSize: 10,
     fontWeight: 'bold',
+  },
+  signInBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: RADIUS.md,
+    justifyContent: 'center',
+    alignItems: 'center',
+    ...Platform.select({
+      web: {
+        cursor: 'pointer',
+      }
+    }),
+  },
+  signInBtnText: {
+    ...FONTS.semibold,
+    color: COLORS.white,
+    fontSize: 14,
   },
 });

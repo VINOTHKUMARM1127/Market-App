@@ -1,29 +1,45 @@
 import React from 'react';
-import { TouchableOpacity, Text, View, StyleSheet, Dimensions } from 'react-native';
+import { TouchableOpacity, Text, View, StyleSheet } from 'react-native';
 import ImageWithFallback from './ImageWithFallback';
+import { getSectionIcon } from '../lib/sectionIcons';
+import { LayoutGrid } from 'lucide-react-native';
 import { COLORS, SPACING, RADIUS, FONTS } from '../constants/theme';
 import { thumbnailUrl } from '../lib/imageUtils';
 
-export default function SubcategoryTile({ category, onPress, themeColor }) {
+export default function SubcategoryTile({ category, onPress, themeColor, isAllTile = false, sectionIcon = null }) {
   return (
     <TouchableOpacity 
-      style={styles.container} 
+      style={[styles.container, isAllTile && { borderColor: (themeColor || COLORS.brand) + '40', backgroundColor: (themeColor || COLORS.brand) + '08' }]} 
       activeOpacity={0.7}
       onPress={() => onPress(category)}
     >
       <View style={styles.imageContainer}>
-        {category.image_url ? (
+        {isAllTile ? (
+          <View style={[styles.avatarFallback, { backgroundColor: (themeColor || COLORS.brand) + '20' }]}>
+            <LayoutGrid size={26} color={themeColor || COLORS.brand} />
+          </View>
+        ) : category.image_url ? (
           <ImageWithFallback uri={thumbnailUrl(category.image_url, 150, 80)} style={styles.image} />
+        ) : sectionIcon ? (
+          <View style={[styles.avatarFallback, { backgroundColor: (themeColor || COLORS.brand) + '15' }]}>
+            {getSectionIcon(sectionIcon, { size: 26, color: themeColor || COLORS.brand })}
+          </View>
         ) : (
-          <View style={[styles.avatarFallback, { backgroundColor: themeColor + '20' }]}>
-            <Text style={[styles.avatarText, { color: themeColor }]}>
-              {category.name.charAt(0)}
+          <View style={[styles.avatarFallback, { backgroundColor: (themeColor || COLORS.brand) + '20' }]}>
+            <Text style={[styles.avatarText, { color: themeColor || COLORS.brand }]}>
+              {category.name?.charAt(0) || '•'}
             </Text>
           </View>
         )}
       </View>
-      <Text style={styles.name} numberOfLines={2}>
-        {category.name}
+      <Text
+        style={[
+          styles.name,
+          isAllTile && { ...FONTS.bold, color: themeColor || COLORS.brand },
+        ]}
+        numberOfLines={2}
+      >
+        {isAllTile ? `All ${category.name}` : category.name}
       </Text>
     </TouchableOpacity>
   );

@@ -8,6 +8,7 @@ export default function SortFilterBar({ sortBy, onSortChange, themeColor }) {
 
   const getSortLabel = () => {
     switch (sortBy) {
+      case 'popular': return 'Popular';
       case 'price_asc': return 'Price: Low to High';
       case 'price_desc': return 'Price: High to Low';
       case 'newest': return 'Newest';
@@ -42,7 +43,7 @@ export default function SortFilterBar({ sortBy, onSortChange, themeColor }) {
                 <X size={24} color={COLORS.textPrimary} />
               </TouchableOpacity>
             </View>
-            {['relevance', 'price_asc', 'price_desc', 'newest'].map((sortKey) => (
+            {['relevance', 'popular', 'price_asc', 'price_desc', 'newest'].map((sortKey) => (
               <TouchableOpacity 
                 key={sortKey} 
                 style={styles.sortOption} 
@@ -53,6 +54,7 @@ export default function SortFilterBar({ sortBy, onSortChange, themeColor }) {
                   sortBy === sortKey && { color: themeColor, fontWeight: 'bold' }
                 ]}>
                   {sortKey === 'relevance' && 'Relevance'}
+                  {sortKey === 'popular' && 'Popular'}
                   {sortKey === 'price_asc' && 'Price: Low to High'}
                   {sortKey === 'price_desc' && 'Price: High to Low'}
                   {sortKey === 'newest' && 'Newest'}

@@ -23,6 +23,7 @@ const authSlice = createSlice({
     profile: null,    // public.users row
     loading: true,
     error: null,
+    loginPrompt: { visible: false, message: '', pending: null },
   },
   reducers: {
     setSession(state, action) {
@@ -34,6 +35,16 @@ const authSlice = createSlice({
     },
     setLoading(state, action) {
       state.loading = action.payload;
+    },
+    showLoginPrompt(state, action) {
+      state.loginPrompt = {
+        visible: true,
+        message: action.payload?.message || '',
+        pending: action.payload?.pending ?? null,
+      };
+    },
+    hideLoginPrompt(state) {
+      state.loginPrompt = { visible: false, message: '', pending: null };
     },
     clearAuth(state) {
       state.session = null;
@@ -56,5 +67,5 @@ const authSlice = createSlice({
   },
 });
 
-export const { setSession, setProfile, setLoading, clearAuth } = authSlice.actions;
+export const { setSession, setProfile, setLoading, clearAuth, showLoginPrompt, hideLoginPrompt } = authSlice.actions;
 export default authSlice.reducer;

@@ -2,13 +2,15 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, FlatList, StyleSheet, ActivityIndicator } from 'react-native';
 import { useSelector } from 'react-redux';
 import supabase from '../../lib/supabase';
-import { selectActiveColor } from '../../store/slices/themeSlice';
+import { selectActiveColor, selectActiveSectionId } from '../../store/slices/themeSlice';
 import StoreCard from '../../components/StoreCard';
 import { COLORS, SPACING, FONTS } from '../../constants/theme';
 
 export default function StoreListScreen({ route, navigation }) {
-  const { sectionId } = route.params;
+  const { sectionId: paramSectionId } = route.params || {};
   const activeColor = useSelector(selectActiveColor);
+  const activeSectionId = useSelector(selectActiveSectionId);
+  const sectionId = paramSectionId || activeSectionId;
   const [stores, setStores] = useState([]);
   const [loading, setLoading] = useState(true);
 

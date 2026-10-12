@@ -1,8 +1,8 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { View, Text, FlatList, StyleSheet, ActivityIndicator, TouchableOpacity } from 'react-native';
+import { View, Text, FlatList, StyleSheet, ActivityIndicator, TouchableOpacity, Platform } from 'react-native';
 import { useSelector } from 'react-redux';
 import supabase from '../../lib/supabase';
-import { selectActiveSectionId, selectActiveColor } from '../../store/slices/themeSlice';
+import { selectActiveSectionId, selectActiveColor, selectActiveSection } from '../../store/slices/themeSlice';
 import { selectActiveStore } from '../../store/slices/storeContextSlice';
 import { fetchCatalogProducts } from '../../lib/productHelpers';
 import SectionSwitcher from '../../components/SectionSwitcher';
@@ -14,6 +14,7 @@ import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 
 export default function AllCategoriesScreen({ route, navigation }) {
   const activeSectionId = useSelector(selectActiveSectionId);
+  const activeSection = useSelector(selectActiveSection);
   const activeColor = useSelector(selectActiveColor);
   const activeStore = useSelector(selectActiveStore);
   const { showDesktopHeader, showDesktopSidebar, numColumns, actualContainerWidth, desktopCardWidth, isWeb, isDesktop, isTablet } = useResponsiveLayout();
@@ -28,7 +29,9 @@ export default function AllCategoriesScreen({ route, navigation }) {
   const [selectedCategoryId, setSelectedCategoryId] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  const leftSidebarWidth = showDesktopSidebar ? 0 : 85;
+  // Explicit responsive sidebar widths: Web: 240px; Mobile: 85px
+  const sidebarWidth = (isWeb && (isDesktop || isTablet)) ? 240 : 85;
+  const leftSidebarWidth = showDesktopSidebar ? 0 : sidebarWidth;
   const contentWidth = actualContainerWidth - leftSidebarWidth;
   const CARD_WIDTH = (isWeb && (isDesktop || isTablet)) ? desktopCardWidth : (contentWidth - SPACING.sm * 2 - SPACING.md * (numColumns - 1)) / numColumns;
   const [loadingRight, setLoadingRight] = useState(false);
@@ -55,6 +58,15 @@ export default function AllCategoriesScreen({ route, navigation }) {
       fetchRightContent(selectedCategoryId);
     }
   }, [selectedCategoryId]);
+
+  useEffect(() => {
+    if (preselectCategoryId && topCategories.length > 0) {
+      const match = topCategories.find((c) => c.id === preselectCategoryId);
+      if (match && match.id !== selectedCategoryId) {
+        setSelectedCategoryId(match.id);
+      }
+    }
+  }, [preselectCategoryId, topCategories]);
 
   async function fetchTopCategories() {
     const currentRequestId = ++requestIdRef.current;
@@ -125,7 +137,8 @@ export default function AllCategoriesScreen({ route, navigation }) {
         });
         if (currentRequestId !== requestIdRef.current) return;
         setDirectProducts(prods || []);
-      } catch (err) {
+      } catch (_err) {
+        console.error('Load products error:', _err);
         if (currentRequestId !== requestIdRef.current) return;
         setError('Failed to load products. Please try again.');
       }
@@ -133,7 +146,18 @@ export default function AllCategoriesScreen({ route, navigation }) {
     setLoadingRight(false);
   }
 
+  const selectedCategory = topCategories.find((c) => c.id === selectedCategoryId);
+
   const handleSubcategoryPress = (subcategory) => {
+    if (subcategory.isAllTile) {
+      navigation.navigate('ProductList', {
+        title: `All ${selectedCategory?.name || 'Products'}`,
+        source: 'category',
+        categoryId: selectedCategory?.id,
+        sectionId: activeSectionId,
+      });
+      return;
+    }
     navigation.navigate('ProductList', {
       title: subcategory.name,
       source: 'category',
@@ -141,6 +165,19 @@ export default function AllCategoriesScreen({ route, navigation }) {
       sectionId: activeSectionId,
     });
   };
+
+  const rightPaneItems = React.useMemo(() => {
+    if (!subCategories || subCategories.length === 0) return [];
+    if (!selectedCategory) return subCategories;
+    return [
+      {
+        id: `__all__${selectedCategory.id}`,
+        name: selectedCategory.name,
+        isAllTile: true,
+      },
+      ...subCategories,
+    ];
+  }, [subCategories, selectedCategory]);
 
   if (loading || dataSectionId !== activeSectionId) {
     return <View style={styles.center}><ActivityIndicator size="large" color={activeColor} /></View>;
@@ -199,7 +236,7 @@ export default function AllCategoriesScreen({ route, navigation }) {
             <View style={styles.center}><ActivityIndicator size="large" color={activeColor} /></View>
           ) : subCategories.length > 0 ? (
             <FlatList
-              data={subCategories}
+              data={rightPaneItems}
               keyExtractor={(item) => item.id}
               initialNumToRender={10}
               maxToRenderPerBatch={8}
@@ -213,6 +250,8 @@ export default function AllCategoriesScreen({ route, navigation }) {
                 <View style={[styles.gridItem, { width: CARD_WIDTH }]}>
                   <SubcategoryTile 
                     category={item} 
+                    isAllTile={item.isAllTile}
+                    sectionIcon={activeSection?.icon}
                     onPress={handleSubcategoryPress} 
                     themeColor={activeColor}
                   />
@@ -280,10 +319,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
   },
   sidebar: {
-    width: '28%',
     backgroundColor: COLORS.surface,
     borderRightWidth: 1,
     borderRightColor: COLORS.borderLight,
+    ...(Platform.OS === 'web' ? { width: 240 } : { width: 85 }),
   },
   mainContent: {
     flex: 1,

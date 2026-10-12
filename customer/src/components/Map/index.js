@@ -72,7 +72,13 @@ export const MapView = ({
       L.tileLayer('${TILE_URL_TEMPLATE}', {
         maxZoom: ${TILE_MAX_ZOOM},
         attribution: '${TILE_ATTRIBUTION}'
+      }).on('tileerror', function() {
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: 'Tile failed' }));
       }).addTo(map);
+
+      // Fix gray map rendering issue on some devices/mounts
+      setTimeout(() => { map.invalidateSize(); }, 200);
+      window.addEventListener('resize', () => { map.invalidateSize(); });
 
       // Remove Leaflet prefix
       map.attributionControl.setPrefix(false);
@@ -275,7 +281,7 @@ export const MapView = ({
         showsVerticalScrollIndicator={false}
         onShouldStartLoadWithRequest={(request) => {
           // Block external navigation
-          return request.url === 'about:blank' || request.url.startsWith('https://YOUR-DOMAIN') || request.url === MAP_REFERER_URL;
+          return request.url === 'about:blank' || request.url.startsWith(MAP_REFERER_URL);
         }}
         onError={() => setMapError(true)}
         onHttpError={() => setMapError(true)}

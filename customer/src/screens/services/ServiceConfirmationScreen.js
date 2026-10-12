@@ -1,12 +1,13 @@
 import React, { useEffect, useRef } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import { useSelector } from 'react-redux';
 import { selectActiveColor } from '../../store/slices/themeSlice';
 import LottieView from 'lottie-react-native';
+import { CheckCircle } from 'lucide-react-native';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
 export default function ServiceConfirmationScreen({ route, navigation }) {
-  const { requestId, serviceName } = route.params;
+  const { requestId = '', serviceName = 'Service' } = route.params || {};
   const activeColor = useSelector(selectActiveColor);
   const animation = useRef(null);
 
@@ -18,18 +19,22 @@ export default function ServiceConfirmationScreen({ route, navigation }) {
 
   return (
     <View style={styles.container}>
-      <LottieView
-        ref={animation}
-        source={require('../../../assets/lottie/success-check.json')}
-        autoPlay
-        loop={false}
-        style={styles.lottie}
-      />
+      {Platform.OS === 'web' ? (
+        <CheckCircle size={100} color={COLORS.success || '#10b981'} style={{ marginBottom: SPACING.xl }} />
+      ) : (
+        <LottieView
+          ref={animation}
+          source={require('../../../assets/lottie/success-check.json')}
+          autoPlay
+          loop={false}
+          style={styles.lottie}
+        />
+      )}
       <Text style={styles.title}>Request Submitted!</Text>
       <Text style={styles.subtitle}>We'll connect you with a {serviceName} provider shortly.</Text>
       <View style={styles.idBox}>
         <Text style={styles.idLabel}>Request ID</Text>
-        <Text style={styles.idValue}>{requestId.slice(0, 8).toUpperCase()}</Text>
+        <Text style={styles.idValue}>{requestId ? requestId.slice(0, 8).toUpperCase() : 'CONFIRMED'}</Text>
       </View>
       <TouchableOpacity
         style={[styles.button, { backgroundColor: activeColor }]}

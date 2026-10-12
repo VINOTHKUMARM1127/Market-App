@@ -22,40 +22,57 @@ export const fetchCart = createAsyncThunk(
     try {
       const { data, error } = await supabase
         .from('cart_items')
-        .select('*, product:products(name, images)')
+        .select('*, product:products(name, images, section_id)')
         .eq('customer_id', userId);
 
       if (error) throw error;
 
       if (!data || data.length === 0) {
-        return { items: [], storeId: null, storeName: null, sectionId: null };
+        return { items: [], storeId: null, storeName: null, sectionId: null, groupId: null, groupName: null };
       }
 
-      // Map DB data to Redux state format
-      const items = data.map((row) => ({
-        id: getItemId({
-          productId: row.product_id,
-          variantId: row.variant_id,
-          storeId: row.store_id
-        }),
-        productId: row.product_id,
-        productName: row.product?.name || 'Unknown Product',
-        quantity: Number(row.quantity),
-        unitPrice: Number(row.unit_price),
-        images: row.product?.images || [],
-        unit: row.unit || '',
-        storeId: row.store_id,
-        storeName: row.store_name,
-        sectionId: row.section_id,
-        variantId: row.variant_id,
-      }));
+      // Fetch sections with group info to map accurately
+      const { data: sectionRows } = await supabase
+        .from('sections')
+        .select('id, name, group_id, group:section_groups(id, name)');
 
-      // Assume all items in a valid cart have the same storeId/sectionId
+      const secMap = new Map();
+      (sectionRows || []).forEach((s) => secMap.set(s.id, s));
+
+      // Map DB data to Redux state format
+      const items = data.map((row) => {
+        const effSecId = row.section_id || row.product?.section_id;
+        const secInfo = secMap.get(effSecId);
+        return {
+          id: getItemId({
+            productId: row.product_id,
+            variantId: row.variant_id,
+            storeId: row.store_id,
+          }),
+          productId: row.product_id,
+          productName: row.product?.name || 'Unknown Product',
+          quantity: Number(row.quantity),
+          unitPrice: Number(row.unit_price),
+          images: row.product?.images || [],
+          unit: row.unit || '',
+          storeId: row.store_id,
+          storeName: row.store_name,
+          sectionId: effSecId,
+          groupId: secInfo?.group_id || null,
+          groupName: secInfo?.group?.name || null,
+          variantId: row.variant_id,
+        };
+      });
+
+      const firstSecInfo = items[0]?.sectionId ? secMap.get(items[0].sectionId) : null;
+
       return {
         items,
-        storeId: items[0].storeId,
-        storeName: items[0].storeName,
-        sectionId: items[0].sectionId,
+        storeId: items[0]?.storeId || null,
+        storeName: items[0]?.storeName || null,
+        sectionId: items[0]?.sectionId || null,
+        groupId: firstSecInfo?.group_id || null,
+        groupName: firstSecInfo?.group?.name || null,
       };
     } catch (err) {
       return rejectWithValue(err.message);
@@ -66,10 +83,24 @@ export const fetchCart = createAsyncThunk(
 export const addToCartWithSync = createAsyncThunk(
   'cart/addToCartWithSync',
   async ({ userId, item }, { dispatch, getState, rejectWithValue }) => {
+    // Services cannot enter the cart
+    if (item.itemType === 'service') {
+      return rejectWithValue('Service items cannot be added to cart');
+    }
+
     // If store switched, clear old store's items from DB
     const prevStoreId = getState().cart.storeId;
     const newStoreId = item.storeId || null;
     if (prevStoreId !== newStoreId && getState().cart.items.length > 0) {
+      if (userId) {
+        await supabase.from('cart_items').delete().eq('customer_id', userId);
+      }
+    }
+
+    // If catalog group switched, clear old group items from DB
+    const prevGroupId = getState().cart.groupId;
+    const newGroupId = item.groupId || null;
+    if (prevGroupId && newGroupId && prevGroupId !== newGroupId && getState().cart.items.length > 0) {
       if (userId) {
         await supabase.from('cart_items').delete().eq('customer_id', userId);
       }
@@ -81,28 +112,27 @@ export const addToCartWithSync = createAsyncThunk(
     if (!userId) return; // Allow anonymous cart if no user, though persistence won't happen
 
     const state = getState();
-    // Get the exact item state after it was added to redux
-    const currentItem = state.cart.items.find(i => i.id === getItemId(item));
-    
-    // Check if we need to clear other store items in DB because of Path A/B switch
-    // If the cart was cleared by addToCart (because storeId changed), we should clear the DB too.
-    // For simplicity, we just UPSERT the new item. A more robust implementation would clear old DB cart.
-    
+    const currentItem = state.cart.items.find((i) => i.id === getItemId(item));
+    if (!currentItem) return;
+
     try {
       await enqueueCartSync(currentItem.id, async () => {
         const { error } = await supabase
           .from('cart_items')
-          .upsert({
-            customer_id: userId,
-            product_id: item.productId,
-            variant_id: item.variantId || null,
-            store_id: item.storeId || null,
-            store_name: item.storeName || null,
-            section_id: item.sectionId || null,
-            quantity: currentItem.quantity,
-            unit_price: item.unitPrice,
-            unit: item.unit || '',
-          }, { onConflict: 'customer_id,product_id,variant_id,store_id' });
+          .upsert(
+            {
+              customer_id: userId,
+              product_id: item.productId,
+              variant_id: item.variantId || null,
+              store_id: item.storeId || null,
+              store_name: item.storeName || null,
+              section_id: item.sectionId || null,
+              quantity: currentItem.quantity,
+              unit_price: item.unitPrice,
+              unit: item.unit || '',
+            },
+            { onConflict: 'customer_id,product_id,variant_id,store_id' }
+          );
 
         if (error) throw error;
       });
@@ -118,7 +148,7 @@ export const updateQuantityWithSync = createAsyncThunk(
   'cart/updateQuantityWithSync',
   async ({ userId, id, quantity }, { dispatch, getState, rejectWithValue }) => {
     const state = getState();
-    const item = state.cart.items.find(i => i.id === id);
+    const item = state.cart.items.find((i) => i.id === id);
     if (!item) return;
 
     // Optimistic UI update
@@ -145,7 +175,7 @@ export const updateQuantityWithSync = createAsyncThunk(
           else query = query.is('variant_id', null);
           if (item.storeId) query = query.eq('store_id', item.storeId);
           else query = query.is('store_id', null);
-          
+
           const { error } = await query;
           if (error) throw error;
         }
@@ -160,9 +190,9 @@ export const updateQuantityWithSync = createAsyncThunk(
 
 export const adjustQuantityWithSync = createAsyncThunk(
   'cart/adjustQuantityWithSync',
-  async ({ userId, id, delta }, { dispatch, getState, rejectWithValue }) => {
+  async ({ userId, id, delta }, { dispatch, getState }) => {
     const state = getState();
-    const item = state.cart.items.find(i => i.id === id);
+    const item = state.cart.items.find((i) => i.id === id);
     if (!item) return;
     const newQuantity = item.quantity + delta;
     return dispatch(updateQuantityWithSync({ userId, id, quantity: newQuantity }));
@@ -173,7 +203,7 @@ export const removeFromCartWithSync = createAsyncThunk(
   'cart/removeFromCartWithSync',
   async ({ userId, itemId }, { dispatch, getState, rejectWithValue }) => {
     const state = getState();
-    const item = state.cart.items.find(i => i.id === itemId);
+    const item = state.cart.items.find((i) => i.id === itemId);
     if (!item) return;
 
     dispatch(removeFromCart(itemId));
@@ -207,6 +237,8 @@ export const clearCartWithSync = createAsyncThunk(
     const prevStoreId = state.cart.storeId;
     const prevStoreName = state.cart.storeName;
     const prevSectionId = state.cart.sectionId;
+    const prevGroupId = state.cart.groupId;
+    const prevGroupName = state.cart.groupName;
 
     dispatch(clearCart());
     if (!userId) return;
@@ -216,12 +248,20 @@ export const clearCartWithSync = createAsyncThunk(
         if (error) throw error;
       });
     } catch (err) {
-      dispatch(setCart({ items: prevItems, storeId: prevStoreId, storeName: prevStoreName, sectionId: prevSectionId }));
+      dispatch(
+        setCart({
+          items: prevItems,
+          storeId: prevStoreId,
+          storeName: prevStoreName,
+          sectionId: prevSectionId,
+          groupId: prevGroupId,
+          groupName: prevGroupName,
+        })
+      );
       return rejectWithValue(err.message);
     }
   }
 );
-
 
 export const syncCartPrices = createAsyncThunk(
   'cart/syncCartPrices',
@@ -231,49 +271,54 @@ export const syncCartPrices = createAsyncThunk(
     if (items.length === 0) return { changes: false };
 
     try {
-      const storeContext = { 
-        id: state.cart.storeId, 
-        isAdminStore: !state.cart.storeId 
+      const storeContext = {
+        id: state.cart.storeId,
+        isAdminStore: !state.cart.storeId,
       };
-      
-      const productIds = [...new Set(items.map(i => i.productId))];
-      
-      const prods = await fetchCatalogProducts({
+
+      const productIds = [...new Set(items.map((i) => i.productId))];
+
+      const catalogProducts = await fetchCatalogProducts({
         storeContext,
-        productIds
+        productIds,
       });
 
-      let changes = false;
-      const updates = [];
-      
-      items.forEach(item => {
-        const prod = prods.find(p => p.id === item.productId);
-        if (!prod) return;
-         
-        let newPrice = item.unitPrice;
-        if (storeContext.isAdminStore) {
-          const variant = prod.variants?.find(v => v.id === item.variantId);
-          if (variant) {
-            newPrice = variant.price;
-          }
-        } else {
-          newPrice = prod.price;
+      const priceMap = new Map();
+      catalogProducts.forEach((p) => {
+        if (p.variants && p.variants.length > 0) {
+          p.variants.forEach((v) => {
+            priceMap.set(`${p.id}_${v.id}`, parseFloat(v.price));
+          });
         }
+        priceMap.set(`${p.id}_default`, parseFloat(p.price));
+      });
 
-        if (newPrice !== null && newPrice !== item.unitPrice) {
-          updates.push({ id: item.id, newPrice });
+      const updates = [];
+      let changes = false;
+
+      items.forEach((item) => {
+        const key = `${item.productId}_${item.variantId || 'default'}`;
+        const latestPrice = priceMap.get(key);
+
+        if (latestPrice !== undefined && latestPrice !== item.unitPrice) {
           changes = true;
+          updates.push({ id: item.id, newPrice: latestPrice });
         }
       });
 
       if (changes) {
-        dispatch(cartSlice.actions.updatePrices(updates));
-        
+        dispatch(updatePrices(updates));
+
         if (userId) {
-          for (const update of updates) {
-            const item = items.find(i => i.id === update.id);
-            await enqueueCartSync(`price_${update.id}`, async () => {
-              let query = supabase.from('cart_items').update({ unit_price: update.newPrice }).eq('customer_id', userId).eq('product_id', item.productId);
+          for (const u of updates) {
+            const item = items.find((i) => i.id === u.id);
+            if (!item) continue;
+            await enqueueCartSync(item.id, async () => {
+              let query = supabase
+                .from('cart_items')
+                .update({ unit_price: u.newPrice })
+                .eq('customer_id', userId)
+                .eq('product_id', item.productId);
               if (item.variantId) query = query.eq('variant_id', item.variantId);
               else query = query.is('variant_id', null);
               if (item.storeId) query = query.eq('store_id', item.storeId);
@@ -291,37 +336,55 @@ export const syncCartPrices = createAsyncThunk(
   }
 );
 
-
 const cartSlice = createSlice({
   name: 'cart',
   initialState: {
-    items: [],        // { id, productId, productName, quantity, unitPrice, images, unit, storeId, storeName, sectionId, variantId }
-    storeId: null,    // null = Path A, UUID = Path B
+    items: [], // { id, productId, productName, quantity, unitPrice, images, unit, storeId, storeName, sectionId, groupId, groupName, variantId, itemType }
+    storeId: null, // null = Path A, UUID = Path B
     storeName: null,
-    sectionId: null,
+    groupId: null, // Catalog group UUID
+    groupName: null, // Catalog group name
+    sectionId: null, // Initial section ID
   },
   reducers: {
     setCart(state, action) {
-      const { items, storeId, storeName, sectionId } = action.payload;
+      const { items, storeId, storeName, sectionId, groupId, groupName } = action.payload;
       state.items = items || [];
       state.storeId = storeId || null;
       state.storeName = storeName || null;
       state.sectionId = sectionId || null;
+      state.groupId = groupId || null;
+      state.groupName = groupName || null;
     },
     addToCart(state, action) {
       const item = action.payload;
+      if (item.itemType === 'service') {
+        return; // Services cannot enter the cart
+      }
+
       // Enforce Path A/B: can't mix store_id types
       if (state.items.length > 0 && state.storeId !== item.storeId) {
-        // Clear cart if switching paths
         state.items = [];
       }
-      state.storeId = item.storeId;
+
+      // Enforce Group consistency: can't mix catalog groups
+      if (state.items.length > 0 && state.groupId && item.groupId && state.groupId !== item.groupId) {
+        state.items = [];
+      }
+
+      state.storeId = item.storeId || null;
       state.storeName = item.storeName || null;
-      state.sectionId = item.sectionId;
+      state.groupId = item.groupId || state.groupId || null;
+      state.groupName = item.groupName || state.groupName || null;
+
+      // Do NOT overwrite cart.sectionId on every item!
+      if (!state.sectionId) {
+        state.sectionId = item.sectionId || null;
+      }
 
       const id = getItemId(item);
       const existing = state.items.find((i) => i.id === id);
-      
+
       if (existing) {
         existing.quantity += item.quantity || 1;
       } else {
@@ -333,10 +396,13 @@ const cartSlice = createSlice({
           unitPrice: item.unitPrice || 0,
           images: item.images || [],
           unit: item.unit || '',
-          storeId: item.storeId,
+          storeId: item.storeId || null,
           storeName: item.storeName || null,
           sectionId: item.sectionId,
+          groupId: item.groupId || null,
+          groupName: item.groupName || null,
           variantId: item.variantId || null,
+          itemType: item.itemType || 'physical',
         });
       }
     },
@@ -353,13 +419,15 @@ const cartSlice = createSlice({
       if (state.items.length === 0) {
         state.storeId = null;
         state.storeName = null;
+        state.groupId = null;
+        state.groupName = null;
         state.sectionId = null;
       }
     },
     updatePrices(state, action) {
       const updates = action.payload; // [{ id, newPrice }]
-      updates.forEach(u => {
-        const item = state.items.find(i => i.id === u.id);
+      updates.forEach((u) => {
+        const item = state.items.find((i) => i.id === u.id);
         if (item) {
           item.unitPrice = u.newPrice;
         }
@@ -370,6 +438,8 @@ const cartSlice = createSlice({
       if (state.items.length === 0) {
         state.storeId = null;
         state.storeName = null;
+        state.groupId = null;
+        state.groupName = null;
         state.sectionId = null;
       }
     },
@@ -377,6 +447,8 @@ const cartSlice = createSlice({
       state.items = [];
       state.storeId = null;
       state.storeName = null;
+      state.groupId = null;
+      state.groupName = null;
       state.sectionId = null;
     },
     removeUnavailableItems(state, action) {
@@ -385,6 +457,8 @@ const cartSlice = createSlice({
       if (state.items.length === 0) {
         state.storeId = null;
         state.storeName = null;
+        state.groupId = null;
+        state.groupName = null;
         state.sectionId = null;
       }
     },
@@ -396,11 +470,15 @@ const cartSlice = createSlice({
         state.storeId = action.payload.storeId;
         state.storeName = action.payload.storeName;
         state.sectionId = action.payload.sectionId;
+        state.groupId = action.payload.groupId;
+        state.groupName = action.payload.groupName;
       })
       .addCase(clearAuth, (state) => {
         state.items = [];
         state.storeId = null;
         state.storeName = null;
+        state.groupId = null;
+        state.groupName = null;
         state.sectionId = null;
       });
   },
@@ -413,7 +491,19 @@ export const selectCartTotal = (state) =>
 export const selectCartCount = (state) =>
   state.cart.items.reduce((sum, item) => sum + item.quantity, 0);
 export const selectCartStoreId = (state) => state.cart.storeId;
+export const selectCartStoreName = (state) => state.cart.storeName;
 export const selectCartSectionId = (state) => state.cart.sectionId;
+export const selectCartGroupId = (state) => state.cart.groupId;
+export const selectCartGroupName = (state) => state.cart.groupName;
 
-export const { setCart, addToCart, updateQuantity, removeFromCart, clearCart, removeUnavailableItems, updatePrices } = cartSlice.actions;
+export const {
+  setCart,
+  addToCart,
+  updateQuantity,
+  removeFromCart,
+  clearCart,
+  removeUnavailableItems,
+  updatePrices,
+} = cartSlice.actions;
+
 export default cartSlice.reducer;

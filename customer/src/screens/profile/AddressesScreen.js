@@ -5,6 +5,7 @@ import { useSelector } from 'react-redux';
 import { useFocusEffect } from '@react-navigation/native';
 import { MapPin } from 'lucide-react-native';
 import supabase from '../../lib/supabase';
+import RequireLogin from '../../components/RequireLogin';
 import { selectActiveColor } from '../../store/slices/themeSlice';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
@@ -14,6 +15,7 @@ export default function AddressesScreen({ navigation }) {
   const [addresses, setAddresses] = useState([]);
 
   const fetchAddresses = useCallback(async () => {
+    if (!profile) return;
     const { data } = await supabase
       .from('addresses')
       .select('*')
@@ -46,7 +48,8 @@ export default function AddressesScreen({ navigation }) {
   }
 
   return (
-    <View style={styles.container}>
+    <RequireLogin>
+      <View style={styles.container}>
       <FlatList
         data={addresses}
         keyExtractor={(item) => item.id}
@@ -92,7 +95,8 @@ export default function AddressesScreen({ navigation }) {
       >
         <Text style={styles.addBtnText}>+ Add Address</Text>
       </TouchableOpacity>
-    </View>
+      </View>
+    </RequireLogin>
   );
 }
 

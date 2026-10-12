@@ -4,6 +4,7 @@ import { useSelector } from 'react-redux';
 import { useFocusEffect } from '@react-navigation/native';
 import { BellOff } from 'lucide-react-native';
 import supabase from '../../lib/supabase';
+import RequireLogin from '../../components/RequireLogin';
 import { selectActiveColor } from '../../store/slices/themeSlice';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
@@ -32,8 +33,9 @@ export default function NotificationsScreen() {
   }
 
   return (
-    <FlatList
-      style={styles.container}
+    <RequireLogin>
+      <FlatList
+        style={styles.container}
       data={notifications}
       keyExtractor={(item) => item.id}
       contentContainerStyle={{ padding: SPACING.lg }}
@@ -61,6 +63,7 @@ export default function NotificationsScreen() {
         </TouchableOpacity>
       )}
     />
+    </RequireLogin>
   );
 }
 

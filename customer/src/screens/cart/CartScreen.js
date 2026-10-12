@@ -3,26 +3,88 @@ import { View, Text, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator }
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSelector, useDispatch } from 'react-redux';
-import { selectCartItems, selectCartTotal, updateQuantityWithSync, adjustQuantityWithSync, clearCartWithSync, removeUnavailableItems, syncCartPrices } from '../../store/slices/cartSlice';
-import { selectActiveColor } from '../../store/slices/themeSlice';
+import { selectCartItems, selectCartTotal, selectCartGroupName, adjustQuantityWithSync, clearCartWithSync, removeUnavailableItems, syncCartPrices } from '../../store/slices/cartSlice';
+import { selectActiveColor, selectSections } from '../../store/slices/themeSlice';
 import { selectStore, resetToAdminStore } from '../../store/slices/storeContextSlice';
 import ImageWithFallback from '../../components/ImageWithFallback';
-import { MapPin, Package, ShoppingCart } from 'lucide-react-native';
+import { MapPin, Package, ShoppingCart, Layers } from 'lucide-react-native';
+import { getSectionIcon } from '../../lib/sectionIcons';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import supabase from '../../lib/supabase';
 import { validateCartItems } from '../../lib/cartValidation';
 import { showAlert } from '../../lib/alert';
+import useRequireAuth from '../../hooks/useRequireAuth';
+import { useDeliveryZone } from '../../hooks/useDeliveryZone';
 
 export default function CartScreen({ navigation }) {
   const dispatch = useDispatch();
   const items = useSelector(selectCartItems);
   const total = useSelector(selectCartTotal);
   const activeColor = useSelector(selectActiveColor);
+  const cartGroupName = useSelector(selectCartGroupName);
+  const sections = useSelector(selectSections);
   const storeId = useSelector((state) => state.cart.storeId);
   const storeName = useSelector((state) => state.cart.storeName);
   const { profile } = useSelector((state) => state.auth);
+  const requireAuth = useRequireAuth();
   const [validating, setValidating] = React.useState(false);
   const { isDesktop } = useResponsiveLayout();
+
+  const distinctSectionIds = React.useMemo(() => [...new Set(items.map((i) => i.sectionId))], [items]);
+  const hasMultipleSections = distinctSectionIds.length > 1;
+
+  const { checkZone, checking: checkingZone, result: zoneResult, resetZone } = useDeliveryZone();
+  const [defaultAddress, setDefaultAddress] = React.useState(null);
+  const [loadingAddress, setLoadingAddress] = React.useState(false);
+
+  useFocusEffect(
+    React.useCallback(() => {
+      let isMounted = true;
+      async function loadDefaultAddress() {
+        if (!profile?.id) {
+          setDefaultAddress(null);
+          resetZone();
+          return;
+        }
+        setLoadingAddress(true);
+        try {
+          const { data, error } = await supabase
+            .from('addresses')
+            .select('*')
+            .eq('user_id', profile.id)
+            .order('is_default', { ascending: false })
+            .limit(1);
+
+          if (error) throw error;
+          const addr = data?.[0] || null;
+          if (isMounted) {
+            setDefaultAddress(addr);
+            if (addr?.lat && addr?.lng) {
+              checkZone(addr.lat, addr.lng);
+            } else {
+              resetZone();
+            }
+          }
+        } catch (err) {
+          console.error('Failed to load default address in cart:', err);
+          if (isMounted) {
+            setDefaultAddress(null);
+            resetZone();
+          }
+        } finally {
+          if (isMounted) {
+            setLoadingAddress(false);
+          }
+        }
+      }
+
+      loadDefaultAddress();
+
+      return () => {
+        isMounted = false;
+      };
+    }, [profile?.id, checkZone, resetZone])
+  );
 
   useFocusEffect(
     React.useCallback(() => {
@@ -35,6 +97,13 @@ export default function CartScreen({ navigation }) {
       }
     }, [dispatch, profile?.id, items.length])
   );
+
+  const hasDefaultCoords = Boolean(profile?.id && defaultAddress?.lat && defaultAddress?.lng);
+  const isCheckingFees = Boolean(profile?.id && (loadingAddress || checkingZone));
+  const deliveryCharge = zoneResult?.in_range ? parseFloat(zoneResult.delivery_charge || 0) : 0;
+  const platformFeePercent = zoneResult?.in_range ? parseFloat(zoneResult.platform_fee_percent || 0) : 0;
+  const platformFee = Math.round(total * platformFeePercent / 100);
+  const grandTotal = total + deliveryCharge + platformFee;
 
   if (items.length === 0) {
     return (
@@ -52,7 +121,11 @@ export default function CartScreen({ navigation }) {
     );
   }
 
-  function renderItem({ item }) {
+  function renderItem({ item, index }) {
+    const itemSec = sections.find((s) => s.id === item.sectionId);
+    const prevItem = index > 0 ? items[index - 1] : null;
+    const isFirstInSection = index === 0 || prevItem?.sectionId !== item.sectionId;
+
     const handleProductPress = async () => {
       try {
         let productData = null;
@@ -95,41 +168,51 @@ export default function CartScreen({ navigation }) {
         } else {
           showAlert('Product Unavailable', 'This product may have been removed.');
         }
-      } catch (err) {
+      } catch {
         showAlert('Error', 'Could not load product details.');
       }
     };
 
     return (
-      <View style={styles.item}>
-        <TouchableOpacity onPress={handleProductPress} style={{ flexDirection: 'row', flex: 1, alignItems: 'center', gap: SPACING.md }}>
-          <ImageWithFallback uri={item.images?.[0]} style={styles.itemImage} />
-          <View style={styles.itemInfo}>
-            <Text style={styles.itemName} numberOfLines={2}>{item.productName}</Text>
-            {item.unit && <Text style={styles.itemUnit}>{item.unit}</Text>}
-            <Text style={[styles.itemPrice, { color: activeColor }]}>
-              ₹{(item.unitPrice * item.quantity).toLocaleString('en-IN')}
+      <View>
+        {isFirstInSection && hasMultipleSections && (
+          <View style={styles.sectionHeaderRow}>
+            {itemSec && getSectionIcon(itemSec.icon, { size: 14, color: itemSec.theme_color || activeColor })}
+            <Text style={[styles.sectionHeaderText, { color: itemSec?.theme_color || activeColor }]}>
+              {itemSec?.name || 'Category'}
             </Text>
           </View>
-        </TouchableOpacity>
-        <View style={styles.qControls}>
-          <TouchableOpacity
-            style={styles.qBtn}
-            onPress={() => dispatch(adjustQuantityWithSync({ userId: profile?.id, id: item.id, delta: -1 }))}
-            role="button"
-            accessibilityLabel={`Decrease quantity of ${item.productName}`}
-          >
-            <Text style={styles.qBtnText}>−</Text>
+        )}
+        <View style={styles.item}>
+          <TouchableOpacity onPress={handleProductPress} style={{ flexDirection: 'row', flex: 1, alignItems: 'center', gap: SPACING.md }}>
+            <ImageWithFallback uri={item.images?.[0]} style={styles.itemImage} />
+            <View style={styles.itemInfo}>
+              <Text style={styles.itemName} numberOfLines={2}>{item.productName}</Text>
+              {item.unit && <Text style={styles.itemUnit}>{item.unit}</Text>}
+              <Text style={[styles.itemPrice, { color: itemSec?.theme_color || activeColor }]}>
+                ₹{(item.unitPrice * item.quantity).toLocaleString('en-IN')}
+              </Text>
+            </View>
           </TouchableOpacity>
-          <Text style={styles.qValue}>{item.quantity}</Text>
-          <TouchableOpacity
-            style={[styles.qBtn, { backgroundColor: activeColor }]}
-            onPress={() => dispatch(adjustQuantityWithSync({ userId: profile?.id, id: item.id, delta: 1 }))}
-            role="button"
-            accessibilityLabel={`Increase quantity of ${item.productName}`}
-          >
-            <Text style={[styles.qBtnText, { color: COLORS.white }]}>+</Text>
-          </TouchableOpacity>
+          <View style={styles.qControls}>
+            <TouchableOpacity
+              style={styles.qBtn}
+              onPress={() => dispatch(adjustQuantityWithSync({ userId: profile?.id, id: item.id, delta: -1 }))}
+              role="button"
+              accessibilityLabel={`Decrease quantity of ${item.productName}`}
+            >
+              <Text style={styles.qBtnText}>−</Text>
+            </TouchableOpacity>
+            <Text style={styles.qValue}>{item.quantity}</Text>
+            <TouchableOpacity
+              style={[styles.qBtn, { backgroundColor: itemSec?.theme_color || activeColor }]}
+              onPress={() => dispatch(adjustQuantityWithSync({ userId: profile?.id, id: item.id, delta: 1 }))}
+              role="button"
+              accessibilityLabel={`Increase quantity of ${item.productName}`}
+            >
+              <Text style={[styles.qBtnText, { color: COLORS.white }]}>+</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       </View>
     );
@@ -137,14 +220,24 @@ export default function CartScreen({ navigation }) {
 
   return (
     <View style={[styles.container, isDesktop && styles.desktopContainer]}>
-      {/* Path badge */}
+      {/* Path & Group badge */}
       <View style={styles.pathInfo}>
         <View style={styles.pathRow}>
-          {storeId ? <MapPin size={16} color={COLORS.textSecondary} /> : <Package size={16} color={COLORS.textSecondary} />}
+          <Layers size={15} color={activeColor} />
+          <Text style={[styles.pathLabel, { color: activeColor, fontWeight: 'bold' }]}>
+            {cartGroupName ? `${cartGroupName} Cart` : 'Cart'}
+          </Text>
+          <Text style={{ color: COLORS.textMuted }}>•</Text>
+          {storeId ? <MapPin size={14} color={COLORS.textSecondary} /> : <Package size={14} color={COLORS.textSecondary} />}
           <Text style={styles.pathLabel}>
-            {storeId ? ` ${storeName || 'Store Order'}` : ' Owner Stock Order'}
+            {storeId ? (storeName || 'Store Order') : 'Owner Stock'}
           </Text>
         </View>
+        {hasMultipleSections && (
+          <Text style={styles.multiSectionNotice}>
+            Items from {distinctSectionIds.length} sections will be split into separate orders at checkout.
+          </Text>
+        )}
       </View>
 
       {validating && (
@@ -176,33 +269,67 @@ export default function CartScreen({ navigation }) {
         }} style={styles.clearBtn}>
           <Text style={styles.clearText}>Clear Cart</Text>
         </TouchableOpacity>
-        <View style={styles.totalRow}>
-          <Text style={styles.totalLabel}>Subtotal</Text>
-          <Text style={[styles.totalValue, { color: activeColor }]}>₹{total.toLocaleString('en-IN')}</Text>
+        <View style={styles.priceDetailsCard}>
+          <Text style={styles.priceDetailsTitle}>Price Details</Text>
+          <View style={styles.priceRow}>
+            <Text style={styles.priceLabel}>Subtotal</Text>
+            <Text style={styles.priceValue}>₹{total.toLocaleString('en-IN')}</Text>
+          </View>
+
+          {isCheckingFees ? (
+            <View style={styles.priceLoadingRow}>
+              <ActivityIndicator size="small" color={activeColor} />
+              <Text style={styles.priceNoticeText}>Calculating delivery fees...</Text>
+            </View>
+          ) : hasDefaultCoords ? (
+            !zoneResult?.in_range ? (
+              <Text style={styles.notDeliverableText}>Not deliverable to your address</Text>
+            ) : (
+              <>
+                <View style={styles.priceRow}>
+                  <Text style={styles.priceLabel}>Delivery Fee</Text>
+                  <Text style={styles.priceValue}>₹{deliveryCharge.toLocaleString('en-IN')}</Text>
+                </View>
+                <View style={styles.priceRow}>
+                  <Text style={styles.priceLabel}>Platform Fee ({platformFeePercent}%)</Text>
+                  <Text style={styles.priceValue}>₹{platformFee.toLocaleString('en-IN')}</Text>
+                </View>
+                <View style={styles.priceDivider} />
+                <View style={styles.priceRow}>
+                  <Text style={styles.totalLabel}>Total</Text>
+                  <Text style={[styles.totalValue, { color: activeColor }]}>₹{grandTotal.toLocaleString('en-IN')}</Text>
+                </View>
+              </>
+            )
+          ) : (
+            <Text style={styles.priceNoticeText}>Delivery and platform fee will be calculated at checkout</Text>
+          )}
         </View>
         <TouchableOpacity
           style={[styles.checkoutBtn, { backgroundColor: activeColor }, validating && { opacity: 0.7 }]}
-          onPress={async () => {
-            if (validating) return;
-            setValidating(true);
-            try {
-              const result = await validateCartItems(items, storeId);
-              if (!result.valid) {
-                dispatch(removeUnavailableItems(result.unavailableIds));
-                showAlert(
-                  'Items Removed',
-                  'Some items in your cart are no longer available or have no purchasable price:\n\n' +
-                  result.messages.join('\n')
-                );
-              } else {
-                navigation.navigate('Checkout');
+          onPress={() => {
+            requireAuth('Sign in to place your order.', null, async () => {
+              if (validating) return;
+              setValidating(true);
+              try {
+                const result = await validateCartItems(items, storeId);
+                if (!result.valid) {
+                  dispatch(removeUnavailableItems(result.unavailableIds));
+                  showAlert(
+                    'Items Removed',
+                    'Some items in your cart are no longer available or have no purchasable price:\n\n' +
+                    result.messages.join('\n')
+                  );
+                } else {
+                  navigation.navigate('Checkout');
+                }
+              } catch (err) {
+                console.error('Validation error:', err);
+                showAlert('Error', 'Failed to validate cart items. Please try again.');
+              } finally {
+                setValidating(false);
               }
-            } catch (err) {
-              console.error('Validation error:', err);
-              showAlert('Error', 'Failed to validate cart items. Please try again.');
-            } finally {
-              setValidating(false);
-            }
+            });
           }}
           activeOpacity={0.7}
           disabled={validating}
@@ -252,6 +379,57 @@ const styles = StyleSheet.create({
   footer: { padding: SPACING.xl, backgroundColor: COLORS.surface, borderTopWidth: 1, borderTopColor: COLORS.border, gap: SPACING.md },
   clearBtn: { alignSelf: 'flex-start' },
   clearText: { ...FONTS.small, color: COLORS.danger },
+  priceDetailsCard: {
+    backgroundColor: COLORS.surfaceLight,
+    borderRadius: RADIUS.md,
+    padding: SPACING.md,
+    gap: 8,
+  },
+  priceDetailsTitle: {
+    ...FONTS.semibold,
+    fontSize: 14,
+    color: COLORS.textPrimary,
+    marginBottom: 2,
+  },
+  priceRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  priceLabel: {
+    ...FONTS.medium,
+    fontSize: 13,
+    color: COLORS.textSecondary,
+  },
+  priceValue: {
+    ...FONTS.semibold,
+    fontSize: 13,
+    color: COLORS.textPrimary,
+  },
+  priceDivider: {
+    height: 1,
+    backgroundColor: COLORS.border,
+    marginVertical: 4,
+  },
+  priceNoticeText: {
+    ...FONTS.regular,
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    fontStyle: 'italic',
+    marginTop: 2,
+  },
+  notDeliverableText: {
+    ...FONTS.medium,
+    fontSize: 12,
+    color: COLORS.danger,
+    marginTop: 2,
+  },
+  priceLoadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 2,
+  },
   totalRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   totalLabel: { ...FONTS.medium, fontSize: 16 },
   totalValue: { ...FONTS.bold, fontSize: 20 },
@@ -295,5 +473,28 @@ const styles = StyleSheet.create({
   },
   mobileCol: {
     flex: 1,
+  },
+  multiSectionNotice: {
+    ...FONTS.regular,
+    fontSize: 12,
+    color: COLORS.textMuted,
+    marginTop: 4,
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    paddingHorizontal: 4,
+    marginTop: 8,
+    marginBottom: 4,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.borderLight,
+  },
+  sectionHeaderText: {
+    ...FONTS.bold,
+    fontSize: 13,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
   },
 });

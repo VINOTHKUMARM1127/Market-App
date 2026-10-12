@@ -7,7 +7,7 @@ import { showAlert } from '../../lib/alert';
 import supabase from '../../lib/supabase';
 import * as WebBrowser from 'expo-web-browser';
 import * as Linking from 'expo-linking';
-import { ShoppingCart } from 'lucide-react-native';
+import { ShoppingCart, X } from 'lucide-react-native';
 
 WebBrowser.maybeCompleteAuthSession();
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
@@ -115,6 +115,15 @@ export default function LoginScreen({ navigation }) {
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
+      <TouchableOpacity
+        style={styles.closeBtn}
+        onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate('Main'))}
+        accessibilityLabel="Close"
+        activeOpacity={0.7}
+      >
+        <X size={22} color={COLORS.textPrimary} />
+      </TouchableOpacity>
+
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <View style={styles.header}>
           <ShoppingCart size={56} color={COLORS.brand} style={styles.logo} />
@@ -173,6 +182,19 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: COLORS.bg,
+  },
+  closeBtn: {
+    position: 'absolute',
+    top: Platform.OS === 'web' ? 20 : 50,
+    right: 20,
+    zIndex: 10,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: COLORS.surfaceLight,
+    justifyContent: 'center',
+    alignItems: 'center',
+    ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
   },
   scroll: {
     flexGrow: 1,
