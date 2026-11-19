@@ -4,7 +4,7 @@ export const MAX_PAGE_WIDTH = 1440;
 
 /**
  * Responsive layout traits.
- *   mobile  < 768   → floating pill tab bar, single column
+ *   mobile  < 768   → floating pill tab bar, two product columns
  *   tablet  768–1023 (web) → top header, 2–3 column grids
  *   desktop ≥ 1024 (web)   → top header + L1 category bar, up to 1440px page, footer
  */
@@ -56,6 +56,7 @@ export function useResponsiveLayout() {
     pagePadding,
     innerWidth,
     numColumns,
+    productGridCardWidth: Math.max(0, Math.floor((innerWidth - cardGap * (numColumns - 1)) / numColumns)),
     cardGap,
     desktopCardWidth,
     width,

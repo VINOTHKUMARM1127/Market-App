@@ -21,11 +21,11 @@ import { getCategoryIcon } from '../../lib/categoryIcons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import { fetchCatalogProducts, sortByIdOrder } from '../../lib/productHelpers';
+import { withTimeout } from '../../lib/fetchWithTimeout';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import useRequireAuth from '../../hooks/useRequireAuth';
 
-const GRID_PADDING = SPACING.lg;
-const CARD_GAP = SPACING.sm;
+const PAGE_SIZE = 20;
 
 export default function ProductListScreen({ route, navigation }) {
   const {
@@ -103,11 +103,9 @@ export default function ProductListScreen({ route, navigation }) {
     return () => { alive = false; };
   }, [l2Id, currentSection]);
 
-  const resetList = () => { setProducts([]); setPage(0); setHasMore(true); };
   const handleSelectL3 = (cat) => {
     setL3Id(cat ? cat.id : null);
     setCurrentTitle(cat ? cat.name : l2Title);
-    resetList();
   };
 
   // Product listing state
@@ -119,147 +117,130 @@ export default function ProductListScreen({ route, navigation }) {
   const [hasMore, setHasMore] = useState(true);
   const [sortBy, setSortBy] = useState(source === 'popular' ? 'popular' : 'relevance');
   const [filters, setFilters] = useState({ minPrice: null, maxPrice: null, inStockOnly: false });
-  const PAGE_SIZE = 20;
-
-  const handleFilterChange = (newFilters) => {
-    setFilters(newFilters);
-    resetList();
-  };
 
   const recIdsRef = useRef([]);
   const requestIdRef = useRef(0);
+  const loadingPageRef = useRef(false);
   const [error, setError] = useState(null);
   const insets = useSafeAreaInsets();
-  const showSidebar = l3List.length > 0;
-  const SIDEBAR_W = isDesktop ? 240 : isTablet ? 200 : 92;
-  const GP = isDesktop ? 32 : isTablet ? 24 : GRID_PADDING;
-  const CG = isDesktop ? 20 : CARD_GAP;
-  const gridWidth = actualContainerWidth - (showSidebar ? SIDEBAR_W : 0);
-  const cols = isDesktop ? Math.max(3, Math.floor((gridWidth - GP * 2 + CG) / (220 + CG))) : isTablet ? 3 : 2;
-  const CARD_W = Math.floor((gridWidth - GP * 2 - CG * (cols - 1)) / cols);
+  const wide = isDesktop || isTablet;
+  const hasSubcategories = l3List.length > 0;
+  const showSidebar = wide && hasSubcategories;
+  const sidebarWidth = isDesktop ? 240 : 200;
+  const gridWidth = actualContainerWidth - (showSidebar ? sidebarWidth : 0);
+  const cols = isDesktop ? Math.max(3, Math.floor((gridWidth - pagePadding * 2 + cardGap) / (220 + cardGap))) : isTablet ? 3 : 2;
+  const cardWidth = Math.max(0, Math.floor((gridWidth - pagePadding * 2 - cardGap * (cols - 1)) / cols));
 
+  const fetchProducts = useCallback(async (pageIndex = 0, refreshRequested = false) => {
+    const isInitial = pageIndex === 0;
+    if (!isInitial && loadingPageRef.current) return;
 
-  useEffect(() => {
-    requestIdRef.current++;
-    fetchProducts(0, true);
-  }, [source, sectionId, currentCategoryId, userId, sortBy, filters]);
-
-  const fetchProducts = async (pageIndex = 0, isInitial = false) => {
-    const currentRequestId = requestIdRef.current;
-    if (!hasMore && !isInitial) return;
-
+    const requestId = ++requestIdRef.current;
+    loadingPageRef.current = true;
     if (isInitial) {
       setLoading(true);
+      setLoadingMore(false);
+      if (!refreshRequested) setProducts([]);
       setError(null);
     } else {
+      setError(null);
       setLoadingMore(true);
     }
 
     const from = pageIndex * PAGE_SIZE;
     const to = from + PAGE_SIZE - 1;
 
-    try {
-      let data = [];
-      let serverHasMore = false;
-
-      // 1. First try list_products RPC for standard browsing
+    async function loadPage() {
       if (source === 'category' || source === 'latest' || source === 'popular') {
-        try {
-          const { data: rpcRes, error: rpcErr } = await supabase.rpc('list_products', {
-            p_section_ids: sectionId ? [sectionId] : null,
-            p_category_id: currentCategoryId || null,
-            p_include_children: true,
-            p_store_id: activeStore?.id && !activeStore.isAdminStore ? activeStore.id : null,
-            p_sort: source === 'popular' ? 'popular' : sortBy,
-            p_page: pageIndex + 1,
-            p_limit: PAGE_SIZE,
-            p_min_price: filters.minPrice,
-            p_max_price: filters.maxPrice,
-            p_in_stock_only: filters.inStockOnly,
-          });
-
-          if (!rpcErr && rpcRes && Array.isArray(rpcRes.items)) {
-            data = rpcRes.items;
-            serverHasMore = rpcRes.has_more ?? (data.length === PAGE_SIZE);
-          }
-        } catch {
-          data = [];
-        }
-      }
-
-      // 2. Fallbacks if RPC not used or empty
-      if (data.length === 0 && (source === 'popular' || source === 'recommended')) {
-        if (source === 'popular') {
-          const { data: popData } = await supabase
-            .from('popular_products')
-            .select('product_id')
-            .eq('section_id', sectionId)
-            .range(from, to);
-
-          const popIds = (popData || []).map((r) => r.product_id);
-          if (popIds.length > 0) {
-            data = await fetchCatalogProducts({ storeContext: activeStore, productIds: popIds }).then((p) =>
-              sortByIdOrder(p, popIds)
-            );
-          }
-        } else if (source === 'recommended' && userId) {
-          if (pageIndex === 0) {
-            const { data: recData } = await supabase
-              .rpc('get_recommendations', { p_customer_id: userId, p_section_id: sectionId });
-            recIdsRef.current = (recData || []).map((r) => r.product_id);
-          }
-          const recIds = recIdsRef.current.slice(from, from + PAGE_SIZE);
-          if (recIds.length > 0) {
-            data = await fetchCatalogProducts({ storeContext: activeStore, productIds: recIds }).then((p) =>
-              sortByIdOrder(p, recIds)
-            );
-          }
-        }
-        serverHasMore = data.length === PAGE_SIZE;
-      } else if (data.length === 0 && (source === 'category' || source === 'latest')) {
-        // Fallback to fetchCatalogProducts
-        data = await fetchCatalogProducts({
-          storeContext: activeStore,
-          categoryId: currentCategoryId,
-          sectionId,
-          from,
-          to,
-          sortBy,
+        const { data, error: rpcError } = await supabase.rpc('list_products', {
+          p_section_ids: sectionId ? [sectionId] : null,
+          p_category_id: currentCategoryId || null,
+          p_include_children: true,
+          p_store_id: activeStore?.id && !activeStore.isAdminStore ? activeStore.id : null,
+          p_sort: source === 'popular' ? 'popular' : sortBy,
+          p_page: pageIndex + 1,
+          p_limit: PAGE_SIZE,
+          p_min_price: filters.minPrice,
+          p_max_price: filters.maxPrice,
+          p_in_stock_only: filters.inStockOnly,
         });
-        serverHasMore = data.length === PAGE_SIZE;
+
+        if (!rpcError && Array.isArray(data?.items)) {
+          return { items: data.items, hasMore: data.has_more ?? (data.items.length === PAGE_SIZE) };
+        }
+        // Older catalog deployments can still serve unfiltered product lists.
+        if (rpcError?.code !== 'PGRST202' || filters.minPrice != null || filters.maxPrice != null || filters.inStockOnly) {
+          throw rpcError || new Error('Invalid catalog response');
+        }
       }
 
-      if (currentRequestId !== requestIdRef.current) return;
-
-      if (isInitial) {
-        setProducts(data);
-      } else {
-        setProducts((prev) => [...prev, ...data]);
+      if (source === 'category' || source === 'latest') {
+        const items = await fetchCatalogProducts({
+          storeContext: activeStore, categoryId: currentCategoryId, sectionId, from, to, sortBy,
+        });
+        return { items, hasMore: items.length === PAGE_SIZE };
       }
 
-      setHasMore(serverHasMore);
+      let ids = [];
+      let hasMore = false;
+      if (source === 'popular') {
+        let query = supabase.from('popular_products').select('product_id').range(from, to);
+        if (sectionId) query = query.eq('section_id', sectionId);
+        const { data, error } = await query;
+        if (error) throw error;
+        ids = (data || []).map((row) => row.product_id);
+        hasMore = ids.length === PAGE_SIZE;
+      } else if (source === 'recommended' && userId) {
+        let recommendationIds = recIdsRef.current;
+        if (isInitial) {
+          const { data, error } = await supabase.rpc('get_recommendations', {
+            p_customer_id: userId, p_section_id: sectionId,
+          });
+          if (error) throw error;
+          recommendationIds = (data || []).map((row) => row.product_id);
+          if (requestId === requestIdRef.current) recIdsRef.current = recommendationIds;
+        }
+        ids = recommendationIds.slice(from, to + 1);
+        hasMore = to + 1 < recommendationIds.length;
+      }
+
+      const items = ids.length ? await fetchCatalogProducts({ storeContext: activeStore, productIds: ids }) : [];
+      return { items: sortByIdOrder(items, ids), hasMore };
+    }
+
+    try {
+      const result = await withTimeout(loadPage());
+      if (requestId !== requestIdRef.current) return;
+      setProducts((previous) => isInitial ? result.items : [...previous, ...result.items]);
+      setHasMore(result.hasMore);
       setPage(pageIndex);
     } catch (err) {
-      console.error('Fetch products error:', err);
-      if (currentRequestId === requestIdRef.current && isInitial) {
-        setError('Unable to load products.');
-      }
+      if (requestId !== requestIdRef.current) return;
+      console.warn('Fetch products failed:', err);
+      setError({ pageIndex, message: isInitial ? 'Unable to load products.' : 'Unable to load more products.' });
     } finally {
-      setLoading(false);
-      setLoadingMore(false);
-      setRefreshing(false);
+      if (requestId === requestIdRef.current) {
+        loadingPageRef.current = false;
+        setLoading(false);
+        setLoadingMore(false);
+        setRefreshing(false);
+      }
     }
-  };
+  }, [source, sectionId, currentCategoryId, activeStore, userId, sortBy, filters]);
+
+  useEffect(() => {
+    fetchProducts();
+    return () => { requestIdRef.current++; };
+  }, [fetchProducts]);
 
   const onRefresh = () => {
     setRefreshing(true);
-    setHasMore(true);
     fetchProducts(0, true);
   };
 
   const onLoadMore = () => {
-    if (!loadingMore && hasMore && !error) {
-      fetchProducts(page + 1, false);
+    if (!loadingPageRef.current && !loading && hasMore && !error) {
+      fetchProducts(page + 1);
     }
   };
 
@@ -288,35 +269,10 @@ export default function ProductListScreen({ route, navigation }) {
     [navigation, sectionId]
   );
 
-  if (loading && !refreshing) {
-    return (
-      <View style={styles.container}>
-        <View style={{ paddingTop: SPACING.xl }}>
-          <ProductGridSkeleton count={8} />
-        </View>
-      </View>
-    );
-  }
-
-  if (error) {
-    return (
-      <View style={styles.center}>
-        <Text style={[styles.empty, { color: COLORS.danger, marginBottom: SPACING.md }]}>{error}</Text>
-        <TouchableOpacity
-          style={{ backgroundColor: activeColor, paddingHorizontal: SPACING.xl, paddingVertical: SPACING.sm, borderRadius: RADIUS.md }}
-          onPress={() => fetchProducts(0, true)}
-        >
-          <Text style={{ color: COLORS.white, ...FONTS.medium }}>Retry</Text>
-        </TouchableOpacity>
-      </View>
-    );
-  }
-
   const accent = COLORS.brand;
-  const wide = isDesktop || isTablet;
 
   // L3 section grouping when viewing full L2 (l3Id is null and we have L3 subcategories)
-  const isL2Overview = !l3Id && l3List.length > 0;
+  const isL2Overview = source === 'category' && !l3Id && hasSubcategories;
   const l3Sections = isL2Overview
     ? l3List.map((l3) => {
         const matchingProds = products.filter((p) => p.category_id === l3.id);
@@ -338,7 +294,7 @@ export default function ProductListScreen({ route, navigation }) {
         <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn} accessibilityLabel="Back">
           <ChevronLeft size={22} color={COLORS.textPrimary} />
         </TouchableOpacity>
-        <View style={{ flex: 1 }}>
+        <View style={styles.gridBody}>
           <Text style={styles.topTitle} numberOfLines={1}>{currentTitle}</Text>
           {(currentGroup || currentSection) && (
             <Text style={styles.topSub} numberOfLines={1}>
@@ -349,7 +305,7 @@ export default function ProductListScreen({ route, navigation }) {
       </View>
 
       {/* Mobile Horizontal L3 Selector Bar */}
-      {!wide && showSidebar && (
+      {!wide && hasSubcategories && (
         <View style={styles.mobileL3Container}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.mobileL3Scroll}>
             {[{ id: null, name: 'All' }, ...l3List].map((c) => {
@@ -376,12 +332,12 @@ export default function ProductListScreen({ route, navigation }) {
         onSortChange={setSortBy}
         themeColor={accent}
         filters={filters}
-        onFilterChange={handleFilterChange}
+        onFilterChange={setFilters}
       />
 
       <View style={{ flex: 1, flexDirection: 'row' }}>
-        {wide && showSidebar && (
-          <ScrollView style={[styles.sidebar, { width: SIDEBAR_W }]} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingVertical: 8 }}>
+        {showSidebar && (
+          <ScrollView style={[styles.sidebar, { width: sidebarWidth }]} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingVertical: 8 }}>
             {[{ id: null, name: 'All', image_url: null }, ...l3List].map((c) => {
               const on = (c.id || null) === (l3Id || null);
               const Icon = c.id ? getCategoryIcon(c.name) : LayoutGrid;
@@ -401,11 +357,22 @@ export default function ProductListScreen({ route, navigation }) {
           </ScrollView>
         )}
 
-        {isL2Overview && l3Sections.length > 0 ? (
+        {loading && !refreshing ? (
+          <ScrollView style={styles.gridBody} showsVerticalScrollIndicator={false}>
+            <ProductGridSkeleton count={cols * 2} cardWidth={cardWidth} />
+          </ScrollView>
+        ) : error?.pageIndex === 0 ? (
+          <View style={styles.center}>
+            <Text style={[styles.empty, { color: COLORS.danger }]}>{error.message}</Text>
+            <TouchableOpacity style={[styles.retryButton, { backgroundColor: activeColor }]} onPress={() => fetchProducts()}>
+              <Text style={styles.retryText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        ) : isL2Overview && l3Sections.length > 0 ? (
           // Requirement 5: Display products organized into clearly labelled L3 sections
           <ScrollView
-            style={{ flex: 1 }}
-            contentContainerStyle={{ paddingHorizontal: GP, paddingVertical: SPACING.md, paddingBottom: 140 }}
+            style={styles.gridBody}
+            contentContainerStyle={{ paddingHorizontal: pagePadding, paddingVertical: SPACING.md, paddingBottom: 140 }}
             showsVerticalScrollIndicator={false}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={accent} />}
           >
@@ -426,9 +393,9 @@ export default function ProductListScreen({ route, navigation }) {
                   </TouchableOpacity>
                 </View>
 
-                <View style={[styles.l3ProductGrid, { gap: CG }]}>
+                <View style={[styles.l3ProductGrid, { gap: cardGap }]}>
                   {sec.items.slice(0, cols * 2).map((item, idx) => (
-                    <View key={item.id} style={{ width: CARD_W }}>
+                    <View key={item.id} style={{ width: cardWidth }}>
                       <ProductCard
                         product={item}
                         themeColor={accent}
@@ -448,9 +415,9 @@ export default function ProductListScreen({ route, navigation }) {
                 <View style={styles.l3SectionHeader}>
                   <Text style={styles.l3SectionTitle}>More in {l2Title}</Text>
                 </View>
-                <View style={[styles.l3ProductGrid, { gap: CG }]}>
+                <View style={[styles.l3ProductGrid, { gap: cardGap }]}>
                   {unassignedProds.map((item, idx) => (
-                    <View key={item.id} style={{ width: CARD_W }}>
+                    <View key={item.id} style={{ width: cardWidth }}>
                       <ProductCard
                         product={item}
                         themeColor={accent}
@@ -468,12 +435,13 @@ export default function ProductListScreen({ route, navigation }) {
         ) : (
           // Dedicated Single L3 / Standard Product Grid
           <FlatList
-            style={{ flex: 1 }}
+            style={styles.gridBody}
             data={products}
-            key={`grid-${cols}-${showSidebar && wide}`}
+            key={`grid-${cols}-${showSidebar}`}
             numColumns={cols}
-            contentContainerStyle={{ paddingHorizontal: GP, paddingVertical: SPACING.md, paddingBottom: 140 }}
-            columnWrapperStyle={{ gap: CG, marginBottom: CG, justifyContent: 'flex-start' }}
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ paddingHorizontal: pagePadding, paddingVertical: SPACING.md, paddingBottom: 140 }}
+            columnWrapperStyle={{ gap: cardGap, marginBottom: cardGap, justifyContent: 'flex-start' }}
             keyExtractor={(item) => item.id}
             initialNumToRender={8}
             maxToRenderPerBatch={6}
@@ -483,9 +451,13 @@ export default function ProductListScreen({ route, navigation }) {
             onRefresh={onRefresh}
             onEndReached={onLoadMore}
             onEndReachedThreshold={0.5}
-            ListFooterComponent={loadingMore ? <ActivityIndicator size="small" color={accent} style={{ margin: SPACING.md }} /> : null}
+            ListFooterComponent={loadingMore ? <ActivityIndicator size="small" color={accent} style={{ margin: SPACING.md }} /> : error ? (
+              <TouchableOpacity style={styles.pageRetry} onPress={() => fetchProducts(error.pageIndex)}>
+                <Text style={[styles.empty, { color: COLORS.danger }]}>{error.message} Tap to retry.</Text>
+              </TouchableOpacity>
+            ) : null}
             renderItem={({ item, index }) => (
-              <View style={{ width: CARD_W }}>
+              <View style={{ width: cardWidth }}>
                 <ProductCard
                   product={item}
                   themeColor={accent}
@@ -505,6 +477,10 @@ export default function ProductListScreen({ route, navigation }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
+  gridBody: { flex: 1, minWidth: 0 },
+  retryButton: { paddingHorizontal: SPACING.xl, paddingVertical: SPACING.sm, borderRadius: RADIUS.md },
+  retryText: { color: COLORS.white, ...FONTS.medium },
+  pageRetry: { alignSelf: 'center' },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: COLORS.bg },
   empty: { ...FONTS.caption, textAlign: 'center', padding: SPACING.xxl },
   topBar: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: SPACING.lg, paddingBottom: 8, backgroundColor: '#fff' },

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, useCallback } from 'react';
+import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -156,7 +156,7 @@ export default function HomeScreen({ navigation }) {
   const productCardWidth = isDesktop ? 220 : isTablet ? 190 : 160;
 
   // Filter 7 L1 product sections in canonical order
-  const activeProductSections = sections
+  const activeProductSections = useMemo(() => sections
     .filter((s) => s.is_active !== false && s.item_type !== 'service' && s.name !== 'Services')
     .sort((a, b) => {
       const idxA = CANONICAL_L1_ORDER.indexOf(a.name);
@@ -165,13 +165,14 @@ export default function HomeScreen({ navigation }) {
       if (idxA !== -1) return -1;
       if (idxB !== -1) return 1;
       return (a.sort_order || 0) - (b.sort_order || 0);
-    });
+    }), [sections]);
 
   // Services categories if in services mode
   const serviceCategories = sections.filter((s) => s.item_type === 'service' || s.name === 'Services');
 
   // Multi-category homepage state
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [banners, setBanners] = useState([]);
   const [activeBannerIndex, setActiveBannerIndex] = useState(0);
@@ -186,6 +187,7 @@ export default function HomeScreen({ navigation }) {
 
   // In-memory cache to guarantee instant subsequent loads
   const homeCacheRef = useRef(null);
+  const homeRequestRef = useRef(0);
 
   useEffect(() => {
     if (!activeStore.id) {
@@ -210,7 +212,10 @@ export default function HomeScreen({ navigation }) {
 
   // Main data fetch across ALL categories
   const fetchHomepageData = useCallback(async (isRefresh = false) => {
-    if (!isRefresh && homeCacheRef.current) {
+    const requestId = ++homeRequestRef.current;
+    const sectionKey = activeProductSections.map((section) => section.id).join(',');
+    setLoadError(false);
+    if (!isRefresh && homeCacheRef.current?.sectionKey === sectionKey) {
       const cached = homeCacheRef.current;
       setBanners(cached.banners);
       setBestDeals(cached.bestDeals);
@@ -224,6 +229,7 @@ export default function HomeScreen({ navigation }) {
       return;
     }
 
+    let mainContentLoaded = false;
     try {
       setLoading(true);
 
@@ -266,6 +272,10 @@ export default function HomeScreen({ navigation }) {
         12000
       );
 
+      if (requestId !== homeRequestRef.current) return;
+      if ([bannersRes, dealsRes, popRes, newRes, subcatsRes].every((result) => result.error)) {
+        throw bannersRes.error;
+      }
       const loadedBanners = bannersRes.data || [];
       const loadedDeals = dealsRes.data || [];
       const loadedPopular = popRes.data || [];
@@ -284,10 +294,20 @@ export default function HomeScreen({ navigation }) {
         .filter((c) => Boolean(c.image_url))
         .slice(0, 12);
 
+      setBanners(loadedBanners);
+      setBestDeals(loadedDeals);
+      setPopularProducts(loadedPopular);
+      setNewArrivals(loadedNew);
+      setCategorySubcatsMap(subcatsBySec);
+      setPopularSubcategories(popSubList);
+      mainContentLoaded = true;
+      setLoading(false);
+      setRefreshing(false);
+
       // Parallel batch 2: products for EACH of the active L1 sections (4-8 per section)
       const secProdMap = {};
       if (activeProductSections.length > 0) {
-        await Promise.all(
+        await withTimeout(Promise.all(
           activeProductSections.map(async (sec) => {
             const { data: prods } = await supabase
               .from('products')
@@ -300,16 +320,18 @@ export default function HomeScreen({ navigation }) {
               secProdMap[sec.id] = prods;
             }
           })
-        );
+        ), 10000);
       }
+      if (requestId !== homeRequestRef.current) return;
+      setCategoryProductsMap(secProdMap);
 
       // Parallel batch 3: Featured Brands from real database records
-      const { data: brandProducts } = await supabase
+      const { data: brandProducts } = await withTimeout(supabase
         .from('products')
         .select('brand, section_id')
         .not('brand', 'is', null)
         .eq('is_active', true)
-        .limit(200);
+        .limit(200), 8000);
 
       const brandCounts = {};
       (brandProducts || []).forEach((p) => {
@@ -324,17 +346,12 @@ export default function HomeScreen({ navigation }) {
         .slice(0, 10)
         .map(([name, count]) => ({ name, count }));
 
-      setBanners(loadedBanners);
-      setBestDeals(loadedDeals);
-      setPopularProducts(loadedPopular);
-      setNewArrivals(loadedNew);
-      setCategoryProductsMap(secProdMap);
-      setCategorySubcatsMap(subcatsBySec);
-      setPopularSubcategories(popSubList);
+      if (requestId !== homeRequestRef.current) return;
       setFeaturedBrands(topBrands);
 
       // Save to cache
       homeCacheRef.current = {
+        sectionKey,
         banners: loadedBanners,
         bestDeals: loadedDeals,
         popularProducts: loadedPopular,
@@ -346,14 +363,18 @@ export default function HomeScreen({ navigation }) {
       };
     } catch (err) {
       console.error('Error fetching homepage data:', err);
+      if (requestId === homeRequestRef.current && !mainContentLoaded) setLoadError(true);
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (requestId === homeRequestRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [activeProductSections.length]);
+  }, [activeProductSections]);
 
   useEffect(() => {
     fetchHomepageData();
+    return () => { homeRequestRef.current++; };
   }, [fetchHomepageData]);
 
   const onRefresh = async () => {
@@ -1057,13 +1078,13 @@ export default function HomeScreen({ navigation }) {
       <ActiveStoreBanner />
 
       {/* Main Content Body */}
-      {loading && !refreshing ? (
-        <ScrollView contentContainerStyle={{ padding: pagePadding }}>
+      {loading && !refreshing && !servicesMode ? (
+        <ScrollView contentContainerStyle={{ paddingTop: SPACING.lg }}>
           <BannerSkeleton />
           <View style={{ height: 20 }} />
           <CategoryRailSkeleton count={6} />
           <View style={{ height: 20 }} />
-          <ProductRailSkeleton count={4} />
+          <ProductRailSkeleton count={isDesktop ? 6 : 4} cardWidth={productCardWidth} />
         </ScrollView>
       ) : (
         <ScrollView
@@ -1071,6 +1092,12 @@ export default function HomeScreen({ navigation }) {
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#07843D" />}
           contentContainerStyle={{ paddingBottom: showFooter ? 0 : 120 }}
         >
+          {!servicesMode && loadError && (
+            <TouchableOpacity accessibilityRole="button" onPress={() => fetchHomepageData(true)}
+              style={{ paddingHorizontal: pagePadding, paddingVertical: SPACING.lg }}>
+              <Text style={styles.viewAllText}>Unable to load the catalog. Retry</Text>
+            </TouchableOpacity>
+          )}
           {servicesMode ? (
             renderServicesMode()
           ) : (

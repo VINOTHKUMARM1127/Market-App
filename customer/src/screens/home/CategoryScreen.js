@@ -17,12 +17,13 @@ import supabase from '../../lib/supabase';
 import { selectSections, selectGroups, setActiveSection } from '../../store/slices/themeSlice';
 import { selectWishlistIdSet, toggleWishlist } from '../../store/slices/wishlistSlice';
 import ProductCard from '../../components/ProductCard';
-import ProductGridSkeleton, { ProductRailSkeleton, CategoryRailSkeleton } from '../../components/ProductGridSkeleton';
+import { ProductRailSkeleton, CategoryRailSkeleton } from '../../components/ProductGridSkeleton';
 import DesktopFooter from '../../components/DesktopFooter';
 import ImageWithFallback from '../../components/ImageWithFallback';
 import ActiveStoreBanner from '../../components/ActiveStoreBanner';
 import { getCategoryIcon } from '../../lib/categoryIcons';
 import { thumbnailUrl } from '../../lib/imageUtils';
+import { withTimeout } from '../../lib/fetchWithTimeout';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import useRequireAuth from '../../hooks/useRequireAuth';
@@ -56,6 +57,7 @@ export default function CategoryScreen({ route, navigation }) {
   const sectionColor = currentSection?.theme_color || '#07843D';
 
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
   const [l2Categories, setL2Categories] = useState([]);
   const [l3Map, setL3Map] = useState({}); // l2Id -> array of L3 categories
@@ -64,9 +66,17 @@ export default function CategoryScreen({ route, navigation }) {
 
   // Cache to avoid refetching on every tab switch
   const categoryCacheRef = useRef(new Map());
+  const sectionRequestRef = useRef(0);
 
   const fetchCategoryData = useCallback(async (isRefresh = false) => {
-    if (!sectionId) return;
+    const requestId = ++sectionRequestRef.current;
+    setLoadError(null);
+    if (!sectionId) {
+      setLoadError('Select a category to browse products.');
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
 
     if (!isRefresh && categoryCacheRef.current.has(sectionId)) {
       const cached = categoryCacheRef.current.get(sectionId);
@@ -78,9 +88,7 @@ export default function CategoryScreen({ route, navigation }) {
       return;
     }
 
-    try {
-      setLoading(true);
-
+    async function loadCategory() {
       // 1. Fetch L2 subcategories for this L1 section
       const { data: l2Data, error: l2Err } = await supabase
         .from('categories')
@@ -90,6 +98,7 @@ export default function CategoryScreen({ route, navigation }) {
         .eq('is_active', true)
         .order('sort_order');
 
+      if (l2Err) throw l2Err;
       const l2List = l2Data || [];
       const l2Ids = l2List.map((c) => c.id);
 
@@ -144,27 +153,31 @@ export default function CategoryScreen({ route, navigation }) {
         })
       );
 
-      setL2Categories(l2List);
-      setL3Map(mapL3);
-      setDeals(dealsData || []);
-      setL2ProductsMap(prodMap);
+      return { l2Categories: l2List, l3Map: mapL3, deals: dealsData || [], l2ProductsMap: prodMap };
+    }
 
-      categoryCacheRef.current.set(sectionId, {
-        l2Categories: l2List,
-        l3Map: mapL3,
-        deals: dealsData || [],
-        l2ProductsMap: prodMap,
-      });
+    setLoading(true);
+    try {
+      const result = await withTimeout(loadCategory());
+      if (requestId !== sectionRequestRef.current) return;
+      setL2Categories(result.l2Categories);
+      setL3Map(result.l3Map);
+      setDeals(result.deals);
+      setL2ProductsMap(result.l2ProductsMap);
+      categoryCacheRef.current.set(sectionId, result);
     } catch (err) {
-      console.error('Error fetching category landing data:', err);
+      if (requestId === sectionRequestRef.current) setLoadError('Unable to load this category.');
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (requestId === sectionRequestRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [sectionId]);
 
   useEffect(() => {
     fetchCategoryData();
+    return () => { sectionRequestRef.current++; };
   }, [fetchCategoryData]);
 
   const onRefresh = () => {
@@ -229,11 +242,20 @@ export default function CategoryScreen({ route, navigation }) {
       <ActiveStoreBanner />
 
       {loading && !refreshing ? (
-        <ScrollView contentContainerStyle={{ padding: pagePadding }}>
+        <ScrollView contentContainerStyle={{ paddingTop: SPACING.lg }}>
           <CategoryRailSkeleton count={6} />
           <View style={{ height: 20 }} />
-          <ProductRailSkeleton count={4} />
+          <ProductRailSkeleton count={isDesktop ? 6 : 4} cardWidth={productCardWidth} />
         </ScrollView>
+      ) : loadError ? (
+        <View style={{ padding: pagePadding, gap: SPACING.sm }}>
+          <Text style={styles.sectionTitle}>{loadError}</Text>
+          <TouchableOpacity accessibilityRole="button" onPress={() => sectionId
+            ? fetchCategoryData(true)
+            : navigation.navigate('CategoriesTab', { screen: 'AllCategories' })}>
+            <Text style={[styles.viewAllText, { color: sectionColor }]}>{sectionId ? 'Retry' : 'Browse categories'}</Text>
+          </TouchableOpacity>
+        </View>
       ) : (
         <ScrollView
           showsVerticalScrollIndicator={false}
