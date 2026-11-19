@@ -24,6 +24,7 @@ export default function AddProductScreen({ navigation }) {
   const [priceModalVisible, setPriceModalVisible] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [priceInput, setPriceInput] = useState('');
+  const [stockInput, setStockInput] = useState('');
 
   // Array of product_ids already in the store's inventory
   const existingProductIds = inventory.map(item => item.product_id);
@@ -68,6 +69,7 @@ export default function AddProductScreen({ navigation }) {
     // Open the cross-platform price modal instead of Alert.prompt (iOS-only)
     setSelectedProduct(product);
     setPriceInput('');
+    setStockInput('');
     setPriceModalVisible(true);
   }
 
@@ -77,8 +79,13 @@ export default function AddProductScreen({ navigation }) {
       Alert.alert('Invalid Price', 'Please enter a valid number greater than 0.');
       return;
     }
+    const stock = stockInput.trim() === '' ? null : Number(stockInput);
+    if (stock !== null && (!Number.isSafeInteger(stock) || stock < 0)) {
+      Alert.alert('Invalid Stock', 'Enter a whole number of available units.');
+      return;
+    }
     setPriceModalVisible(false);
-    addToInventory(selectedProduct.id, parsedPrice);
+    addToInventory(selectedProduct.id, parsedPrice, stock);
   }
 
   function handlePriceCancel() {
@@ -87,7 +94,7 @@ export default function AddProductScreen({ navigation }) {
     setPriceInput('');
   }
 
-  async function addToInventory(productId, price) {
+  async function addToInventory(productId, price, stock) {
     setAddingId(productId);
     try {
       const { error } = await supabase
@@ -95,7 +102,8 @@ export default function AddProductScreen({ navigation }) {
         .insert({
           store_id: store.id,
           product_id: productId,
-          price: price,
+          price,
+          stock_quantity: stock,
           is_available: true
         });
 
@@ -198,7 +206,7 @@ export default function AddProductScreen({ navigation }) {
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Set Price</Text>
+            <Text style={styles.modalTitle}>Set Price and Stock</Text>
             <Text style={styles.modalSubtitle}>
               Enter your price for {selectedProduct?.name} (per {selectedProduct?.unit || 'unit'}):
             </Text>
@@ -212,6 +220,16 @@ export default function AddProductScreen({ navigation }) {
               onChangeText={setPriceInput}
               autoFocus
               selectTextOnFocus
+            />
+
+            <TextInput
+              style={styles.modalInput}
+              accessibilityLabel="Stock quantity"
+              placeholder="Stock quantity (optional)"
+              placeholderTextColor={COLORS.textMuted}
+              keyboardType="number-pad"
+              value={stockInput}
+              onChangeText={setStockInput}
             />
 
             <View style={styles.modalActions}>

@@ -7,7 +7,10 @@ import {
   setActiveGroup,
 } from '../store/slices/themeSlice';
 import { ShoppingBasket, Shirt, Monitor, Wrench, Package } from 'lucide-react-native';
-import { SPACING, FONTS } from '../constants/theme';
+import { SPACING, FONTS, COLORS } from '../constants/theme';
+import { isServiceGroup } from './ProductsServicesToggle';
+
+const ACCENT_INK = COLORS.textPrimary;
 
 const DEFAULT_GROUPS = [
   { id: 'a1111111-1111-4111-a111-111111111111', name: 'Groceries & Food', slug: 'groceries-food', icon: 'shopping-basket' },
@@ -22,18 +25,18 @@ function getGroupIcon(group) {
   const name = group.name?.toLowerCase() || '';
 
   if (icon === 'shopping-basket' || slug.includes('grocer') || name.includes('grocer')) {
-    return <ShoppingBasket size={24} color="#FFFFFF" strokeWidth={1.8} />;
+    return <ShoppingBasket size={24} color={ACCENT_INK} strokeWidth={1.8} />;
   }
   if (icon === 'shirt' || slug.includes('fashion') || name.includes('fashion') || slug.includes('cloth')) {
-    return <Shirt size={24} color="#FFFFFF" strokeWidth={1.8} />;
+    return <Shirt size={24} color={ACCENT_INK} strokeWidth={1.8} />;
   }
   if (icon === 'monitor' || icon === 'tv' || icon === 'laptop' || slug.includes('elect') || name.includes('elect')) {
-    return <Monitor size={24} color="#FFFFFF" strokeWidth={1.8} />;
+    return <Monitor size={24} color={ACCENT_INK} strokeWidth={1.8} />;
   }
   if (icon === 'wrench' || slug.includes('service') || name.includes('service')) {
-    return <Wrench size={24} color="#FFFFFF" strokeWidth={1.8} />;
+    return <Wrench size={24} color={ACCENT_INK} strokeWidth={1.8} />;
   }
-  return <Package size={24} color="#FFFFFF" strokeWidth={1.8} />;
+  return <Package size={24} color={ACCENT_INK} strokeWidth={1.8} />;
 }
 
 export default function SectionSwitcher() {
@@ -41,7 +44,11 @@ export default function SectionSwitcher() {
   const dbGroups = useSelector(selectGroups);
   const activeGroupId = useSelector(selectActiveGroupId);
 
-  const displayGroups = dbGroups && dbGroups.length > 0 ? dbGroups : DEFAULT_GROUPS;
+  const allGroups = dbGroups && dbGroups.length > 0 ? dbGroups : DEFAULT_GROUPS;
+  const activeG = allGroups.find((g) => g.id === activeGroupId);
+  const servicesMode = isServiceGroup(activeG);
+  const filtered = allGroups.filter((g) => isServiceGroup(g) === servicesMode);
+  const displayGroups = filtered.length > 0 ? filtered : allGroups;
 
   return (
     <View style={styles.wrapper}>
@@ -97,7 +104,7 @@ const styles = StyleSheet.create({
     width: 52,
     height: 52,
     borderRadius: 26,
-    backgroundColor: 'rgba(255, 255, 255, 0.22)',
+    backgroundColor: '#E8F5EA',
     justifyContent: 'center',
     alignItems: 'center',
     shadowColor: '#000',
@@ -107,22 +114,22 @@ const styles = StyleSheet.create({
     elevation: 1,
   },
   iconCircleActive: {
-    backgroundColor: 'rgba(255, 255, 255, 0.38)',
-    borderWidth: 1.8,
-    borderColor: 'rgba(255, 255, 255, 0.95)',
+    backgroundColor: '#D3EEDA',
+    borderWidth: 2,
+    borderColor: COLORS.brand,
   },
   groupLabel: {
     ...FONTS.semibold,
     fontSize: 11,
-    color: '#FFFFFF',
+    color: COLORS.textSecondary,
     textAlign: 'center',
     marginTop: 6,
     lineHeight: 14,
-    opacity: 0.9,
+    opacity: 1,
   },
   groupLabelActive: {
     ...FONTS.bold,
-    opacity: 1,
+    color: COLORS.textPrimary,
   },
 });
 

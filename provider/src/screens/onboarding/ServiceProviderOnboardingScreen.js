@@ -34,6 +34,7 @@ export default function ServiceProviderOnboardingScreen({ route }) {
       .from('categories')
       .select('*')
       .eq('is_active', true)
+      .eq('item_type', 'service')
       .order('sort_order');
 
     if (sectionId) {

@@ -5,7 +5,8 @@ import {
   LayoutDashboard, ShoppingCart, Store, Truck, Package,
   DollarSign, Users, MapPin, Phone, Settings, BarChart3,
   ChevronLeft, ChevronRight, Bell, LogOut, Menu, X,
-  ChevronDown, Layers, FileText, Wrench, ImageIcon, Star
+  ChevronDown, Layers, FileText, Wrench, ImageIcon, Star,
+  Eye, FileSpreadsheet
 } from 'lucide-react';
 
 const NAV_SECTIONS = [
@@ -38,8 +39,11 @@ const NAV_SECTIONS = [
   {
     title: 'Catalog',
     items: [
-      { to: '/catalog/categories', label: 'Categories', icon: Layers, roles: ['super_admin'] },
+      { to: '/catalog/categories', label: 'Catalog Structure', icon: Layers, roles: ['super_admin'] },
+      { to: '/catalog/services', label: 'Service Categories', icon: Wrench, roles: ['super_admin'] },
       { to: '/catalog/products', label: 'Products', icon: Package, roles: ['super_admin'] },
+      { to: '/catalog/preview', label: 'Catalog Preview', icon: Eye, roles: ['super_admin'] },
+      { to: '/catalog/import-export', label: 'Import / Export', icon: FileSpreadsheet, roles: ['super_admin'] },
       { to: '/catalog/provider-requests', label: 'Provider Requests', icon: Package, roles: ['super_admin'] },
     ],
   },
@@ -69,7 +73,6 @@ const NAV_SECTIONS = [
       { to: '/settings/admin-store-location', label: 'Admin Store Location', icon: MapPin, roles: ['super_admin'] },
       { to: '/settings/warehouse', label: 'Warehouse Location', icon: MapPin, roles: ['super_admin'] },
       { to: '/settings/form-fields', label: 'Form Fields', icon: FileText, roles: ['super_admin'] },
-      { to: '/settings/themes', label: 'Theme Settings', icon: Settings, roles: ['super_admin'] },
     ],
   },
   {
@@ -269,8 +272,12 @@ function getPageTitle(pathname) {
     '/delivery/approvals': 'Delivery Approvals',
     '/services/approvals': 'Service Provider Approvals',
     '/customers': 'Customers',
-    '/catalog/categories': 'Categories',
+    '/catalog/categories': 'Catalog Structure',
+    '/catalog/services': 'Service Categories',
     '/catalog/products': 'Products',
+    '/catalog/preview': 'Catalog Tree Preview',
+    '/catalog/import-export': 'Import / Export Catalog',
+    '/catalog/provider-requests': 'Provider Product Requests',
     '/finance/commissions': 'Commissions',
     '/finance/settlements': 'Settlements',
     '/finance/payments': 'Payments',
@@ -282,7 +289,6 @@ function getPageTitle(pathname) {
     '/settings/admin-store-location': 'Admin Store Location',
     '/settings/warehouse': 'Warehouse Location',
     '/settings/form-fields': 'Form Field Config',
-    '/settings/themes': 'Theme Settings',
     '/reports/revenue': 'Revenue Report',
     '/reports/stores': 'Store Performance',
     '/reports/customers': 'Customer Growth',

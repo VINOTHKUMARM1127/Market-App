@@ -12,28 +12,34 @@ serve(async (req) => {
     return new Response('ok', { headers: corsHeaders })
   }
 
+  if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 })
+  const workerToken = Deno.env.get('MARKET_WORKER_TOKEN');
+  if (!workerToken || req.headers.get('Authorization') !== `Bearer ${workerToken}`) {
+    return new Response('Unauthorized', { status: 401 })
+  }
+
   try {
-    const payload = await req.json()
-    const notification = payload.record // Assuming this is called via Supabase DB webhook on the notifications table
-
-    if (!notification || !notification.user_id || (!notification.title && !notification.body)) {
-      return new Response(JSON.stringify({ error: 'Invalid payload' }), {
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        status: 400,
-      })
+    const { notificationId } = await req.json();
+    if (!notificationId || typeof notificationId !== 'string') {
+      return new Response('Missing notification ID', { status: 400 });
     }
-
-    // Initialize Supabase client with Service Role to read all push tokens
     const supabaseClient = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
-    )
+    );
+    const { data: notification, error: notificationError } = await supabaseClient
+      .from('notifications').select('id, user_id, title, body, metadata, type')
+      .eq('id', notificationId).single();
+    if (notificationError || !notification) {
+      return new Response('Notification unavailable', { status: 404 });
+    }
 
     // Fetch tokens for the user
     const { data: tokens, error: tokensError } = await supabaseClient
       .from('push_tokens')
       .select('token')
       .eq('user_id', notification.user_id)
+      .neq('token', 'simulated_token_for_expo_go')
 
     if (tokensError) {
       throw tokensError

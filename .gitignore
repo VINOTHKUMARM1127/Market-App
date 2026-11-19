@@ -1,0 +1,12 @@
+node_modules
+dist/
+.expo/
+.temp/
+.env
+.env.*
+!.env.example
+*.keystore
+*.apk
+*.aab
+*.zip
+.gradle/

@@ -1,12 +1,13 @@
-import React, { useEffect, useState, useCallback } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, Pressable, StyleSheet, ActivityIndicator, Image } from 'react-native';
+import React, { useState, useCallback, useRef } from 'react';
+import { View, Text, ScrollView, TouchableOpacity, Pressable, StyleSheet, ActivityIndicator, Image, Platform } from 'react-native';
 import { showAlert } from '../../lib/alert';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSelector, useDispatch } from 'react-redux';
-import supabase from '../../lib/supabase';
-import { selectCartItems, selectCartTotal, selectCartGroupName, clearCartWithSync, removeUnavailableItems, syncCartPrices } from '../../store/slices/cartSlice';
+import supabase, { SecureStoreAdapter } from '../../lib/supabase';
+import { selectCartItems, selectCartGroupName, fetchCart, removeUnavailableItems, syncCartPrices } from '../../store/slices/cartSlice';
 import { selectActiveColor, selectSections } from '../../store/slices/themeSlice';
 import { useDeliveryZone } from '../../hooks/useDeliveryZone';
+import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { MapPin, XCircle, CheckCircle, CreditCard, Lightbulb, ShieldCheck, Home, Check, Banknote, Shield, Package, Layers } from 'lucide-react-native';
 import Animated, { useSharedValue, useAnimatedStyle, withSpring } from 'react-native-reanimated';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
@@ -21,9 +22,9 @@ import RequireLogin from '../../components/RequireLogin';
  * 4.3: Delivery zone check — calls RPC, blocks if out of range.
  */
 export default function CheckoutScreen({ navigation }) {
+  const { isDesktop } = useResponsiveLayout();
   const dispatch = useDispatch();
   const items = useSelector(selectCartItems);
-  const subtotal = useSelector(selectCartTotal);
   const activeColor = useSelector(selectActiveColor);
   const sections = useSelector(selectSections);
   const cartGroupName = useSelector(selectCartGroupName);
@@ -31,7 +32,6 @@ export default function CheckoutScreen({ navigation }) {
   const storeId = useSelector((state) => state.cart.storeId);
   const storeName = useSelector((state) => state.cart.storeName);
   const sectionId = useSelector((state) => state.cart.sectionId);
-  const adminStoreId = useSelector((state) => state.storeContext.adminStoreId);
 
   // Group items by section
   const itemsBySection = React.useMemo(() => {
@@ -59,11 +59,12 @@ export default function CheckoutScreen({ navigation }) {
     transform: [{ scale: btnScale.value }]
   }));
 
-  const { checkZone, checking, result: zoneResult, resetZone } = useDeliveryZone();
+  const { checkZone, checking, result: zoneResult, error: zoneError, resetZone } = useDeliveryZone();
   const [addresses, setAddresses] = useState([]);
   const [selectedAddress, setSelectedAddress] = useState(null);
   const [paymentMethod, setPaymentMethod] = useState('razorpay');
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [liveIsVerified, setLiveIsVerified] = useState(profile?.verification_status === 'verified');
   const [checkingVerification, setCheckingVerification] = useState(true);
 
@@ -99,25 +100,13 @@ export default function CheckoutScreen({ navigation }) {
     }, [profile?.id, items.length, dispatch])
   );
 
-  useEffect(() => {
-    async function loadSettings() {
-      const { data: settings } = await supabase
-        .from('app_settings')
-        .select('key, value');
-      const settingsMap = {};
-      (settings || []).forEach((s) => { settingsMap[s.key] = s.value; });
-      setAppSettings(settingsMap);
-    }
-    loadSettings();
-  }, []);
-
   const hasPickedDefault = React.useRef(false);
   const selectedAddressRef = React.useRef(null);
 
   function handleAddressSelect(addr) {
     setSelectedAddress(addr);
     selectedAddressRef.current = addr;
-    if (addr?.lat && addr?.lng) {
+    if (addr?.lat != null && addr?.lng != null) {
       checkZone(addr.lat, addr.lng);
     } else {
       resetZone();
@@ -158,181 +147,121 @@ export default function CheckoutScreen({ navigation }) {
 
   useFocusEffect(useCallback(() => { fetchAddresses(); }, [fetchAddresses]));
 
-  // Computed totals from the RPC response — never local constants (rule 4.3)
-  const deliveryCharge = zoneResult?.in_range ? parseFloat(zoneResult.delivery_charge || 0) : 0;
-  const platformFeePercent = zoneResult?.in_range ? parseFloat(zoneResult.platform_fee_percent || 0) : 0;
-  const platformFee = Math.round(subtotal * platformFeePercent / 100);
+  const orderGroups = paymentMethod === 'razorpay'
+    ? [itemsBySection[selectedSectionIdx] || itemsBySection[0]].filter(Boolean)
+    : itemsBySection;
+  const subtotal = orderGroups.reduce((total, group) => total + group.subtotal, 0);
+  const deliveryCharge = zoneResult?.in_range ? Number(zoneResult.delivery_charge || 0) * orderGroups.length : 0;
+  const platformFeePercent = zoneResult?.in_range ? Number(zoneResult.platform_fee_percent || 0) : 0;
+  const platformFee = orderGroups.reduce((total, group) =>
+    total + Math.round(group.subtotal * platformFeePercent) / 100, 0);
   const grandTotal = subtotal + deliveryCharge + platformFee;
-
-  const canCheckout = zoneResult?.in_range && selectedAddress && !submitting;
+  const canCheckout = Boolean(profile?.id && zoneResult?.in_range && selectedAddress &&
+    orderGroups.length && !checking && !checkingVerification && !submitting &&
+    (paymentMethod !== 'cod' || liveIsVerified));
 
   async function handlePlaceOrder() {
-    if (!canCheckout) return;
+    if (!canCheckout || submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
 
     try {
-      // 0. Pre-validate items
-      const result = await validateCartItems(items, storeId);
+      const selectedItems = orderGroups.flatMap((group) => group.items);
+      const result = await validateCartItems(selectedItems, storeId);
       if (!result.valid) {
         dispatch(removeUnavailableItems(result.unavailableIds));
-        showAlert(
-          'Items Removed',
-          'Some items in your cart are no longer available or have no purchasable price:\n\n' +
-          result.messages.join('\n')
-        );
-        navigation.goBack();
+        showAlert('Items Unavailable', result.messages.join('\n'));
         return;
       }
 
-      // 1. Prevent duplicate orders for Razorpay (Rule 1.3)
-      let order = null;
-      if (paymentMethod === 'razorpay') {
-        const { data: existingOrder } = await supabase
-          .from('orders')
-          .select('id, created_at')
-          .eq('customer_id', profile.id)
-          .eq('section_id', sectionId)
-          .eq('status', 'pending')
-          .eq('payment_method', 'razorpay')
-          .eq('store_id', storeId || adminStoreId)
-          .gte('created_at', new Date(Date.now() - 10 * 60000).toISOString())
-          .order('created_at', { ascending: false })
-          .limit(1)
-          .maybeSingle();
+      const orderSections = orderGroups.map((group) => ({
+        section_id: group.sectionId || sectionId,
+        items: group.items.map((item) => ({
+          product_id: item.productId,
+          variant_id: item.variantId || null,
+          quantity: item.quantity,
+        })).sort((a, b) => (a.product_id + a.variant_id).localeCompare(b.product_id + b.variant_id)),
+      })).sort((a, b) => String(a.section_id).localeCompare(String(b.section_id)));
 
-        if (existingOrder) {
-          // Verify the existing order still matches the current cart
-          const { data: existingFull } = await supabase
-            .from('orders').select('total, delivery_address, delivery_lat, delivery_lng, order_items(product_id, quantity, variant_id)')
-            .eq('id', existingOrder.id).single();
+      const fingerprint = JSON.stringify([orderSections, storeId, paymentMethod,
+        selectedAddress.id, selectedAddress.updated_at]);
+      const attemptKey = `checkout-attempt.${profile.id}`;
+      const saved = JSON.parse(await SecureStoreAdapter.getItem(attemptKey) || 'null');
+      const requestId = saved?.fingerprint === fingerprint
+        ? saved.requestId
+        : `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+      await SecureStoreAdapter.setItem(attemptKey, JSON.stringify({ fingerprint, requestId }));
 
-          const itemsMatch = existingFull?.order_items?.length === items.length &&
-            existingFull.order_items.every(oi =>
-              items.some(ci =>
-                ci.productId === oi.product_id &&
-                ci.quantity === oi.quantity &&
-                (ci.variantId || null) === (oi.variant_id || null)
-              )
-            );
-
-          const addressMatch =
-            existingFull?.delivery_address === selectedAddress.address_text &&
-            existingFull?.delivery_lat === selectedAddress.lat &&
-            existingFull?.delivery_lng === selectedAddress.lng;
-
-          if (itemsMatch && addressMatch) {
-            order = existingOrder;
-          } else {
-            // Cart changed — cancel stale order and create a new one
-            await supabase.from('orders').update({ status: 'cancelled' }).eq('id', existingOrder.id);
-          }
-        }
+      const { data: placed, error } = await supabase.rpc('place_market_checkout', {
+        p_request_id: requestId,
+        p_sections: orderSections,
+        p_store_id: storeId || null,
+        p_payment_method: paymentMethod,
+        p_delivery_address: selectedAddress.address_text,
+        p_delivery_lat: selectedAddress.lat,
+        p_delivery_lng: selectedAddress.lng,
+      });
+      if (error) throw error;
+      const first = placed?.[0];
+      if (!first) throw new Error('The order could not be loaded. Please retry.');
+      if (first.status === 'cancelled') {
+        await SecureStoreAdapter.removeItem(attemptKey);
+        showAlert('Checkout Expired', 'Place the order again to continue.');
+        return;
       }
 
-      if (!order) {
-        if (itemsBySection.length > 1) {
-          if (paymentMethod === 'cod') {
-            // Place one individual order per section
-            const placedOrderIds = [];
-            for (let i = 0; i < itemsBySection.length; i++) {
-              const secGroup = itemsBySection[i];
-              const { data: newOrderId, error: orderErr } = await supabase.rpc('place_order', {
-                p_section_id: secGroup.sectionId,
-                p_store_id: storeId || null,
-                p_items: secGroup.items.map((item) => ({
-                  product_id: item.productId,
-                  variant_id: item.variantId || null,
-                  quantity: item.quantity,
-                })),
-                p_payment_method: 'cod',
-                p_delivery_address: selectedAddress.address_text,
-                p_delivery_lat: selectedAddress.lat,
-                p_delivery_lng: selectedAddress.lng,
-              });
-              if (orderErr) throw orderErr;
-              placedOrderIds.push(newOrderId);
-            }
-            dispatch(clearCartWithSync(profile.id));
-            navigation.replace('OrderConfirmation', { orderId: placedOrderIds[0], orderIds: placedOrderIds });
-            return;
-          } else {
-            // Razorpay with multiple sections: place order for selected section
-            const targetSec = itemsBySection[selectedSectionIdx] || itemsBySection[0];
-            const { data: newOrderId, error: orderErr } = await supabase.rpc('place_order', {
-              p_section_id: targetSec.sectionId,
-              p_store_id: storeId || null,
-              p_items: targetSec.items.map((item) => ({
-                product_id: item.productId,
-                variant_id: item.variantId || null,
-                quantity: item.quantity,
-              })),
-              p_payment_method: 'razorpay',
-              p_delivery_address: selectedAddress.address_text,
-              p_delivery_lat: selectedAddress.lat,
-              p_delivery_lng: selectedAddress.lng,
-            });
-            if (orderErr) throw orderErr;
-            const { data: fullOrder, error: fetchErr } = await supabase
-              .from('orders').select('*').eq('id', newOrderId).single();
-            if (fetchErr) throw fetchErr;
-            const serverGrandTotal = Number(fullOrder.total) + Number(fullOrder.delivery_charge) + Number(fullOrder.platform_fee);
-            navigation.replace('Payment', { orderId: fullOrder.id, amount: serverGrandTotal });
-            return;
-          }
-        } else {
-          // Single section checkout
-          const targetSectionId = itemsBySection[0]?.sectionId || sectionId;
-          const { data: newOrderId, error: orderErr } = await supabase.rpc('place_order', {
-            p_section_id: targetSectionId,
-            p_store_id: storeId || null,
-            p_items: items.map((item) => ({
-              product_id: item.productId,
-              variant_id: item.variantId || null,
-              quantity: item.quantity,
-            })),
-            p_payment_method: paymentMethod,
-            p_delivery_address: selectedAddress.address_text,
-            p_delivery_lat: selectedAddress.lat,
-            p_delivery_lng: selectedAddress.lng,
-          });
-          if (orderErr) throw orderErr;
-
-          // Re-fetch the authoritative row — server may have priced this differently
-          const { data: fullOrder, error: fetchErr } = await supabase
-            .from('orders').select('*').eq('id', newOrderId).single();
-          if (fetchErr) throw fetchErr;
-          order = fullOrder;
-        }
+      if (paymentMethod === 'razorpay' && first.status === 'pending') {
+        navigation.replace('Payment', { orderId: first.order_id, amount: Number(first.amount) });
+        return;
       }
 
-      if (paymentMethod === 'razorpay') {
-        const serverGrandTotal = Number(order.total) + Number(order.delivery_charge) + Number(order.platform_fee);
-        navigation.replace('Payment', { orderId: order.id, amount: serverGrandTotal });
-      } else {
-        // COD payment row is now created inside place_order
-        dispatch(clearCartWithSync(profile.id));
-        navigation.replace('OrderConfirmation', { orderId: order.id });
-      }
+      await dispatch(fetchCart(profile.id));
+      await SecureStoreAdapter.removeItem(attemptKey);
+      navigation.replace('OrderConfirmation', { orderId: first.order_id, orderIds: placed.map((order) => order.order_id) });
     } catch (err) {
-      if (err.message && err.message.includes('WORLD_CONFLICT:')) {
-        const msg = err.message.replace('WORLD_CONFLICT:', '').trim();
-        showAlert('Account Conflict', msg, [
-          { text: 'Sign Out', onPress: () => supabase.auth.signOut(), style: 'destructive' },
-          { text: 'Cancel', style: 'cancel' },
-        ]);
-      } else {
-        showAlert('Error', err.message);
-      }
+      showAlert('Checkout Could Not Finish', err.message || String(err));
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }
 
+  const placeOrderPanel = (
+      <View style={[styles.footer, isDesktop && styles.footerDesktop]}>
+        <View style={styles.footerContent}>
+          <View style={styles.footerTotalCol}>
+            <Text style={styles.footerTotalLabel}>Total Amount</Text>
+            <Text style={styles.footerTotalPrice}>₹{grandTotal.toLocaleString('en-IN')}</Text>
+          </View>
+          <Animated.View style={[animatedBtnStyle, { flex: 1.2 }]}>
+            <Pressable
+              style={[styles.placeBtn, { backgroundColor: activeColor }, !canCheckout && styles.disabled]}
+              onPress={handlePlaceOrder}
+              disabled={!canCheckout}
+              onPressIn={() => (btnScale.value = withSpring(0.96))}
+              onPressOut={() => (btnScale.value = withSpring(1))}
+            >
+              {submitting ? (
+                <ActivityIndicator color={COLORS.white} />
+              ) : (
+                <>
+                  <Shield size={20} color={COLORS.white} />
+                  <Text style={styles.placeBtnText}>Place Order</Text>
+                </>
+              )}
+            </Pressable>
+          </Animated.View>
+        </View>
+      </View>
+  );
+
   return (
     <RequireLogin>
       <View style={styles.container}>
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        
+      <ScrollView contentContainerStyle={[styles.scroll, isDesktop && styles.scrollDesktop]} showsVerticalScrollIndicator={false}>
+        {isDesktop && <Text style={styles.deskTitle}>Checkout</Text>}
+        <View style={isDesktop ? styles.deskRow : undefined}>
+        <View style={isDesktop ? styles.deskLeft : undefined}>
         {/* Path & Group badge */}
         <View style={styles.pathInfo}>
           <View style={styles.pathRow}>
@@ -433,6 +362,7 @@ export default function CheckoutScreen({ navigation }) {
 
         {/* Delivery zone check result — rule 4.3 */}
         {checking && <ActivityIndicator color={activeColor} style={{ padding: SPACING.xl }} />}
+        {zoneError && <Text accessibilityRole="alert" style={{ color: COLORS.danger }}>{zoneError}</Text>}
         {selectedAddress && !selectedAddress.lat && !selectedAddress.lng && !zoneResult && (
           <View style={styles.zoneError}>
             <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
@@ -566,8 +496,10 @@ export default function CheckoutScreen({ navigation }) {
           )}
         </View>
 
+        </View>
+        <View style={isDesktop ? styles.deskRight : undefined}>
         {/* Order Summary (Bento Style with Section Breakdown) */}
-        <View style={styles.section}>
+        <View style={[styles.section, isDesktop && styles.summaryDesktop]}>
           <View style={styles.summaryHeaderRow}>
             <Text style={styles.sectionTitle}>Order Summary</Text>
             <Text style={styles.summaryItemsText}>{items.length} {items.length === 1 ? 'Item' : 'Items'}</Text>
@@ -603,7 +535,7 @@ export default function CheckoutScreen({ navigation }) {
                   </TouchableOpacity>
                 );
               })}
-            </ScrollView>
+      </ScrollView>
           )}
           
           <View style={styles.summaryCard}>
@@ -666,35 +598,12 @@ export default function CheckoutScreen({ navigation }) {
             </View>
           </View>
         </View>
+        {isDesktop && placeOrderPanel}
+        </View>
+        </View>
       </ScrollView>
 
-      {/* Place order CTA panel */}
-      <View style={styles.footer}>
-        <View style={styles.footerContent}>
-          <View style={styles.footerTotalCol}>
-            <Text style={styles.footerTotalLabel}>Total Amount</Text>
-            <Text style={styles.footerTotalPrice}>₹{grandTotal.toLocaleString('en-IN')}</Text>
-          </View>
-          <Animated.View style={[animatedBtnStyle, { flex: 1.2 }]}>
-            <Pressable
-              style={[styles.placeBtn, { backgroundColor: activeColor }, !canCheckout && styles.disabled]}
-              onPress={handlePlaceOrder}
-              disabled={!canCheckout}
-              onPressIn={() => (btnScale.value = withSpring(0.96))}
-              onPressOut={() => (btnScale.value = withSpring(1))}
-            >
-              {submitting ? (
-                <ActivityIndicator color={COLORS.white} />
-              ) : (
-                <>
-                  <Shield size={20} color={COLORS.white} />
-                  <Text style={styles.placeBtnText}>Place Order</Text>
-                </>
-              )}
-            </Pressable>
-          </Animated.View>
-        </View>
-      </View>
+      {!isDesktop && placeOrderPanel}
     </View>
     </RequireLogin>
   );
@@ -703,6 +612,13 @@ export default function CheckoutScreen({ navigation }) {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
   scroll: { padding: SPACING.lg, paddingBottom: 100 },
+  scrollDesktop: { paddingHorizontal: 48, paddingTop: 32, paddingBottom: 48, width: '100%', maxWidth: 1440, alignSelf: 'center' },
+  deskTitle: { fontFamily: 'PlusJakartaSans_800ExtraBold', fontSize: 34, lineHeight: 42, letterSpacing: -0.6, marginBottom: 24 },
+  deskRow: { flexDirection: 'row', gap: 32, alignItems: 'flex-start' },
+  deskLeft: { flex: 1 },
+  deskRight: { width: 460, flexShrink: 0, ...(Platform.OS === 'web' ? { position: 'sticky', top: 24 } : {}) },
+  summaryDesktop: { backgroundColor: '#fff', borderWidth: 1, borderColor: COLORS.borderLight, borderRadius: 24, padding: 24, marginBottom: 0 },
+  footerDesktop: { position: 'relative', backgroundColor: '#fff', borderWidth: 1, borderColor: COLORS.borderLight, borderTopWidth: 1, borderRadius: 24, padding: 20, marginTop: 16 },
   section: { marginBottom: SPACING.xxl },
   sectionTitle: { ...FONTS.h3, fontSize: 18, marginBottom: SPACING.md },
   

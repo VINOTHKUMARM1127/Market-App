@@ -26,8 +26,8 @@ export default function WishlistScreen({ navigation }) {
   const removedIds = useSelector(selectWishlistRemovedIds);
   const hasFetched = useSelector(selectWishlistHasFetched);
 
-  const { numColumns, actualContainerWidth } = useResponsiveLayout();
-  const CARD_WIDTH = (actualContainerWidth - GRID_PADDING * 2 - CARD_GAP * (numColumns - 1)) / numColumns;
+  const { numColumns, innerWidth, pagePadding, cardGap } = useResponsiveLayout();
+  const CARD_WIDTH = Math.floor((innerWidth - cardGap * (numColumns - 1)) / numColumns);
 
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -170,8 +170,8 @@ export default function WishlistScreen({ navigation }) {
         data={visibleProducts}
         key={`grid-wishlist-${numColumns}`}
         numColumns={numColumns}
-        contentContainerStyle={{ paddingHorizontal: GRID_PADDING, paddingVertical: SPACING.md }}
-        columnWrapperStyle={{ gap: CARD_GAP, marginBottom: CARD_GAP }}
+        contentContainerStyle={{ paddingHorizontal: pagePadding, paddingVertical: SPACING.md }}
+        columnWrapperStyle={{ gap: cardGap, marginBottom: cardGap }}
         keyExtractor={(item) => item.id}
         initialNumToRender={8}
         maxToRenderPerBatch={6}

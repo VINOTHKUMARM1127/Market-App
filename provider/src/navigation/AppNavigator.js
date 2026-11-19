@@ -92,8 +92,10 @@ export default function AppNavigator() {
       return;
     }
 
-    import('../lib/pushNotifications').then(module => {
-      module.registerForPushNotificationsAsync(userId);
+    import('../lib/pushNotifications').then(async (module) => {
+      if (await module.loadPushSubscription(userId)) {
+        await module.registerForPushNotificationsAsync(userId);
+      }
     }).catch(err => console.warn('Push registration failed:', err));
   }
 

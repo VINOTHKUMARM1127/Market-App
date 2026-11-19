@@ -116,12 +116,31 @@ export default function StaffAccounts() {
           <div>
             <label className="input-label flex items-center gap-2"><Shield size={14} /> Category Scope</label>
             <p className="text-xs text-slate-500 mb-2">Select which categories this user can access. Enforced by RLS.</p>
-            <div className="grid grid-cols-2 gap-2 max-h-[200px] overflow-y-auto p-3 rounded-xl bg-surface-800/50">
-              {categories.map((c) => (
-                <label key={c.id} className="flex items-center gap-2 cursor-pointer p-2 rounded-lg hover:bg-slate-100">
-                  <input type="checkbox" checked={form.selectedCategories.includes(c.id)} onChange={() => toggleCategory(c.id)} className="w-4 h-4 rounded border-white/[0.2] bg-surface-800" />
-                  <span className="text-sm text-slate-600">{c.section?.name ? `[${c.section.name}] ` : ''}{c.name}</span>
-                </label>
+            <div className="space-y-3 max-h-[260px] overflow-y-auto p-3 rounded-xl bg-slate-50 border border-slate-200">
+              {Object.entries(
+                categories.reduce((acc, c) => {
+                  const secName = c.section?.name || 'General';
+                  if (!acc[secName]) acc[secName] = [];
+                  acc[secName].push(c);
+                  return acc;
+                }, {})
+              ).map(([secName, cats]) => (
+                <div key={secName} className="space-y-1.5">
+                  <p className="text-xs font-bold text-slate-500 uppercase tracking-wider px-1">{secName}</p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {cats.map((c) => (
+                      <label key={c.id} className="flex items-center gap-2 cursor-pointer p-2 rounded-lg hover:bg-slate-100 bg-white border border-slate-200/70 transition-colors">
+                        <input
+                          type="checkbox"
+                          checked={form.selectedCategories.includes(c.id)}
+                          onChange={() => toggleCategory(c.id)}
+                          className="w-4 h-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+                        />
+                        <span className="text-xs font-medium text-slate-700 truncate">{c.name}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
               ))}
             </div>
           </div>

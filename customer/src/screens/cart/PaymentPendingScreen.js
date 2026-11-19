@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity, BackHandler, ActivityIndicato
 import { useSelector, useDispatch } from 'react-redux';
 import { selectActiveColor } from '../../store/slices/themeSlice';
 import supabase from '../../lib/supabase';
-import { clearCart, clearCartWithSync } from '../../store/slices/cartSlice';
+import { fetchCart } from '../../store/slices/cartSlice';
 import { RefreshCcw, AlertTriangle, ArrowLeft } from 'lucide-react-native';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import LottieView from 'lottie-react-native';
@@ -17,6 +17,7 @@ export default function PaymentPendingScreen({ route, navigation }) {
   const [status, setStatus] = useState('checking'); // checking, success, failed, timeout
   const [secondsLeft, setSecondsLeft] = useState(60);
   const timerRef = useRef(null);
+  const finished = useRef(false);
 
   useEffect(() => {
     // Prevent back button from going back to payment checkout
@@ -26,7 +27,7 @@ export default function PaymentPendingScreen({ route, navigation }) {
     });
 
     // Subscribe to realtime order updates
-    if (!orderId) return;
+    if (!orderId) return () => backHandler.remove();
     const channel = supabase
       .channel(`order-${orderId}-payment`)
       .on('postgres_changes', {
@@ -71,15 +72,19 @@ export default function PaymentPendingScreen({ route, navigation }) {
   }
 
   function handleStatusChange(newStatus) {
+    if (finished.current) return;
     if (['confirmed', 'processing', 'ready', 'out_for_delivery', 'delivered'].includes(newStatus)) {
+      finished.current = true;
       setStatus('success');
       if (timerRef.current) clearInterval(timerRef.current);
-      dispatch(clearCartWithSync(profile?.id || user?.id));
+      const customerId = profile?.id || user?.id;
+      if (customerId) dispatch(fetchCart(customerId));
       // Small delay for UX, then navigate to success
       setTimeout(() => {
         navigation.replace('OrderConfirmation', { orderId });
       }, 1500);
     } else if (newStatus === 'cancelled') {
+      finished.current = true;
       setStatus('failed');
       if (timerRef.current) clearInterval(timerRef.current);
     }

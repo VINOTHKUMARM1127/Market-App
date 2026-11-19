@@ -30,6 +30,8 @@ export default function Dashboard() {
   });
   const [ordersTrend, setOrdersTrend] = useState([]);
   const [revBySection, setRevBySection] = useState([]);
+  const [revByGroup, setRevByGroup] = useState([]);
+  const [revMode, setRevMode] = useState('section'); // 'section' | 'group'
   const [recentActivity, setRecentActivity] = useState([]);
 
   useEffect(() => {
@@ -137,25 +139,44 @@ export default function Dashboard() {
       }
       setOrdersTrend(trendData);
 
-      // Revenue by section
-      const { data: sections } = await supabase
-        .from('sections')
-        .select('id, name');
+      // Revenue by Section and by Group in ONE aggregated query (no N+1 loop)
+      const [{ data: deliveredItems }, { data: allSections }, { data: allGroups }] = await Promise.all([
+        supabase
+          .from('order_items')
+          .select('total_price, section_id, order:orders!inner(status)')
+          .eq('order.status', 'delivered'),
+        supabase.from('sections').select('id, name, theme_color, group_id').order('sort_order'),
+        supabase.from('section_groups').select('id, name').order('sort_order'),
+      ]);
 
-      if (sections) {
-        const sectionRevenue = [];
-        for (const section of sections) {
-          const { data: sectionItems } = await supabase
-            .from('order_items')
-            .select('total_price, order:orders!inner(status)')
-            .eq('section_id', section.id)
-            .eq('order.status', 'delivered');
-
-          const total = sectionItems?.reduce((sum, i) => sum + (parseFloat(i.total_price) || 0), 0) || 0;
-          sectionRevenue.push({ name: section.name, revenue: total });
+      const sectionTotals = {};
+      (deliveredItems || []).forEach((item) => {
+        if (item.section_id) {
+          sectionTotals[item.section_id] = (sectionTotals[item.section_id] || 0) + (parseFloat(item.total_price) || 0);
         }
-        setRevBySection(sectionRevenue);
-      }
+      });
+
+      const sectionRevenue = (allSections || []).map((s) => ({
+        id: s.id,
+        name: s.name,
+        revenue: sectionTotals[s.id] || 0,
+        color: s.theme_color,
+      }));
+      setRevBySection(sectionRevenue);
+
+      const groupTotals = {};
+      (allSections || []).forEach((s) => {
+        if (s.group_id) {
+          groupTotals[s.group_id] = (groupTotals[s.group_id] || 0) + (sectionTotals[s.id] || 0);
+        }
+      });
+
+      const groupRevenue = (allGroups || []).map((g) => ({
+        id: g.id,
+        name: g.name,
+        revenue: groupTotals[g.id] || 0,
+      }));
+      setRevByGroup(groupRevenue);
 
       // Recent activity
       const { data: activity } = await supabase
@@ -324,11 +345,35 @@ export default function Dashboard() {
           </ResponsiveContainer>
         </div>
 
-        {/* Revenue by Section */}
+        {/* Revenue by Section / Group */}
         <div className="glass-card p-6">
-          <h3 className="text-sm font-semibold text-slate-800 mb-4">Revenue by Section</h3>
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-sm font-semibold text-slate-800">
+              Revenue {revMode === 'section' ? 'by Section' : 'by Group'}
+            </h3>
+            <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+              <button
+                type="button"
+                onClick={() => setRevMode('section')}
+                className={`text-xs px-2.5 py-1 rounded-md font-medium transition-colors ${
+                  revMode === 'section' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                Sections
+              </button>
+              <button
+                type="button"
+                onClick={() => setRevMode('group')}
+                className={`text-xs px-2.5 py-1 rounded-md font-medium transition-colors ${
+                  revMode === 'group' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                Groups
+              </button>
+            </div>
+          </div>
           <ResponsiveContainer width="100%" height={280}>
-            <BarChart data={revBySection}>
+            <BarChart data={revMode === 'section' ? revBySection : revByGroup}>
               <CartesianGrid strokeDasharray="3 3" stroke="rgba(0,0,0,0.06)" />
               <XAxis
                 dataKey="name"
@@ -348,8 +393,11 @@ export default function Dashboard() {
                 formatter={(value) => [`₹${value.toLocaleString('en-IN')}`, 'Revenue']}
               />
               <Bar dataKey="revenue" radius={[6, 6, 0, 0]} maxBarSize={50}>
-                {revBySection.map((_, idx) => (
-                  <Cell key={idx} fill={CHART_COLORS[idx % CHART_COLORS.length]} />
+                {(revMode === 'section' ? revBySection : revByGroup).map((item, idx) => (
+                  <Cell
+                    key={idx}
+                    fill={item.color || CHART_COLORS[idx % CHART_COLORS.length]}
+                  />
                 ))}
               </Bar>
             </BarChart>

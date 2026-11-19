@@ -10,9 +10,13 @@ import { selectSections, selectGroups } from '../store/slices/themeSlice';
 import { showAlert } from '../lib/alert';
 import { thumbnailUrl } from '../lib/imageUtils';
 import useRequireAuth from '../hooks/useRequireAuth';
+import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 
 const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = false, onToggleWishlist, skipEntrance = false, unavailableLabel }) => {
   const isUnavailable = Boolean(unavailableLabel);
+  const { isDesktop, isTablet } = useResponsiveLayout();
+  const roomy = isDesktop || isTablet;
+  const accent = themeColor || COLORS.brand;
   const handlePress = React.useCallback(() => {
     if (isUnavailable) return;
     if (onPress) onPress(product);
@@ -90,11 +94,15 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
         <CardInner style={[styles.card, !isWeb ? animatedStyle : undefined, isUnavailable && { opacity: 0.55 }]}>
           
           {/* Top Badges & Actions */}
-          {Boolean(product.is_bestseller) && (
+          {hasDiscount && discountPercent > 0 ? (
+            <View style={styles.dealRibbonBadge}>
+              <Text style={styles.dealRibbonText}>{discountPercent}% OFF</Text>
+            </View>
+          ) : Boolean(product.is_bestseller) ? (
             <View style={styles.bestsellerBadge}>
               <Text style={styles.bestsellerText}>BESTSELLER</Text>
             </View>
-          )}
+          ) : null}
           
           <TouchableOpacity 
             style={styles.favoriteBtn} 
@@ -120,16 +128,21 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
           
           <View style={styles.info}>
             {product.brand ? <Text style={styles.brand}>{product.brand}</Text> : null}
-            <Text style={styles.name} numberOfLines={2}>{product.name}</Text>
+            <Text style={[styles.name, roomy && styles.nameRoomy]} numberOfLines={2}>{product.name}</Text>
+            {(hasVariants ? defaultVariant?.label : product.unit) ? (
+              <Text style={styles.unitText} numberOfLines={1}>
+                {hasVariants ? defaultVariant?.label : product.unit}
+              </Text>
+            ) : null}
             
             <View style={styles.priceRow}>
+              <Text style={[styles.currentPrice, roomy && styles.currentPriceRoomy, !validPrice && { fontSize: 12, color: COLORS.textMuted }]}>{price}</Text>
+              {hasDiscount && <Text style={styles.originalPrice}>{originalPrice}</Text>}
               {hasDiscount && (
-                <View style={styles.discountBadge}>
-                  <Text style={styles.discountText}>↓{discountPercent}%</Text>
+                <View style={[styles.discountBadge, { backgroundColor: accent + '18' }]}>
+                  <Text style={[styles.discountText, { color: accent }]}>{discountPercent}% OFF</Text>
                 </View>
               )}
-              {hasDiscount && <Text style={styles.originalPrice}>{originalPrice}</Text>}
-              <Text style={[styles.currentPrice, !validPrice && { fontSize: 12, color: COLORS.textMuted }]}>{price}</Text>
             </View>
           </View>
 
@@ -150,21 +163,22 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
               <TouchableOpacity 
                 style={[
                   styles.addBtn, 
-                  themeColor ? { backgroundColor: themeColor } : {},
-                  !validPrice && { backgroundColor: COLORS.border }
+                  { borderColor: accent },
+                  !validPrice && { borderColor: COLORS.border, backgroundColor: COLORS.surfaceLight }
                 ]}
                 disabled={!validPrice}
                 accessibilityLabel={`Select pack size for ${product.name}`}
                 onPress={handlePress}
               >
-                <Plus size={16} color={COLORS.white} />
+                <Plus size={16} color={validPrice ? accent : COLORS.textMuted} strokeWidth={2.4} />
+                <Text style={[styles.addBtnText, { color: validPrice ? accent : COLORS.textMuted }]}>Add</Text>
               </TouchableOpacity>
             ) : (
               <TouchableOpacity 
                 style={[
                   styles.addBtn, 
-                  themeColor ? { backgroundColor: themeColor } : {},
-                  !validPrice && { backgroundColor: COLORS.border }
+                  { borderColor: accent },
+                  !validPrice && { borderColor: COLORS.border, backgroundColor: COLORS.surfaceLight }
                 ]}
                 disabled={!validPrice}
                 accessibilityLabel={`Add ${product.name} to cart`}
@@ -239,7 +253,8 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
                   doAdd();
                 }}
               >
-                <Plus size={16} color={COLORS.white} />
+                <Plus size={16} color={validPrice ? accent : COLORS.textMuted} strokeWidth={2.4} />
+                <Text style={[styles.addBtnText, { color: validPrice ? accent : COLORS.textMuted }]}>Add</Text>
               </TouchableOpacity>
             )
           )}
@@ -258,7 +273,7 @@ const styles = StyleSheet.create({
   },
   card: {
     backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.lg,
+    borderRadius: 22,
     overflow: 'hidden',
     flex: 1,
     borderWidth: 1,
@@ -275,6 +290,28 @@ const styles = StyleSheet.create({
         shadowRadius: 4,
       }
     }),
+  },
+  dealRibbonBadge: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    backgroundColor: '#E03E2D',
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderBottomRightRadius: 10,
+    zIndex: 10,
+  },
+  dealRibbonText: {
+    fontFamily: 'PlusJakartaSans_700Bold',
+    fontSize: 9,
+    color: COLORS.white,
+    letterSpacing: 0.2,
+  },
+  unitText: {
+    ...FONTS.medium,
+    fontSize: 11,
+    color: COLORS.textMuted,
+    marginBottom: 2,
   },
   bestsellerBadge: {
     position: 'absolute',
@@ -342,16 +379,18 @@ const styles = StyleSheet.create({
   },
   name: {
     ...FONTS.medium,
-    fontSize: 12,
-    lineHeight: 16,
-    minHeight: 32,
+    fontSize: 13,
+    lineHeight: 17,
+    minHeight: 34,
     color: COLORS.textPrimary,
     marginBottom: SPACING.sm,
   },
   priceRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    flexWrap: 'wrap',
+    columnGap: 6,
+    rowGap: 2,
     marginBottom: 6,
   },
   discountBadge: {
@@ -362,21 +401,22 @@ const styles = StyleSheet.create({
   },
   discountText: {
     ...FONTS.bold,
-    fontSize: 9,
+    fontSize: 10,
     color: COLORS.brand,
   },
   originalPrice: {
     ...FONTS.medium,
-    fontSize: 10,
+    fontSize: 12,
     color: COLORS.textMuted,
     textDecorationLine: 'line-through',
   },
   currentPrice: {
     ...FONTS.bold,
-    fontSize: 14,
+    fontSize: 16,
     color: COLORS.textPrimary,
-    marginLeft: 'auto',
   },
+  currentPriceRoomy: { fontSize: 20, lineHeight: 26, fontFamily: 'PlusJakartaSans_800ExtraBold' },
+  nameRoomy: { fontSize: 14, lineHeight: 20, minHeight: 40 },
   tagsRow: {
     flexDirection: 'row',
     marginBottom: 6,
@@ -419,42 +459,31 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
   },
   addBtn: {
-    position: 'absolute',
-    bottom: SPACING.sm,
-    right: SPACING.sm,
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: COLORS.brand,
+    flexDirection: 'row',
+    gap: 6,
+    marginHorizontal: SPACING.sm,
+    marginBottom: SPACING.sm,
+    height: 38,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    backgroundColor: COLORS.white,
     justifyContent: 'center',
     alignItems: 'center',
-    elevation: 2,
-    ...Platform.select({
-      web: {
-        boxShadow: '0px 2px 2px rgba(0, 0, 0, 0.1)',
-      },
-      default: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.1,
-        shadowRadius: 2,
-      }
-    }),
+    ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
   },
+  addBtnText: { fontFamily: 'PlusJakartaSans_700Bold', fontSize: 14, lineHeight: 18 },
   serviceBtn: {
-    position: 'absolute',
-    bottom: SPACING.sm,
-    right: SPACING.sm,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: RADIUS.full,
+    marginHorizontal: SPACING.sm,
+    marginBottom: SPACING.sm,
+    height: 38,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    elevation: 2,
+    ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
   },
   serviceBtnText: {
     ...FONTS.bold,
-    fontSize: 10,
+    fontSize: 14,
     color: COLORS.white,
   },
 });

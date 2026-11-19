@@ -23,6 +23,7 @@ export default function InventoryScreen({ navigation }) {
   const [editModalVisible, setEditModalVisible] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
   const [editPriceInput, setEditPriceInput] = useState('');
+  const [stockInput, setStockInput] = useState('');
 
   useEffect(() => {
     if (store?.id) {
@@ -63,6 +64,7 @@ export default function InventoryScreen({ navigation }) {
   function openEditPrice(item) {
     setEditingItem(item);
     setEditPriceInput(String(item.price));
+    setStockInput(item.stock_quantity == null ? '' : String(item.stock_quantity));
     setEditModalVisible(true);
   }
 
@@ -73,10 +75,15 @@ export default function InventoryScreen({ navigation }) {
       return;
     }
 
+    const stock = stockInput.trim() === '' ? null : Number(stockInput);
+    if (stock !== null && (!Number.isSafeInteger(stock) || stock < 0)) {
+      Alert.alert('Invalid Stock', 'Enter a whole number of available units.');
+      return;
+    }
     try {
       const { error } = await supabase
         .from('store_products')
-        .update({ price: parsedPrice })
+        .update({ price: parsedPrice, stock_quantity: stock })
         .eq('id', editingItem.id);
 
       if (error) throw error;
@@ -140,13 +147,13 @@ export default function InventoryScreen({ navigation }) {
             <Text style={styles.price}>₹{parseFloat(item.price).toLocaleString('en-IN')}</Text>
             <Pencil color={COLORS.brand} size={14} style={{ marginLeft: 4 }} />
           </TouchableOpacity>
-          <Text style={styles.unit}>{product.unit}</Text>
+          <Text style={styles.unit}>{product.unit}{item.stock_quantity != null ? ` · ${item.stock_quantity} available` : ''}</Text>
         </View>
         
         <View style={styles.actions}>
           <View style={styles.actionsTop}>
-            <Text style={[styles.statusText, item.is_available ? styles.statusActive : styles.statusInactive]}>
-              {item.is_available ? 'In Stock' : 'Out of Stock'}
+            <Text style={[styles.statusText, item.is_available && item.stock_quantity !== 0 ? styles.statusActive : styles.statusInactive]}>
+              {item.is_available && item.stock_quantity !== 0 ? 'In Stock' : 'Out of Stock'}
             </Text>
             <Switch
               value={item.is_available}
@@ -226,7 +233,7 @@ export default function InventoryScreen({ navigation }) {
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Edit Price</Text>
+            <Text style={styles.modalTitle}>Edit Price and Stock</Text>
             <Text style={styles.modalSubtitle}>
               Update price for {editingItem?.product?.name || 'this product'}
               {editingItem?.product?.unit ? ` (per ${editingItem.product.unit})` : ''}:
@@ -241,6 +248,16 @@ export default function InventoryScreen({ navigation }) {
               onChangeText={setEditPriceInput}
               autoFocus
               selectTextOnFocus
+            />
+
+            <TextInput
+              style={styles.modalInput}
+              accessibilityLabel="Stock quantity"
+              placeholder="Stock quantity (optional)"
+              placeholderTextColor={COLORS.textMuted}
+              keyboardType="number-pad"
+              value={stockInput}
+              onChangeText={setStockInput}
             />
 
             <View style={styles.modalActions}>

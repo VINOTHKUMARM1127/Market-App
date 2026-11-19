@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { View, Text, SectionList, TouchableOpacity, StyleSheet, ActivityIndicator, RefreshControl } from 'react-native';
+import { View, Text, SectionList, TouchableOpacity, StyleSheet, ActivityIndicator, RefreshControl, Platform } from 'react-native';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { showAlert } from '../../lib/alert';
 import { useSelector, useDispatch } from 'react-redux';
@@ -10,15 +10,21 @@ import { addToCartWithSync } from '../../store/slices/cartSlice';
 import { fetchCatalogProducts } from '../../lib/productHelpers';
 import ImageWithFallback from '../../components/ImageWithFallback';
 import RequireLogin from '../../components/RequireLogin';
+import StatusTimeline from '../../components/StatusTimeline';
 import { ClipboardList, Truck, CheckCircle, MapPin, RotateCcw, AlertTriangle } from 'lucide-react-native';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
+
+const SERVICE_STATUS = {
+  pending: 'Submitted', contacted: 'Contacted', in_progress: 'Scheduled',
+  completed: 'Completed', cancelled: 'Cancelled',
+};
 
 const STATUS_COLORS = {
   pending: '#f59e0b', confirmed: '#3b82f6', processing: '#8b5cf6',
   ready: '#06b6d4', out_for_delivery: '#f97316', delivered: '#22c55e', cancelled: '#ef4444',
 };
 
-export default function OrdersScreen({ navigation }) {
+export default function OrdersScreen({ navigation, route }) {
   const { profile } = useSelector((state) => state.auth);
   const activeColor = useSelector(selectActiveColor);
   const dispatch = useDispatch();
@@ -26,6 +32,16 @@ export default function OrdersScreen({ navigation }) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [activeTab, setActiveTab] = useState('store');
+  const [stage, setStage] = useState('active');
+  const [selectedId, setSelectedId] = useState(null);
+  const [loadError, setLoadError] = useState(null);
+
+  useEffect(() => {
+    if (route.params?.serviceRequests) {
+      setActiveTab('service');
+      navigation.setParams({ serviceRequests: undefined });
+    }
+  }, [navigation, route.params?.serviceRequests]);
 
   const fetchOrders = useCallback(async () => {
     if (!profile) { setLoading(false); return; }
@@ -46,6 +62,9 @@ export default function OrdersScreen({ navigation }) {
           .limit(50)
       ]);
 
+      if (ordersRes.error) throw ordersRes.error;
+      if (servicesRes.error) throw servicesRes.error;
+      setLoadError(null);
       const productOrders = ordersRes.data || [];
       const serviceRequests = servicesRes.data || [];
 
@@ -53,6 +72,8 @@ export default function OrdersScreen({ navigation }) {
         id: sr.id,
         created_at: sr.created_at,
         status: sr.status,
+        providerResponse: sr.provider_response,
+        scheduledAt: sr.scheduled_at,
         total: 0,
         section: { name: 'Services', theme_color: null },
         order_items: [{
@@ -71,7 +92,7 @@ export default function OrdersScreen({ navigation }) {
 
       setOrders(allOrders);
     } catch (err) {
-      console.error('Error fetching orders:', err);
+      setLoadError(err.message);
     } finally {
       setLoading(false);
     }
@@ -183,16 +204,14 @@ export default function OrdersScreen({ navigation }) {
     );
   }
 
-  // Filter by tab: 'store' shows non-service orders, 'service' shows service orders
-  const isServiceOrder = (o) => o.section?.name?.toLowerCase() === 'services';
-  const tabFiltered = orders.filter(o => activeTab === 'service' ? isServiceOrder(o) : !isServiceOrder(o));
-  const activeOrders = tabFiltered.filter(o => o.status !== 'delivered' && o.status !== 'cancelled');
-  const pastOrders = tabFiltered.filter(o => o.status === 'delivered' || o.status === 'cancelled');
-
-  const sections = [
-    { title: 'Active Orders', data: activeOrders },
-    { title: 'Past Orders', data: pastOrders },
-  ].filter(s => s.data.length > 0);
+  // Top toggle: Product orders | Service requests; second toggle: Active | Past
+  const tabFiltered = orders.filter(o => activeTab === 'service' ? !!o.isServiceRequest : !o.isServiceRequest);
+  const isDone = (o) => o.status === 'delivered' || o.status === 'cancelled' || o.status === 'completed' || o.status === 'rejected';
+  const activeOrders = tabFiltered.filter(o => !isDone(o));
+  const pastOrders = tabFiltered.filter(isDone);
+  const accent = activeTab === 'service' ? COLORS.service : COLORS.brand;
+  const listData = stage === 'active' ? activeOrders : pastOrders;
+  const sections = listData.length > 0 ? [{ title: stage === 'active' ? 'Active' : 'Past', data: listData }] : [];
 
   function renderOrderCard(item, isActive) {
     // Determine the first product name/image
@@ -216,7 +235,9 @@ export default function OrdersScreen({ navigation }) {
     
     const payment = item.payments && item.payments.length > 0 ? item.payments[0] : null;
 
-    if (item.status === 'pending' && item.payment_method === 'razorpay') {
+    if (item.isServiceRequest) {
+      displayStatus = item.providerResponse === 'pending' ? 'PROVIDER ASSIGNED' : (SERVICE_STATUS[item.status] || item.status).toUpperCase();
+    } else if (item.status === 'pending' && item.payment_method === 'razorpay') {
       displayStatus = 'AWAITING PAYMENT';
       pillColor = STATUS_COLORS.pending;
       pillBg = STATUS_COLORS.pending + '20';
@@ -238,50 +259,13 @@ export default function OrdersScreen({ navigation }) {
       Icon = CheckCircle; // generic for past
     }
 
-    if (isDesktop) {
-      return (
-        <TouchableOpacity
-          key={item.id}
-          style={styles.desktopRow}
-          activeOpacity={item.isServiceRequest ? 1 : 0.7}
-          onPress={() => {
-            if (!item.isServiceRequest) navigation.navigate('OrderDetail', { orderId: item.id });
-          }}
-        >
-          <Text style={[styles.orderId, { flex: 1 }]}>#{item.id.slice(0, 8).toUpperCase()}</Text>
-          <Text style={[styles.orderDate, { flex: 1 }]}>
-            {new Date(item.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
-          </Text>
-          <View style={{ flex: 1, alignItems: 'flex-start' }}>
-            <View style={[isActive ? styles.statusPill : styles.statusPillPast, { backgroundColor: pillBg }]}>
-              <Icon size={12} color={pillColor} />
-              <Text style={[isActive ? styles.statusText : styles.statusTextPast, { color: pillColor }]}>
-                {displayStatus}
-              </Text>
-            </View>
-          </View>
-          <Text style={[styles.totalPrice, { flex: 1 }, isActive && { color: activeColor }]}>
-            ₹{parseFloat(item.total).toLocaleString('en-IN')}
-          </Text>
-          <View style={{ flex: 1, alignItems: 'flex-end' }}>
-            {isActive ? (
-              <TouchableOpacity onPress={() => navigation.navigate('OrderTracking', { orderId: item.id })}>
-                <Text style={{ color: activeColor, ...FONTS.bold }}>Track</Text>
-              </TouchableOpacity>
-            ) : (
-              <Text style={{ color: COLORS.textSecondary, ...FONTS.bold }}>Details</Text>
-            )}
-          </View>
-        </TouchableOpacity>
-      );
-    }
-
     return (
       <TouchableOpacity
         key={item.id}
-        style={styles.card}
-        activeOpacity={item.isServiceRequest ? 1 : 0.7}
+        style={[styles.card, isDesktop && selectedId === item.id && { borderColor: accent, borderWidth: 2 }]}
+        activeOpacity={item.isServiceRequest && !isDesktop ? 1 : 0.7}
         onPress={() => {
+          if (isDesktop) { setSelectedId(item.id); return; }
           if (!item.isServiceRequest) {
             navigation.navigate('OrderDetail', { orderId: item.id });
           }
@@ -290,7 +274,7 @@ export default function OrdersScreen({ navigation }) {
         {/* Header */}
         <View style={styles.cardHeader}>
           <View>
-            <Text style={styles.orderId}>Order #{item.id.slice(0, 8).toUpperCase()}</Text>
+            <Text style={styles.orderId}>{item.isServiceRequest ? 'Request' : 'Order'} #{item.id.slice(0, 8).toUpperCase()}</Text>
             <Text style={styles.orderDate}>
               {new Date(item.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: 'numeric' })}
             </Text>
@@ -311,15 +295,18 @@ export default function OrdersScreen({ navigation }) {
             style={[styles.thumbnail, !isActive && { opacity: 0.7 }]} 
           />
           <View style={styles.cardDetails}>
-            <Text style={styles.productName} numberOfLines={1}>{item.section?.name || 'Order'}</Text>
+            <Text style={styles.productName} numberOfLines={1}>{item.isServiceRequest ? (item.order_items?.[0]?.product_name || 'Service request') : (item.section?.name || 'Order')}</Text>
             <Text style={styles.itemCountText}>
-              {itemCount} {itemCount === 1 ? 'item' : 'items'}
-              {isActive && ' • In Progress'}
+              {item.isServiceRequest
+                ? (item.scheduledAt ? new Date(item.scheduledAt).toLocaleString('en-IN') : 'Service request')
+                : `${itemCount} ${itemCount === 1 ? 'item' : 'items'}`}
             </Text>
           </View>
-          <Text style={[styles.totalPrice, isActive && { color: activeColor }]}>
-            ₹{parseFloat(item.total).toLocaleString('en-IN')}
-          </Text>
+          {!item.isServiceRequest && (
+            <Text style={[styles.totalPrice, isActive && { color: activeColor }]}>
+              ₹{parseFloat(item.total).toLocaleString('en-IN')}
+            </Text>
+          )}
         </View>
 
         {/* Footer Actions */}
@@ -328,10 +315,12 @@ export default function OrdersScreen({ navigation }) {
             {isActive ? (
               <TouchableOpacity 
                 style={[styles.actionBtnPrimary, { backgroundColor: activeColor }]}
-                onPress={() => navigation.navigate('OrderTracking', { orderId: item.id })}
+                onPress={() => item.status === 'pending' && item.payment_method === 'razorpay'
+                  ? navigation.navigate('CartTab', { screen: 'Payment', params: { orderId: item.id } })
+                  : navigation.navigate('OrderTracking', { orderId: item.id })}
               >
                 <MapPin size={16} color={COLORS.white} />
-                <Text style={styles.actionBtnTextPrimary}>Track Order</Text>
+                <Text style={styles.actionBtnTextPrimary}>{item.status === 'pending' && item.payment_method === 'razorpay' ? 'Continue Payment' : 'Track Order'}</Text>
               </TouchableOpacity>
             ) : (
               <View style={styles.pastActionsRow}>
@@ -356,11 +345,69 @@ export default function OrdersScreen({ navigation }) {
     );
   }
 
+  function renderDetailPanel() {
+    const sel = listData.find((o) => o.id === selectedId) || listData[0];
+    if (!sel) {
+      return (
+        <View style={styles.panel}>
+          <ClipboardList size={40} color={COLORS.textMuted} />
+          <Text style={styles.panelEmpty}>Select an order to see its progress</Text>
+        </View>
+      );
+    }
+    const isSvc = !!sel.isServiceRequest;
+    const rows = sel.order_items || [];
+    return (
+      <View style={styles.panel}>
+        <Text style={styles.panelTitle}>{isSvc ? 'Request' : 'Order'} #{sel.id.slice(0, 8).toUpperCase()}</Text>
+        <Text style={styles.panelDate}>
+          {new Date(sel.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: 'numeric' })}
+        </Text>
+        {!isSvc && (
+          <View style={{ marginTop: 20 }}>
+            <StatusTimeline history={[]} currentStatus={sel.status} />
+          </View>
+        )}
+        {isSvc && <Text style={styles.panelDate}>
+          {sel.providerResponse === 'pending' ? 'Provider assigned' : SERVICE_STATUS[sel.status]}
+          {sel.scheduledAt ? ` · ${new Date(sel.scheduledAt).toLocaleString('en-IN')}` : ''}
+        </Text>}
+        <View style={styles.panelDivider} />
+        {rows.map((r) => (
+          <View key={r.id} style={styles.panelItem}>
+            <Text style={styles.panelItemName} numberOfLines={2}>{r.product_name}</Text>
+            <Text style={styles.panelItemQty}>×{r.quantity}</Text>
+          </View>
+        ))}
+        {!isSvc && (
+          <View style={[styles.panelItem, { marginTop: 8 }]}>
+            <Text style={styles.panelTotalLabel}>Total</Text>
+            <Text style={[styles.panelTotal, { color: accent }]}>₹{parseFloat(sel.total).toLocaleString('en-IN')}</Text>
+          </View>
+        )}
+        {!isSvc && (
+          <View style={styles.panelActions}>
+            <TouchableOpacity style={[styles.panelBtn, { backgroundColor: accent }]} onPress={() => navigation.navigate(isDone(sel) ? 'OrderDetail' : 'OrderTracking', { orderId: sel.id })}>
+              <Text style={styles.panelBtnText}>{isDone(sel) ? 'View details' : 'Track order'}</Text>
+            </TouchableOpacity>
+            {isDone(sel) && (
+              <TouchableOpacity style={[styles.panelBtn, styles.panelBtnGhost]} onPress={() => handleReorder(sel)}>
+                <Text style={[styles.panelBtnText, { color: COLORS.textPrimary }]}>Reorder</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
+      </View>
+    );
+  }
+
   return (
     <RequireLogin>
+      {loadError && <Text accessibilityRole="alert" style={{ color: COLORS.danger, padding: SPACING.md }} onPress={fetchOrders}>{loadError} Tap to retry.</Text>}
       <View style={styles.container}>
+      <View style={isDesktop ? styles.deskWrap : { flex: 1 }}>
       <SectionList
-        style={styles.sectionsContainer}
+        style={[styles.sectionsContainer, isDesktop && styles.sectionsDesktop]}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={activeColor} />}
@@ -369,18 +416,19 @@ export default function OrdersScreen({ navigation }) {
         ListHeaderComponent={
           <View style={styles.tabContainer}>
             <View style={styles.tabBg}>
-              <TouchableOpacity 
-                style={[styles.tab, activeTab === 'store' && { backgroundColor: activeColor }]} 
-                onPress={() => setActiveTab('store')}
-              >
-                <Text style={[styles.tabText, activeTab === 'store' && styles.tabTextActive]}>Store</Text>
+              <TouchableOpacity style={[styles.tab, activeTab === 'store' && { backgroundColor: COLORS.brand }]} onPress={() => setActiveTab('store')}>
+                <Text style={[styles.tabText, activeTab === 'store' && styles.tabTextActive]}>Product orders</Text>
               </TouchableOpacity>
-              <TouchableOpacity 
-                style={[styles.tab, activeTab === 'service' && { backgroundColor: activeColor }]} 
-                onPress={() => setActiveTab('service')}
-              >
-                <Text style={[styles.tabText, activeTab === 'service' && styles.tabTextActive]}>Service</Text>
+              <TouchableOpacity style={[styles.tab, activeTab === 'service' && { backgroundColor: COLORS.service }]} onPress={() => setActiveTab('service')}>
+                <Text style={[styles.tabText, activeTab === 'service' && styles.tabTextActive]}>Service requests</Text>
               </TouchableOpacity>
+            </View>
+            <View style={styles.stageRow}>
+              {[['active', `Active (${activeOrders.length})`], ['past', `Past (${pastOrders.length})`]].map(([k, label]) => (
+                <TouchableOpacity key={k} onPress={() => setStage(k)} style={[styles.stageChip, stage === k && { borderColor: accent, backgroundColor: accent + '14' }]}>
+                  <Text style={[styles.stageText, stage === k && { color: accent }]}>{label}</Text>
+                </TouchableOpacity>
+              ))}
             </View>
           </View>
         }
@@ -393,15 +441,14 @@ export default function OrdersScreen({ navigation }) {
           ) : (
             <View style={styles.empty}>
               <ClipboardList size={48} color={COLORS.textMuted} />
-              <Text style={styles.emptyTitle}>No {activeTab} orders</Text>
+              <Text style={styles.emptyTitle}>{activeTab === 'service' ? `No ${stage} service requests` : `No ${stage} orders`}</Text>
             </View>
           )
         }
-        renderItem={({ item, section }) => renderOrderCard(item, section.title === 'Active Orders')}
-        renderSectionHeader={({ section }) => (
-          <Text style={styles.sectionTitle}>{section.title}</Text>
-        )}
+        renderItem={({ item }) => renderOrderCard(item, stage === 'active')}
       />
+      {isDesktop && renderDetailPanel()}
+      </View>
       </View>
     </RequireLogin>
   );
@@ -411,13 +458,16 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
   scrollContent: { paddingBottom: 100 },
   
-  tabContainer: { alignItems: 'center', marginVertical: SPACING.lg },
+  tabContainer: { alignItems: 'stretch', marginVertical: SPACING.lg, gap: 12 },
+  stageRow: { flexDirection: 'row', gap: 8 },
+  stageChip: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: COLORS.borderLight, backgroundColor: '#fff' },
+  stageText: { ...FONTS.bold, fontSize: 13, color: COLORS.textSecondary },
   tabBg: { 
     flexDirection: 'row', 
-    backgroundColor: COLORS.surfaceLight, 
+    backgroundColor: '#fff',
     borderRadius: 30, 
     padding: 4, 
-    width: '70%',
+    width: '100%',
     borderWidth: 1,
     borderColor: COLORS.borderLight,
   },
@@ -426,6 +476,22 @@ const styles = StyleSheet.create({
   tabTextActive: { color: COLORS.white },
   
   sectionsContainer: { paddingHorizontal: SPACING.lg, maxWidth: 1200, width: '100%', alignSelf: 'center' },
+  deskWrap: { flex: 1, flexDirection: 'row', width: '100%', maxWidth: 1440, alignSelf: 'center', paddingHorizontal: 48, paddingTop: 24, gap: 32, alignItems: 'flex-start' },
+  sectionsDesktop: { flex: 1, paddingHorizontal: 0, maxWidth: undefined, alignSelf: 'stretch' },
+  panel: { width: 480, flexShrink: 0, backgroundColor: '#fff', borderRadius: 24, borderWidth: 1, borderColor: COLORS.borderLight, padding: 28, marginTop: 16, ...(Platform.OS === 'web' ? { position: 'sticky', top: 24 } : {}) },
+  panelEmpty: { ...FONTS.medium, color: COLORS.textMuted, marginTop: 12 },
+  panelTitle: { fontFamily: 'PlusJakartaSans_800ExtraBold', fontSize: 24, lineHeight: 32, letterSpacing: -0.4 },
+  panelDate: { ...FONTS.regular, color: COLORS.textMuted, marginTop: 4 },
+  panelDivider: { height: 1, backgroundColor: COLORS.borderLight, marginVertical: 20 },
+  panelItem: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12, paddingVertical: 6 },
+  panelItemName: { ...FONTS.medium, fontSize: 15, flex: 1 },
+  panelItemQty: { ...FONTS.bold, fontSize: 15, color: COLORS.textSecondary },
+  panelTotalLabel: { ...FONTS.bold, fontSize: 16 },
+  panelTotal: { fontFamily: 'PlusJakartaSans_800ExtraBold', fontSize: 22 },
+  panelActions: { flexDirection: 'row', gap: 12, marginTop: 24 },
+  panelBtn: { flex: 1, height: 50, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  panelBtnGhost: { backgroundColor: '#fff', borderWidth: 1.5, borderColor: COLORS.borderLight },
+  panelBtnText: { ...FONTS.bold, fontSize: 15, color: '#fff' },
   section: { marginBottom: SPACING.xl },
   sectionTitle: { ...FONTS.h3, fontSize: 18, marginBottom: SPACING.md },
   
@@ -441,8 +507,8 @@ const styles = StyleSheet.create({
   },
 
   card: { 
-    backgroundColor: COLORS.surfaceLight, 
-    borderRadius: RADIUS.xl, 
+    backgroundColor: '#fff',
+    borderRadius: 22,
     padding: SPACING.lg, 
     marginBottom: SPACING.md,
     borderWidth: 1,

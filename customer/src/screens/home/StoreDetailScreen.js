@@ -22,10 +22,10 @@ export default function StoreDetailScreen({ route, navigation }) {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  const { numColumns, actualContainerWidth, desktopCardWidth, isWeb, isDesktop, isTablet } = useResponsiveLayout();
-  const CARD_GAP = SPACING.sm;
-  const GRID_PADDING = SPACING.md;
-  const CARD_WIDTH = (isWeb && (isDesktop || isTablet)) ? desktopCardWidth : (actualContainerWidth - GRID_PADDING * 2 - CARD_GAP * (numColumns - 1)) / numColumns;
+  const { numColumns, innerWidth, pagePadding, cardGap } = useResponsiveLayout();
+  const CARD_GAP = cardGap;
+  const GRID_PADDING = pagePadding;
+  const CARD_WIDTH = Math.floor((innerWidth - cardGap * (numColumns - 1)) / numColumns);
 
   useEffect(() => {
     if (!storeId) {

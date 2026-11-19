@@ -5,7 +5,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import RazorpayCheckout from '../../lib/razorpay';
 import { ArrowLeft, ShieldCheck, Lock, ClipboardList, AlertTriangle } from 'lucide-react-native';
 import supabase from '../../lib/supabase';
-import { clearCart, clearCartWithSync } from '../../store/slices/cartSlice';
+import { fetchCart } from '../../store/slices/cartSlice';
 import { selectActiveColor } from '../../store/slices/themeSlice';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
@@ -25,7 +25,7 @@ import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
  * Use Razorpay test-mode keys during development for end-to-end testing.
  */
 export default function PaymentScreen({ route, navigation }) {
-  const { orderId, amount } = route.params || {};
+  const { orderId } = route.params || {};
   const dispatch = useDispatch();
   const activeColor = useSelector(selectActiveColor);
   const { profile, user } = useSelector((state) => state.auth);
@@ -55,13 +55,11 @@ export default function PaymentScreen({ route, navigation }) {
   const subtotal = order ? parseFloat(order.total) : null;
   const deliveryCharge = order ? parseFloat(order.delivery_charge || 0) : null;
   const platformFee = order ? parseFloat(order.platform_fee || 0) : null;
+  const amount = order ? subtotal + deliveryCharge + platformFee : 0;
 
   async function handlePay() {
     // react-native-razorpay is a native module — it will be undefined when running
     // inside Expo Go, or when a dev client build predates adding the package.
-    // NOTE: This module has NO web implementation. If you run the customer app as 
-    // React Native Web in a browser, this will always fail. This is expected.
-    // Full checkout must be tested on an Android/iOS dev client.
     // Guard here instead of letting RazorpayCheckout.open() throw a confusing
     // "Cannot read property 'open' of undefined" crash.
     if (!RazorpayCheckout || typeof RazorpayCheckout.open !== 'function') {
@@ -74,6 +72,7 @@ export default function PaymentScreen({ route, navigation }) {
       return;
     }
 
+    if (!orderId || order?.status !== 'pending' || processing) return;
     setProcessing(true);
     try {
       // 1. Create a Razorpay order via edge function (amount computed server-side)
@@ -110,10 +109,11 @@ export default function PaymentScreen({ route, navigation }) {
       );
 
       // If verify fails (e.g. network timeout), don't declare failure. Go to pending screen to let reconciliation job confirm.
-      if (verifyErr) {
+      if (verifyErr || !verifyResult?.success) {
         navigation.replace('PaymentPending', { orderId });
       } else {
-        dispatch(clearCartWithSync(profile?.id || user?.id));
+        const customerId = profile?.id || user?.id;
+      if (customerId) dispatch(fetchCart(customerId));
         navigation.replace('OrderConfirmation', { orderId });
       }
     } catch (err) {
@@ -166,7 +166,7 @@ export default function PaymentScreen({ route, navigation }) {
         <TouchableOpacity
           style={styles.backBtn}
           onPress={() => navigation.goBack()}
-          disabled={processing}
+          disabled={processing || order?.status !== 'pending'}
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
         >
           <ArrowLeft size={22} color={COLORS.textPrimary} />
@@ -256,7 +256,7 @@ export default function PaymentScreen({ route, navigation }) {
         <TouchableOpacity
           style={[styles.payButton, { backgroundColor: activeColor }, processing && styles.disabled]}
           onPress={handlePay}
-          disabled={processing}
+          disabled={processing || order?.status !== 'pending'}
           activeOpacity={0.85}
         >
           {processing ? (
@@ -272,7 +272,7 @@ export default function PaymentScreen({ route, navigation }) {
         <TouchableOpacity
           style={styles.cancelBtn}
           onPress={() => navigation.goBack()}
-          disabled={processing}
+          disabled={processing || order?.status !== 'pending'}
         >
           <Text style={styles.cancelText}>Cancel and go back</Text>
         </TouchableOpacity>

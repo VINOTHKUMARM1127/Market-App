@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import supabase from '../lib/supabase';
 
 /**
@@ -9,13 +9,18 @@ export function useDeliveryZone() {
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
+  const request = useRef(0);
 
   const resetZone = useCallback(() => {
+    request.current += 1;
+    setChecking(false);
     setResult(null);
     setError(null);
   }, []);
 
   const checkZone = useCallback(async (lat, lng) => {
+    const requestId = ++request.current;
+    setResult(null);
     setChecking(true);
     setError(null);
     try {
@@ -25,13 +30,13 @@ export function useDeliveryZone() {
       if (rpcError) throw rpcError;
 
       const zoneResult = Array.isArray(data) ? data[0] : data;
-      setResult(zoneResult);
+      if (requestId === request.current) setResult(zoneResult);
       return zoneResult;
     } catch (err) {
-      setError(err.message);
+      if (requestId === request.current) setError(err.message);
       return null;
     } finally {
-      setChecking(false);
+      if (requestId === request.current) setChecking(false);
     }
   }, []);
 

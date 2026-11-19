@@ -11,6 +11,7 @@ import ProfileStack from './ProfileStack';
 import { selectActiveColor } from '../store/slices/themeSlice';
 import { selectCartCount } from '../store/slices/cartSlice';
 import { COLORS } from '../constants/theme';
+import FloatingTabBar from '../components/FloatingTabBar';
 
 const Tab = createBottomTabNavigator();
 
@@ -66,6 +67,7 @@ export default function MainTabs() {
 
   return (
     <Tab.Navigator
+      tabBar={(props) => (showDesktopHeader ? null : <FloatingTabBar {...props} />)}
       screenOptions={({ route }) => ({
         headerShown: false,
         tabBarStyle: {

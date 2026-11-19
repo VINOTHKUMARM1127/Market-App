@@ -4,11 +4,11 @@
 -- ============================================================
 
 -- Default sections
-INSERT INTO public.sections (name, theme_color, icon, sort_order) VALUES
-  ('Groceries',  '#22c55e', 'shopping-basket', 1),
-  ('Meat',       '#ef4444', 'beef',            2),
-  ('Clothing',   '#8b5cf6', 'shirt',           3),
-  ('Services',   '#3b82f6', 'wrench',          4);
+INSERT INTO public.sections (id, name, theme_color, icon, sort_order) VALUES
+  ('0a9ef323-e1c6-4bf5-acd1-6ae35bbf2c58', 'Groceries',  '#22c55e', 'shopping-basket', 1),
+  ('f7f5ed83-d0e9-4859-a063-18a428779cfd', 'Meat',       '#ef4444', 'beef',            2),
+  ('afd30611-3e1f-44dd-9250-cd0bf025c910', 'Clothing',   '#8b5cf6', 'shirt',           3),
+  ('c0ac15a0-4939-4972-8438-0fa7fe7c92d0', 'Services',   '#3b82f6', 'wrench',          4);
 
 -- Default app settings
 INSERT INTO public.app_settings (key, value, description) VALUES

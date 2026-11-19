@@ -17,43 +17,36 @@ export default function ProfileScreen({ navigation }) {
 
   useEffect(() => {
     checkPushStatus();
-  }, []);
+  }, [profile?.id]);
 
   async function checkPushStatus() {
+    if (!profile?.id) return;
     try {
-      const { data } = await supabase
-        .from('push_tokens')
-        .select('token')
-        .eq('user_id', profile.id)
-        .limit(1);
-      
-      setPushEnabled(data && data.length > 0);
-    } catch (err) {
-      console.warn('Error checking push status:', err);
+      const { loadPushSubscription } = await import('../../lib/pushNotifications');
+      setPushEnabled(Boolean(await loadPushSubscription(profile.id)));
+    } catch {
+      setPushEnabled(false);
     }
   }
 
   async function togglePush() {
+    if (!profile?.id || loading) return;
     setLoading(true);
     try {
-      if (!pushEnabled) {
-        Alert.alert('Notice', 'Push notifications require a custom development build. This feature is simulated in Expo Go.');
-        
-        await supabase.from('push_tokens').upsert({
-          user_id: profile.id,
-          token: 'simulated_token_for_expo_go',
-          platform: 'expo'
-        });
-        setPushEnabled(true);
-      } else {
-        await supabase
-          .from('push_tokens')
-          .delete()
-          .eq('user_id', profile.id);
+      const { registerForPushNotificationsAsync, disablePushSubscription } = await import('../../lib/pushNotifications');
+      if (pushEnabled) {
+        await disablePushSubscription(profile.id);
         setPushEnabled(false);
+      } else {
+        const token = await registerForPushNotificationsAsync(profile.id);
+        if (!token) {
+          Alert.alert('Notifications Unavailable', 'Enable notification permission on a supported device build.');
+          return;
+        }
+        setPushEnabled(true);
       }
     } catch (err) {
-      Alert.alert('Error', err.message);
+      Alert.alert('Notification Settings Could Not Save', err.message);
     } finally {
       setLoading(false);
     }

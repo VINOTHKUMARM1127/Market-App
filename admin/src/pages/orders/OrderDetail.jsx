@@ -545,12 +545,7 @@ export default function OrderDetail() {
                     <p className="text-xs text-slate-500">Status</p>
                     <StatusBadge status={delivery.status} />
                   </div>
-                  {delivery.otp && (
-                    <div>
-                      <p className="text-xs text-slate-500">OTP</p>
-                      <p className="text-sm font-mono text-brand-400">{delivery.otp}</p>
-                    </div>
-                  )}
+
                   {delivery.status !== 'delivered' && delivery.status !== 'cancelled' && (
                     <>
                       <button 

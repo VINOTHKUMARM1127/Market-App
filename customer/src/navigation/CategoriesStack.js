@@ -4,6 +4,9 @@ import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 import AllCategoriesScreen from '../screens/categories/AllCategoriesScreen';
 import ProductListScreen from '../screens/home/ProductListScreen';
 import ProductDetailScreen from '../screens/home/ProductDetailScreen';
+import ServiceSubcategoryScreen from '../screens/services/ServiceSubcategoryScreen';
+import ServiceRequestScreen from '../screens/services/ServiceRequestScreen';
+import ServiceConfirmationScreen from '../screens/services/ServiceConfirmationScreen';
 import { COLORS } from '../constants/theme';
 
 const Stack = createNativeStackNavigator();
@@ -22,8 +25,11 @@ export default function CategoriesStack() {
       }}
     >
       <Stack.Screen name="AllCategories" component={AllCategoriesScreen} options={{ headerShown: false }} />
-      <Stack.Screen name="ProductList" component={ProductListScreen} options={({ route }) => ({ title: route.params?.title || 'Products' })} />
+      <Stack.Screen name="ProductList" component={ProductListScreen} options={{ headerShown: false }} />
       <Stack.Screen name="ProductDetail" component={ProductDetailScreen} options={{ title: 'Product' }} />
+      <Stack.Screen name="ServiceSubcategories" component={ServiceSubcategoryScreen} options={({ route }) => ({ title: route.params?.category?.name || 'Select Service' })} />
+      <Stack.Screen name="ServiceRequest" component={ServiceRequestScreen} options={{ title: 'Request Service' }} />
+      <Stack.Screen name="ServiceConfirmation" component={ServiceConfirmationScreen} options={{ headerShown: false }} />
     </Stack.Navigator>
   );
 }

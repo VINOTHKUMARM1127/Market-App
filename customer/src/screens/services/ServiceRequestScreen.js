@@ -16,7 +16,7 @@ import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 export default function ServiceRequestScreen({ route, navigation }) {
   const { service } = route.params || {};
   const { profile } = useSelector((state) => state.auth);
-  const activeColor = useSelector(selectActiveColor);
+  const activeColor = COLORS.service;
   const [values, setValues] = useState({});
   const [submitting, setSubmitting] = useState(false);
 
@@ -34,16 +34,37 @@ export default function ServiceRequestScreen({ route, navigation }) {
       return;
     }
 
+    const phone = (values.phone || profile.phone || '').trim();
+    const address = (values.address || '').trim();
+    if (!phone || !address) {
+      showAlert('Required Details', 'Enter a phone number and service address.');
+      return;
+    }
+
     setSubmitting(true);
     try {
+      let preferredTime = null;
+      if (values.preferred_date) {
+        const date = values.preferred_date.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+        const time = (values.preferred_time?.trim() || '09:00').match(/^(\d{2}):(\d{2})$/);
+        if (!date || !time || Number(time[1]) > 23 || Number(time[2]) > 59) {
+          throw new Error('Use DD/MM/YYYY for the date and HH:mm for the time.');
+        }
+        const [, day, month, year] = date.map(Number);
+        const slot = new Date(year, month - 1, day, Number(time[1]), Number(time[2]));
+        if (slot.getDate() !== day || slot.getMonth() !== month - 1 || slot <= new Date()) {
+          throw new Error('Choose a valid future appointment date.');
+        }
+        preferredTime = slot.toISOString();
+      }
       const { data, error } = await supabase
         .from('service_requests')
         .insert({
           customer_id: profile.id,
           category_id: service.id,
-          phone: values.phone || profile.phone,
-          address: values.address || '',
-          preferred_time: values.preferred_date ? new Date(values.preferred_date).toISOString() : null,
+          phone,
+          address,
+          preferred_time: preferredTime,
           notes: values.description || '',
         })
         .select()
@@ -77,11 +98,12 @@ export default function ServiceRequestScreen({ route, navigation }) {
       <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
         <View style={[styles.serviceInfo, { borderLeftColor: activeColor }]}>
           <Text style={styles.serviceName}>{service.name}</Text>
-          <Text style={styles.serviceNote}>Fill in the details below and we'll connect you with a provider.</Text>
+          <Text style={styles.serviceNote}>Enter your contact details. Use DD/MM/YYYY and 24-hour time if you have a preferred appointment.</Text>
         </View>
 
         <DynamicForm
           formName="service_request"
+          hiddenFields={['service_type', 'name']}
           values={values}
           onChange={handleChange}
           themeColor={activeColor}

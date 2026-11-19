@@ -11,9 +11,7 @@ import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 
 /**
  * Order tracking screen — rule 4.7:
- * When status = 'out_for_delivery', reads delivery_assignments.otp
- * and displays it prominently so customer can give it to the delivery partner.
- * Before out_for_delivery → no OTP shown.
+ * The order owner can request the delivery code after pickup.
  */
 export default function OrderTrackingScreen({ route, navigation }) {
   const { orderId } = route.params || {};
@@ -21,6 +19,8 @@ export default function OrderTrackingScreen({ route, navigation }) {
   const [order, setOrder] = useState(null);
   const [history, setHistory] = useState([]);
   const [assignment, setAssignment] = useState(null);
+  const [otp, setOtp] = useState(null);
+  const [fetchError, setFetchError] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const { isDesktop, isTablet } = useResponsiveLayout();
@@ -30,12 +30,15 @@ export default function OrderTrackingScreen({ route, navigation }) {
       setLoading(false);
       return;
     }
-    const [orderRes, historyRes, assignmentRes] = await Promise.all([
+    const [orderRes, historyRes, assignmentRes, codeRes] = await Promise.all([
       supabase.from('orders').select('*').eq('id', orderId).single(),
       supabase.from('order_status_history').select('*').eq('order_id', orderId).order('created_at'),
-      supabase.from('delivery_assignments').select('*, partner:delivery_partners(name, phone)').eq('order_id', orderId).order('created_at', { ascending: false }).limit(1).maybeSingle(),
+      supabase.from('delivery_assignments').select('id, status, partner:delivery_partners(name, phone)').eq('order_id', orderId).neq('status', 'cancelled').order('created_at', { ascending: false }).limit(1).maybeSingle(),
+      supabase.rpc('get_delivery_code', { p_order_id: orderId }),
     ]);
+    setFetchError(orderRes.error?.message || assignmentRes.error?.message || codeRes.error?.message || null);
     setOrder(orderRes.data);
+    setOtp(codeRes.data || null);
     setHistory(historyRes.data || []);
     setAssignment(assignmentRes.data);
     setLoading(false);
@@ -57,34 +60,30 @@ export default function OrderTrackingScreen({ route, navigation }) {
         schema: 'public',
         table: 'orders',
         filter: `id=eq.${orderId}`,
-      }, (payload) => {
-        setOrder(payload.new);
-        supabase.from('order_status_history')
-          .select('*').eq('order_id', orderId).order('created_at')
-          .then(({ data }) => setHistory(data || []));
-        // Don't re-fetch assignments on order status change — 
-        // the delivery_assignments channel listener handles that separately
-      })
+      }, fetchData)
       .on('postgres_changes', {
         event: '*',
         schema: 'public',
         table: 'delivery_assignments',
         filter: `order_id=eq.${orderId}`,
-      }, () => {
-        supabase.from('delivery_assignments')
-          .select('*, partner:delivery_partners(name, phone)').eq('order_id', orderId).order('created_at', { ascending: false }).limit(1).maybeSingle()
-          .then(({ data }) => setAssignment(data));
-      })
+      }, fetchData)
       .subscribe();
 
     return () => supabase.removeChannel(channel);
   }, [orderId, fetchData]);
 
   if (loading) return <View style={styles.center}><ActivityIndicator size="large" color={activeColor} /></View>;
-  if (!order) return <View style={styles.center}><Text style={styles.error}>Order not found</Text></View>;
+  if (!order) return (
+    <View style={styles.center}>
+      <Text style={styles.error}>{fetchError || 'Order not found'}</Text>
+      <TouchableOpacity onPress={fetchData}><Text>Retry</Text></TouchableOpacity>
+    </View>
+  );
 
-  const isOutForDelivery = order.status === 'out_for_delivery';
-  const otp = assignment?.otp;
+  const isDeliveryActive = ['assigned', 'picked_up', 'in_transit'].includes(assignment?.status);
+  const pickupComplete = ['picked_up', 'in_transit'].includes(assignment?.status);
+  const deliveryStep = pickupComplete ? 'Out for Delivery' : 'Driver Assigned';
+  const deliveryDescription = pickupComplete ? 'Arriving soon' : 'Waiting for pickup';
 
   const isRazorpay = order.payment_method === 'razorpay';
   
@@ -93,14 +92,14 @@ export default function OrderTrackingScreen({ route, navigation }) {
     { key: 'confirmed', title: 'Payment Confirmed', desc: 'Order placed' },
     { key: 'processing', title: 'Processing', desc: 'Items securely packed' },
     { key: 'ready', title: 'Ready for Pickup', desc: 'Courier arrived at store' },
-    { key: 'out_for_delivery', title: 'Out for Delivery', desc: 'Arriving soon' },
+    { key: 'out_for_delivery', title: deliveryStep, desc: deliveryDescription },
     { key: 'delivered', title: 'Delivered', desc: 'Order complete' }
   ] : [
     { key: 'pending', title: 'Order Placed', desc: 'Pending confirmation' },
     { key: 'confirmed', title: 'Confirmed', desc: 'Order accepted' },
     { key: 'processing', title: 'Processing', desc: 'Items securely packed' },
     { key: 'ready', title: 'Ready for Pickup', desc: 'Courier arrived at store' },
-    { key: 'out_for_delivery', title: 'Out for Delivery', desc: 'Arriving soon' },
+    { key: 'out_for_delivery', title: deliveryStep, desc: deliveryDescription },
     { key: 'delivered', title: 'Delivered', desc: 'Order complete' }
   ];
 
@@ -160,7 +159,7 @@ export default function OrderTrackingScreen({ route, navigation }) {
         <View style={styles.floatingCardsSection}>
           
           {/* Delivery Partner Card */}
-          {isOutForDelivery && (
+          {isDeliveryActive && (
             <View style={styles.partnerCard}>
               <View style={styles.partnerAvatarBox}>
                 <View style={[styles.partnerAvatar, { backgroundColor: activeColor + '20', justifyContent: 'center', alignItems: 'center' }]}>
@@ -186,7 +185,7 @@ export default function OrderTrackingScreen({ route, navigation }) {
           )}
 
           {/* Prominent OTP */}
-          {isOutForDelivery && otp && (
+          {isDeliveryActive && otp && (
             <View style={styles.otpCard}>
               <View style={styles.otpTextCol}>
                 <Text style={[styles.otpLabel, { color: activeColor }]}>DELIVERY PIN</Text>
@@ -198,9 +197,9 @@ export default function OrderTrackingScreen({ route, navigation }) {
             </View>
           )}
           
-          {isOutForDelivery && !otp && (
+          {isDeliveryActive && !otp && (
             <View style={[styles.otpCard, { justifyContent: 'center' }]}>
-              <Text style={styles.otpDesc}>Delivery partner is on the way!</Text>
+              <Text style={styles.otpDesc}>{pickupComplete ? 'Delivery code unavailable. Pull to refresh.' : 'Your delivery partner is heading to pickup.'}</Text>
             </View>
           )}
 

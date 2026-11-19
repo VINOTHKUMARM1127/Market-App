@@ -25,8 +25,8 @@ import { fetchCatalogProducts, sortByIdOrder } from '../../lib/productHelpers';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import useRequireAuth from '../../hooks/useRequireAuth';
 
-const GRID_PADDING = SPACING.lg;
-const CARD_GAP = SPACING.sm;
+const pagePadding = SPACING.lg;
+const cardGap = SPACING.sm;
 
 export default function SearchScreen({ route, navigation }) {
   const { sectionId: initialSectionId, initialMode } = route.params || {};
@@ -40,12 +40,8 @@ export default function SearchScreen({ route, navigation }) {
   const requireAuth = useRequireAuth();
   const wishlistIdSet = useSelector(selectWishlistIdSet);
 
-  const { numColumns, actualContainerWidth, desktopCardWidth, isWeb, isDesktop, isTablet } =
-    useResponsiveLayout();
-  const CARD_WIDTH =
-    isWeb && (isDesktop || isTablet)
-      ? desktopCardWidth
-      : (actualContainerWidth - GRID_PADDING * 2 - CARD_GAP * (numColumns - 1)) / numColumns;
+  const { numColumns, innerWidth, pagePadding, cardGap, showFooter } = useResponsiveLayout();
+  const CARD_WIDTH = Math.floor((innerWidth - cardGap * (numColumns - 1)) / numColumns);
 
   // Scope state (Group and/or Section)
   const [selectedGroupId, setSelectedGroupId] = useState(null);
@@ -396,9 +392,10 @@ export default function SearchScreen({ route, navigation }) {
 
   return (
     <View style={styles.container}>
+      <View style={styles.centerWrap}>
       <ActiveStoreBanner />
 
-      <View style={styles.searchContainer}>
+      <View style={[styles.searchContainer, { paddingHorizontal: pagePadding }]}>
         <TextInput
           style={styles.searchInput}
           value={query}
@@ -414,7 +411,7 @@ export default function SearchScreen({ route, navigation }) {
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.scopeScrollView}
+          contentContainerStyle={[styles.scopeScrollView, { paddingHorizontal: pagePadding }]}
         >
           <TouchableOpacity
             style={[
@@ -531,7 +528,7 @@ export default function SearchScreen({ route, navigation }) {
         )}
       </View>
 
-      <View style={styles.toggleRow}>
+      <View style={[styles.toggleRow, { paddingHorizontal: pagePadding }]}>
         <TouchableOpacity
           style={[styles.toggle, mode === 'products' && { backgroundColor: activeColor }]}
           onPress={() => handleModeChange('products')}
@@ -553,7 +550,7 @@ export default function SearchScreen({ route, navigation }) {
       {/* Before you type state: Trending */}
       {query.trim().length < 2 && mode === 'products' && (
         <View style={{ flex: 1 }}>
-          <Text style={styles.trendingTitle}>
+          <Text style={[styles.trendingTitle, { paddingHorizontal: pagePadding }]}>
             {selectedSectionId
               ? `Trending in ${sections.find((s) => s.id === selectedSectionId)?.name || 'Section'}`
               : selectedGroupId
@@ -569,8 +566,8 @@ export default function SearchScreen({ route, navigation }) {
               data={trending}
               key={`grid-${numColumns}`}
               numColumns={numColumns}
-              contentContainerStyle={{ paddingHorizontal: GRID_PADDING, paddingVertical: SPACING.md }}
-              columnWrapperStyle={{ gap: CARD_GAP, marginBottom: CARD_GAP, justifyContent: 'flex-start' }}
+              contentContainerStyle={{ paddingHorizontal: pagePadding, paddingVertical: SPACING.md }}
+              columnWrapperStyle={{ gap: cardGap, marginBottom: cardGap, justifyContent: 'flex-start' }}
               keyExtractor={(item) => item.id}
               initialNumToRender={8}
               maxToRenderPerBatch={6}
@@ -624,8 +621,8 @@ export default function SearchScreen({ route, navigation }) {
               data={products}
               key={`grid-search-${numColumns}`}
               numColumns={numColumns}
-              contentContainerStyle={{ paddingHorizontal: GRID_PADDING, paddingVertical: SPACING.md }}
-              columnWrapperStyle={{ gap: CARD_GAP, marginBottom: CARD_GAP, justifyContent: 'flex-start' }}
+              contentContainerStyle={{ paddingHorizontal: pagePadding, paddingVertical: SPACING.md }}
+              columnWrapperStyle={{ gap: cardGap, marginBottom: cardGap, justifyContent: 'flex-start' }}
               keyExtractor={(item) => item.id}
               initialNumToRender={8}
               maxToRenderPerBatch={6}
@@ -693,6 +690,7 @@ export default function SearchScreen({ route, navigation }) {
       )}
 
       {/* Sort Modal */}
+      </View>
       <Modal
         visible={showSortModal}
         transparent
@@ -740,16 +738,17 @@ export default function SearchScreen({ route, navigation }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
+  centerWrap: { flex: 1, width: '100%', maxWidth: 1440, alignSelf: 'center' },
   searchContainer: { paddingHorizontal: SPACING.lg, paddingTop: SPACING.md },
   searchInput: {
-    backgroundColor: COLORS.surfaceLight,
-    borderRadius: RADIUS.md,
+    backgroundColor: '#fff',
+    borderRadius: 16,
     paddingHorizontal: SPACING.lg,
-    paddingVertical: 12,
+    paddingVertical: 14,
     color: COLORS.textPrimary,
     fontSize: 15,
-    borderWidth: 1,
-    borderColor: COLORS.border,
+    borderWidth: 1.5,
+    borderColor: COLORS.borderLight,
   },
   scopeWrapper: {
     paddingTop: SPACING.sm,

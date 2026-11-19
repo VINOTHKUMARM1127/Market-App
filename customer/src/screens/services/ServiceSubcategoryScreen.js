@@ -1,0 +1,212 @@
+import React, { useEffect, useState } from 'react';
+import { View, Text, FlatList, StyleSheet, ActivityIndicator, TouchableOpacity } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ChevronRight, Wrench } from 'lucide-react-native';
+import supabase from '../../lib/supabase';
+import GradientScreen from '../../components/GradientScreen';
+import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
+import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
+
+/**
+ * ServiceSubcategoryScreen:
+ * Displays L3 service subcategories under the selected L2 service category (e.g., Electrician, Plumber under Repair).
+ * Selecting an L3 subcategory opens the ServiceRequest form for that specific service.
+ */
+export default function ServiceSubcategoryScreen({ route, navigation }) {
+  const { category } = route.params || {};
+  const [subcategories, setSubcategories] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const insets = useSafeAreaInsets();
+  const { isDesktop, isTablet, isWeb, width, actualContainerWidth } = useResponsiveLayout();
+
+  const maxW = 1200;
+  const pad = isDesktop ? SPACING.xxl : SPACING.lg;
+  const innerW = Math.min(actualContainerWidth || width || 360, maxW) - pad * 2;
+  const numColumns = isDesktop ? 3 : isTablet ? 2 : 1;
+  const cardW = numColumns > 1 ? Math.floor((innerW - SPACING.lg * (numColumns - 1)) / numColumns) : '100%';
+
+  useEffect(() => {
+    let alive = true;
+    async function fetchSubcategories() {
+      if (!category?.id) {
+        setLoading(false);
+        return;
+      }
+      try {
+        const { data, error: err } = await supabase
+          .from('categories')
+          .select('id, name, description, image_url, sort_order, item_type')
+          .eq('parent_id', category.id)
+          .eq('is_active', true)
+          .order('sort_order', { ascending: true });
+
+        if (!alive) return;
+        if (err) throw err;
+        setSubcategories(data || []);
+      } catch (err) {
+        console.error('Error fetching service subcategories:', err);
+        if (alive) setError('Failed to load services. Please try again.');
+      } finally {
+        if (alive) setLoading(false);
+      }
+    }
+    fetchSubcategories();
+    return () => { alive = false; };
+  }, [category?.id]);
+
+  const handleSelectService = (sub) => {
+    navigation.navigate('ServiceRequest', {
+      service: sub,
+      parentCategory: category,
+    });
+  };
+
+  if (loading) {
+    return (
+      <View style={styles.center}>
+        <ActivityIndicator size="large" color={COLORS.service} />
+      </View>
+    );
+  }
+
+  return (
+    <GradientScreen services>
+      <View style={[styles.container, { paddingTop: insets.top > 0 ? 8 : 16 }]}>
+        <View style={[styles.headerContainer, { paddingHorizontal: pad, maxWidth: maxW, alignSelf: 'center', width: '100%' }]}>
+          <Text style={styles.parentTitle}>{category?.name || 'Services'}</Text>
+          <Text style={styles.subtitle}>Select a specialized service to request a technician or booking</Text>
+        </View>
+
+        {error && <Text style={[styles.error, { paddingHorizontal: pad }]}>{error}</Text>}
+
+        <FlatList
+          data={subcategories}
+          key={`grid-svc-sub-${numColumns}`}
+          numColumns={numColumns}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={{
+            paddingHorizontal: pad,
+            paddingBottom: insets.bottom + 40,
+            maxWidth: maxW,
+            width: '100%',
+            alignSelf: 'center',
+          }}
+          columnWrapperStyle={numColumns > 1 ? { gap: SPACING.lg } : undefined}
+          ListEmptyComponent={
+            <View style={styles.emptyContainer}>
+              <Wrench size={40} color={COLORS.textSecondary} />
+              <Text style={styles.emptyText}>No service specialists listed under this category yet.</Text>
+            </View>
+          }
+          renderItem={({ item }) => (
+            <TouchableOpacity
+              style={[
+                styles.card,
+                { width: cardW, marginBottom: SPACING.md },
+              ]}
+              activeOpacity={0.8}
+              onPress={() => handleSelectService(item)}
+            >
+              <View style={styles.cardIconBox}>
+                <Wrench size={22} color={COLORS.service} />
+              </View>
+              <View style={styles.cardContent}>
+                <Text style={styles.serviceName}>{item.name}</Text>
+                {item.description ? (
+                  <Text style={styles.serviceDesc} numberOfLines={2}>
+                    {item.description}
+                  </Text>
+                ) : (
+                  <Text style={styles.serviceDesc}>Doorstep inspection & professional service</Text>
+                )}
+              </View>
+              <View style={styles.arrowBox}>
+                <ChevronRight size={18} color={COLORS.textSecondary} />
+              </View>
+            </TouchableOpacity>
+          )}
+        />
+      </View>
+    </GradientScreen>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+  },
+  center: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: COLORS.bg,
+  },
+  headerContainer: {
+    marginBottom: SPACING.lg,
+  },
+  parentTitle: {
+    ...FONTS.h2,
+    color: COLORS.textPrimary,
+  },
+  subtitle: {
+    ...FONTS.caption,
+    color: COLORS.textSecondary,
+    marginTop: 4,
+  },
+  card: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.surface,
+    padding: SPACING.lg,
+    borderRadius: RADIUS.lg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  cardIconBox: {
+    width: 44,
+    height: 44,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.service + '18',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: SPACING.md,
+  },
+  cardContent: {
+    flex: 1,
+  },
+  serviceName: {
+    ...FONTS.bodyBold,
+    color: COLORS.textPrimary,
+    fontSize: 15,
+  },
+  serviceDesc: {
+    ...FONTS.caption,
+    color: COLORS.textSecondary,
+    marginTop: 2,
+    lineHeight: 16,
+  },
+  arrowBox: {
+    marginLeft: SPACING.sm,
+  },
+  emptyContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 60,
+    gap: 12,
+  },
+  emptyText: {
+    ...FONTS.body,
+    color: COLORS.textSecondary,
+    textAlign: 'center',
+  },
+  error: {
+    color: COLORS.error,
+    marginBottom: SPACING.md,
+  },
+});

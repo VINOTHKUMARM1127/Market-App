@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
@@ -9,11 +10,26 @@ const isExpoGo = Constants.executionEnvironment === ExecutionEnvironment.StoreCl
 if (Platform.OS !== 'web' && !isExpoGo) {
   Notifications.setNotificationHandler({
     handleNotification: async () => ({
-      shouldShowAlert: true,
+      shouldShowBanner: true,
+      shouldShowList: true,
       shouldPlaySound: true,
       shouldSetBadge: true,
     }),
   });
+}
+
+const subscriptionKey = (userId) => `market-push-token:${userId}`;
+
+export function loadPushSubscription(userId) {
+  return AsyncStorage.getItem(subscriptionKey(userId));
+}
+
+export async function disablePushSubscription(userId) {
+  const token = await loadPushSubscription(userId);
+  if (!token) return;
+  const { error } = await supabase.from('push_tokens').delete().eq('user_id', userId).eq('token', token);
+  if (error) throw error;
+  await AsyncStorage.removeItem(subscriptionKey(userId));
 }
 
 export async function registerForPushNotificationsAsync(userId) {
@@ -26,7 +42,7 @@ export async function registerForPushNotificationsAsync(userId) {
   let token;
 
   if (Platform.OS === 'android') {
-    Notifications.setNotificationChannelAsync('default', {
+    await Notifications.setNotificationChannelAsync('default', {
       name: 'default',
       importance: Notifications.AndroidImportance.MAX,
       vibrationPattern: [0, 250, 250, 250],
@@ -67,16 +83,15 @@ export async function registerForPushNotificationsAsync(userId) {
         { onConflict: 'user_id, token' }
       );
       
-    if (error) {
-      console.error('Error saving push token to database', error);
-    }
+    if (error) throw error;
+    await AsyncStorage.setItem(subscriptionKey(userId), token.data);
   }
 
   return token?.data;
 }
 
 export function setupNotificationListeners(navigationRef) {
-  if (isExpoGo) {
+  if (Platform.OS === 'web' || isExpoGo) {
     console.log('Notification listeners unavailable in Expo Go. Use a dev build to test them.');
     return () => {};
   }
@@ -109,8 +124,8 @@ export function setupNotificationListeners(navigationRef) {
   });
 
   return () => {
-    Notifications.removeNotificationSubscription(notificationListener);
-    Notifications.removeNotificationSubscription(responseListener);
+    notificationListener.remove();
+    responseListener.remove();
   };
 }
 

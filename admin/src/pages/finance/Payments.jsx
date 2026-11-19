@@ -43,10 +43,14 @@ export default function Payments() {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${session.access_token}`
         },
-        body: JSON.stringify({ order_id: payment.order_id, reason: 'Admin requested refund' })
+        body: JSON.stringify({ order_id: payment.order_id, payment_id: payment.id })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to refund');
+      if (data.pending) {
+        window.alert('Razorpay is processing the refund. Check again later.');
+        return;
+      }
       fetch();
     } catch (err) {
       alert(err.message);

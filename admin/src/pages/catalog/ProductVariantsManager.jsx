@@ -35,8 +35,7 @@ export default function ProductVariantsManager({ productId, initialVariants = []
     setSaving(true);
     try {
       const priceNum = parseFloat(form.price);
-      let mrpNum = form.mrp ? parseFloat(form.mrp) : null;
-      if (mrpNum === null) mrpNum = parseFloat((priceNum * 1.3).toFixed(2));
+      const mrpNum = form.mrp ? parseFloat(form.mrp) : null;
 
       const payload = {
         product_id: productId,

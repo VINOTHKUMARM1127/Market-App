@@ -220,8 +220,14 @@ export default function CartScreen({ navigation }) {
 
   return (
     <View style={[styles.container, isDesktop && styles.desktopContainer]}>
+      {isDesktop && (
+        <View style={styles.desktopTitleWrap}>
+          <Text style={styles.desktopTitle}>Your cart</Text>
+          <Text style={styles.desktopTitleSub}>{items.length} {items.length === 1 ? 'item' : 'items'}</Text>
+        </View>
+      )}
       {/* Path & Group badge */}
-      <View style={styles.pathInfo}>
+      <View style={[styles.pathInfo, isDesktop && styles.pathInfoDesktop]}>
         <View style={styles.pathRow}>
           <Layers size={15} color={activeColor} />
           <Text style={[styles.pathLabel, { color: activeColor, fontWeight: 'bold' }]}>
@@ -352,9 +358,9 @@ const styles = StyleSheet.create({
   shopButtonText: { ...FONTS.semibold, color: COLORS.white },
   pathInfo: {
     padding: SPACING.md,
-    backgroundColor: COLORS.surfaceLight,
+    backgroundColor: '#F4FAF6',
     borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
+    borderBottomColor: COLORS.borderLight,
   },
   pathRow: {
     flexDirection: 'row',
@@ -366,13 +372,13 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
   },
   item: { flexDirection: 'row', alignItems: 'center', gap: SPACING.md },
-  itemImage: { width: 60, height: 60, borderRadius: RADIUS.sm },
+  itemImage: { width: 72, height: 72, borderRadius: 16, backgroundColor: '#F4FAF6' },
   itemInfo: { flex: 1, gap: 2 },
   itemName: { ...FONTS.medium, fontSize: 14 },
   itemUnit: { ...FONTS.caption },
   itemPrice: { ...FONTS.bold, fontSize: 15 },
   qControls: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
-  qBtn: { width: 30, height: 30, borderRadius: 15, backgroundColor: COLORS.surfaceLight, justifyContent: 'center', alignItems: 'center' },
+  qBtn: { width: 34, height: 34, borderRadius: 12, backgroundColor: COLORS.surfaceLight, justifyContent: 'center', alignItems: 'center' },
   qBtnText: { fontSize: 16, fontWeight: '700', color: COLORS.textPrimary },
   qValue: { ...FONTS.bold, fontSize: 15, minWidth: 24, textAlign: 'center' },
   separator: { height: 1, backgroundColor: COLORS.border, marginVertical: SPACING.md },
@@ -380,10 +386,10 @@ const styles = StyleSheet.create({
   clearBtn: { alignSelf: 'flex-start' },
   clearText: { ...FONTS.small, color: COLORS.danger },
   priceDetailsCard: {
-    backgroundColor: COLORS.surfaceLight,
-    borderRadius: RADIUS.md,
-    padding: SPACING.md,
-    gap: 8,
+    backgroundColor: '#F4FAF6',
+    borderRadius: 18,
+    padding: SPACING.lg,
+    gap: 10,
   },
   priceDetailsTitle: {
     ...FONTS.semibold,
@@ -432,9 +438,9 @@ const styles = StyleSheet.create({
   },
   totalRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   totalLabel: { ...FONTS.medium, fontSize: 16 },
-  totalValue: { ...FONTS.bold, fontSize: 20 },
-  checkoutBtn: { paddingVertical: 14, borderRadius: RADIUS.md, alignItems: 'center' },
-  checkoutText: { ...FONTS.semibold, color: COLORS.white, fontSize: 15 },
+  totalValue: { ...FONTS.bold, fontSize: 22, fontFamily: 'PlusJakartaSans_800ExtraBold' },
+  checkoutBtn: { height: 54, justifyContent: 'center', borderRadius: 16, alignItems: 'center' },
+  checkoutText: { ...FONTS.bold, color: COLORS.white, fontSize: 16 },
   validatingOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(255,255,255,0.7)', zIndex: 10, justifyContent: 'center', alignItems: 'center' },
   validatingText: { ...FONTS.medium, marginTop: SPACING.md },
   
@@ -442,13 +448,19 @@ const styles = StyleSheet.create({
   desktopContainer: {
     alignItems: 'center',
   },
+  pathInfoDesktop: { alignSelf: 'flex-start', marginLeft: 48, marginTop: 12, marginBottom: 4, borderRadius: 14, borderWidth: 1, borderColor: COLORS.borderLight, borderBottomWidth: 1 },
+  desktopTitleWrap: { width: '100%', maxWidth: 1440, paddingHorizontal: 48, paddingTop: 32, flexDirection: 'row', alignItems: 'baseline', gap: 12 },
+  desktopTitle: { fontFamily: 'PlusJakartaSans_800ExtraBold', fontSize: 34, lineHeight: 42, letterSpacing: -0.6, color: COLORS.textPrimary },
+  desktopTitleSub: { ...FONTS.medium, fontSize: 16, color: COLORS.textMuted },
   desktopRow: {
     flexDirection: 'row',
     width: '100%',
-    maxWidth: 1200,
+    maxWidth: 1440,
     flex: 1,
-    padding: SPACING.xl,
-    gap: SPACING.xxxl,
+    paddingHorizontal: 48,
+    paddingTop: 16,
+    paddingBottom: 32,
+    gap: 32,
     alignItems: 'flex-start',
   },
   mobileRow: {
@@ -456,20 +468,24 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   desktopColLeft: {
-    flex: 2,
+    flex: 1,
+    alignSelf: 'flex-start',
     backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.xl,
+    borderRadius: 24,
     overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
   },
   desktopColRight: {
-    flex: 1,
+    width: 460,
+    flexShrink: 0,
     backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.xl,
+    borderRadius: 24,
     overflow: 'hidden',
     position: 'sticky',
     top: SPACING.xl,
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: COLORS.borderLight,
   },
   mobileCol: {
     flex: 1,
