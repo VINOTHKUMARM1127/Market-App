@@ -1,23 +1,23 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Switch, Alert, ActivityIndicator } from 'react-native';
-import { useSelector, useDispatch } from 'react-redux';
+import { View, Text, StyleSheet, TouchableOpacity, Switch, ActivityIndicator, Platform, ScrollView } from 'react-native';
+import { useSelector } from 'react-redux';
 import supabase from '../../lib/supabase';
-import { clearAuth } from '../../store/slices/authSlice';
+import { Alert } from '../../lib/alert';
 import { ChevronRight } from '../../constants/icons';
 import AnimatedPressable from '../../components/AnimatedPressable';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 // Removed expo-notifications as it causes crashes in Expo Go >= SDK 53
 
 export default function ProfileScreen({ navigation }) {
-  const dispatch = useDispatch();
-  const { profile, store, deliveryPartner } = useSelector((state) => state.auth);
+  const isWeb = Platform.OS === 'web';
+  const { profile, store, serviceProvider } = useSelector((state) => state.auth);
   
   const [pushEnabled, setPushEnabled] = useState(false);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    checkPushStatus();
-  }, [profile?.id]);
+    if (!isWeb) checkPushStatus();
+  }, [profile?.id, isWeb]);
 
   async function checkPushStatus() {
     if (!profile?.id) return;
@@ -62,8 +62,8 @@ export default function ProfileScreen({ navigation }) {
           text: 'Sign Out', 
           style: 'destructive',
           onPress: async () => {
-            await supabase.auth.signOut();
-            dispatch(clearAuth());
+            const { error } = await supabase.auth.signOut();
+            if (error) Alert.alert('Unable to sign out', error.message);
           }
         }
       ]
@@ -71,7 +71,7 @@ export default function ProfileScreen({ navigation }) {
   }
 
   return (
-    <View style={styles.container}>
+    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <View style={styles.header}>
         <Text style={styles.title}>Profile</Text>
       </View>
@@ -84,7 +84,7 @@ export default function ProfileScreen({ navigation }) {
           <Text style={styles.name}>{profile.name || 'User'}</Text>
           <Text style={styles.email}>{profile.email}</Text>
           <View style={styles.roleBadge}>
-            <Text style={styles.roleText}>{profile.role.replace(/_/g, ' ').toUpperCase()}</Text>
+            <Text style={styles.roleText}>{store ? 'STORE OWNER' : serviceProvider ? 'SERVICE PROVIDER' : 'PROVIDER'}</Text>
           </View>
         </View>
       </View>
@@ -92,7 +92,7 @@ export default function ProfileScreen({ navigation }) {
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Account Settings</Text>
         
-        {profile.role === 'store_owner' && store && (
+        {store && (
           <TouchableOpacity 
             style={styles.menuItem}
             onPress={() => navigation.navigate('BusinessProfile')}
@@ -103,7 +103,12 @@ export default function ProfileScreen({ navigation }) {
           </TouchableOpacity>
         )}
 
-        <View style={styles.menuItem}>
+        <TouchableOpacity accessibilityRole="button" style={styles.menuItem} onPress={() => navigation.navigate('Notifications')}>
+          <Text style={styles.menuText}>Notifications</Text>
+          <ChevronRight color={COLORS.textSecondary} size={20} />
+        </TouchableOpacity>
+
+        {!isWeb && <View style={styles.menuItem}>
           <Text style={styles.menuText}>Push Notifications</Text>
           {loading ? (
             <ActivityIndicator color={COLORS.brand} size="small" />
@@ -115,7 +120,7 @@ export default function ProfileScreen({ navigation }) {
               thumbColor={pushEnabled ? COLORS.brand : COLORS.textMuted}
             />
           )}
-        </View>
+        </View>}
 
         <TouchableOpacity 
           style={styles.menuItem}
@@ -127,15 +132,16 @@ export default function ProfileScreen({ navigation }) {
         </TouchableOpacity>
       </View>
 
-      <AnimatedPressable style={styles.logoutButton} onPress={handleLogout}>
+      <AnimatedPressable accessibilityRole="button" style={styles.logoutButton} onPress={handleLogout}>
         <Text style={styles.logoutText}>Sign Out</Text>
       </AnimatedPressable>
-    </View>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
+  content: { width: '100%', maxWidth: 780, alignSelf: 'center', paddingBottom: SPACING.lg },
   header: { padding: SPACING.lg, paddingBottom: SPACING.md },
   title: { ...FONTS.h1, fontSize: 24 },
   profileCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.surfaceLight, margin: SPACING.lg, padding: SPACING.lg, borderRadius: RADIUS.md, borderWidth: 1, borderColor: COLORS.border },

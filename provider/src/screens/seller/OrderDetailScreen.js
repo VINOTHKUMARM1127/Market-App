@@ -1,33 +1,74 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
+import React, { useState, useCallback } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
+import { useFocusEffect } from '@react-navigation/native';
+import { isAwaitingPayment, money, orderTotal, readOrders } from '../../lib/orders';
+import { withTimeout } from '../../lib/fetchWithTimeout';
+import ScreenStatus from '../../components/ScreenStatus';
 import supabase from '../../lib/supabase';
+import { Alert } from '../../lib/alert';
 import { fetchOrders } from '../../store/slices/sellerSlice';
 import AnimatedPressable from '../../components/AnimatedPressable';
 import { format } from 'date-fns';
-import { CreditCard, AlertTriangle, CheckCircle, Clock } from 'lucide-react-native';
+import { ArrowLeft, CreditCard, Clock } from 'lucide-react-native';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
 export default function OrderDetailScreen({ route, navigation }) {
   const dispatch = useDispatch();
   const { store } = useSelector((state) => state.auth);
-  const { order } = route.params;
-  const [loading, setLoading] = useState(false);
+  const orderId = route.params?.orderId ?? route.params?.order?.id;
+  const [order, setOrder] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState(null);
+  const [attempt, setAttempt] = useState(0);
 
-  const isCommissionOnly = store?.fulfillment_mode === 'commission_only';
-  
-  const payment = order.payments?.[0];
-  const isAwaitingPayment = order.status === 'pending' && order.payment_method === 'razorpay' && payment?.status !== 'captured';
-  
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    setOrder(null);
+    setLoadError(null);
+    if (!store?.id || !orderId) {
+      setLoadError('This order is unavailable.');
+      return;
+    }
+    readOrders(store.id, orderId).then((data) => {
+      if (!active) return;
+      if (data) setOrder(data);
+      else setLoadError('This order is unavailable for your store.');
+    }).catch(() => {
+      if (active) setLoadError('Unable to load this order.');
+    });
+    return () => { active = false; };
+  }, [store?.id, orderId, attempt]));
+
+  const goBack = () => navigation.getState().index > 0 ? navigation.goBack() : navigation.navigate('OrderList');
+  if (!order) {
+    return (
+      <View style={styles.container}>
+        <TouchableOpacity accessibilityRole="button" onPress={goBack} style={styles.back}>
+          <ArrowLeft size={18} color={COLORS.textPrimary} /><Text style={FONTS.semibold}>Orders</Text>
+        </TouchableOpacity>
+        <ScreenStatus loading={!loadError} message={loadError || 'Loading order…'}
+          onRetry={loadError && orderId ? () => setAttempt((value) => value + 1) : undefined} />
+      </View>
+    );
+  }
+
+  const isCommissionOnly = store?.fulfillment_mode !== 'self_fulfilled';
+  const awaitingPayment = isAwaitingPayment(order);
+  const cod = order.payment_method === 'cod';
+  const paymentLabel = cod ? 'Cash on Delivery' : order.payment_method === 'razorpay' ? 'Online Payment' : 'Payment';
+  const paymentStatus = order.status === 'cancelled' ? 'Order cancelled'
+    : cod ? order.status === 'delivered' ? 'Collected' : 'To be collected'
+    : awaitingPayment ? 'Awaiting payment' : order.payment_method === 'razorpay' ? 'Payment confirmed' : 'Payment status unavailable';
+
   // Define available actions based on current status
   const availableActions = [];
   if (order.status === 'pending') {
     availableActions.push({ 
       label: 'Accept Order', 
       status: 'confirmed', 
-      color: isAwaitingPayment ? COLORS.surfaceLight : COLORS.success,
-      disabled: isAwaitingPayment,
-      disabledReason: "Waiting for customer's online payment..."
+      color: awaitingPayment ? COLORS.surfaceLight : COLORS.success,
+      disabled: awaitingPayment
     });
     availableActions.push({ label: 'Reject Order', status: 'cancelled', color: COLORS.danger });
   } else if (order.status === 'confirmed') {
@@ -39,6 +80,7 @@ export default function OrderDetailScreen({ route, navigation }) {
 
 
   async function handleStatusUpdate(newStatus) {
+    if (busy) return;
     if (isCommissionOnly) {
       Alert.alert('Restricted', 'Commission-only stores cannot change order status.');
       return;
@@ -52,20 +94,21 @@ export default function OrderDetailScreen({ route, navigation }) {
         { 
           text: 'Confirm', 
           onPress: async () => {
-            setLoading(true);
+            setBusy(true);
             try {
-              const { error } = await supabase.rpc('update_order_status', {
+              const { error } = await withTimeout(supabase.rpc('update_order_status', {
                 p_order_id: order.id,
                 p_new_status: newStatus
-              });
+              }));
               if (error) throw error;
               
-              // Refresh orders list and go back
+              const updated = await readOrders(store.id, order.id);
+              if (updated) setOrder(updated);
               dispatch(fetchOrders({ storeId: store.id }));
-              navigation.goBack();
             } catch (err) {
               Alert.alert('Error', err.message);
-              setLoading(false);
+            } finally {
+              setBusy(false);
             }
           } 
         }
@@ -77,6 +120,9 @@ export default function OrderDetailScreen({ route, navigation }) {
   return (
     <View style={styles.container}>
       <ScrollView contentContainerStyle={styles.scroll}>
+        <TouchableOpacity accessibilityRole="button" onPress={goBack} style={styles.back}>
+          <ArrowLeft size={18} color={COLORS.textPrimary} /><Text style={FONTS.semibold}>Orders</Text>
+        </TouchableOpacity>
         <View style={styles.header}>
           <Text style={styles.orderId}>Order #{order.id.slice(0, 8)}</Text>
           <View style={[styles.badge, getStatusStyle(order.status)]}>
@@ -88,78 +134,45 @@ export default function OrderDetailScreen({ route, navigation }) {
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Payment</Text>
           <View style={[styles.card, { flexDirection: 'row', alignItems: 'center', gap: SPACING.md }]}>
-            {order.payment_method === 'cod' ? (
-              <>
-                <View style={[styles.iconBox, { backgroundColor: COLORS.info + '20' }]}>
-                  <CreditCard size={20} color={COLORS.info} />
-                </View>
-                <View>
-                  <Text style={styles.paymentMethod}>Cash on Delivery</Text>
-                  <Text style={[styles.paymentStatus, { color: COLORS.info }]}>To be collected</Text>
-                </View>
-              </>
-            ) : payment?.status === 'failed' ? (
-              <>
-                <View style={[styles.iconBox, { backgroundColor: COLORS.danger + '20' }]}>
-                  <AlertTriangle size={20} color={COLORS.danger} />
-                </View>
-                <View>
-                  <Text style={styles.paymentMethod}>Online Payment</Text>
-                  <Text style={[styles.paymentStatus, { color: COLORS.danger }]}>Failed</Text>
-                </View>
-              </>
-            ) : payment?.status === 'captured' ? (
-              <>
-                <View style={[styles.iconBox, { backgroundColor: COLORS.success + '20' }]}>
-                  <CheckCircle size={20} color={COLORS.success} />
-                </View>
-                <View>
-                  <Text style={styles.paymentMethod}>Online Payment</Text>
-                  <Text style={[styles.paymentStatus, { color: COLORS.success }]}>Paid</Text>
-                </View>
-              </>
-            ) : (
-              <>
-                <View style={[styles.iconBox, { backgroundColor: COLORS.warning + '20' }]}>
-                  <Clock size={20} color={COLORS.warning} />
-                </View>
-                <View>
-                  <Text style={styles.paymentMethod}>Online Payment</Text>
-                  <Text style={[styles.paymentStatus, { color: COLORS.warning }]}>Awaiting Payment</Text>
-                </View>
-              </>
-            )}
+            <View style={[styles.iconBox, { backgroundColor: COLORS.info + '20' }]}>
+              <CreditCard size={20} color={COLORS.info} />
+            </View>
+            <View>
+              <Text style={styles.paymentMethod}>{paymentLabel}</Text>
+              <Text style={[styles.paymentStatus, { color: awaitingPayment ? COLORS.brandDark : COLORS.textSecondary }]}>{paymentStatus}</Text>
+            </View>
           </View>
         </View>
 
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Items</Text>
           <View style={styles.itemsCard}>
+            {!order.order_items?.length && <Text style={styles.cardText}>No item details are available.</Text>}
             {order.order_items?.map((item) => (
               <View key={item.id} style={styles.itemRow}>
                 <View style={styles.itemDetails}>
                   <Text style={styles.itemName}>{item.product_name}</Text>
-                  <Text style={styles.itemQty}>{item.quantity} x ₹{parseFloat(item.unit_price).toLocaleString('en-IN')}</Text>
+                  <Text style={styles.itemQty}>{item.quantity} x {money(item.unit_price)}</Text>
                 </View>
-                <Text style={styles.itemTotal}>₹{parseFloat(item.total_price).toLocaleString('en-IN')}</Text>
+                <Text style={styles.itemTotal}>{money(item.total_price)}</Text>
               </View>
             ))}
             <View style={styles.divider} />
             <View style={styles.totalRow}>
               <Text style={styles.totalLabel}>Item Total</Text>
-              <Text style={styles.totalValue}>₹{(parseFloat(order.total) - parseFloat(order.delivery_charge) - parseFloat(order.platform_fee)).toLocaleString('en-IN')}</Text>
+              <Text style={styles.totalValue}>{money(order.total)}</Text>
             </View>
             <View style={styles.totalRow}>
               <Text style={styles.totalLabel}>Delivery Charge</Text>
-              <Text style={styles.totalValue}>₹{parseFloat(order.delivery_charge).toLocaleString('en-IN')}</Text>
+              <Text style={styles.totalValue}>{money(order.delivery_charge)}</Text>
             </View>
             <View style={styles.totalRow}>
               <Text style={styles.totalLabel}>Platform Fee</Text>
-              <Text style={styles.totalValue}>₹{parseFloat(order.platform_fee).toLocaleString('en-IN')}</Text>
+              <Text style={styles.totalValue}>{money(order.platform_fee)}</Text>
             </View>
             <View style={[styles.totalRow, styles.grandTotalRow]}>
               <Text style={styles.grandTotalLabel}>Grand Total</Text>
-              <Text style={styles.grandTotalValue}>₹{parseFloat(order.total).toLocaleString('en-IN')}</Text>
+              <Text style={styles.grandTotalValue}>{money(orderTotal(order))}</Text>
             </View>
           </View>
         </View>
@@ -193,14 +206,16 @@ export default function OrderDetailScreen({ route, navigation }) {
       {/* Action Buttons (Only for self_fulfilled stores) */}
       {!isCommissionOnly && availableActions.length > 0 && (
         <View style={styles.footer}>
-          {loading ? (
+          {busy ? (
             <ActivityIndicator color={COLORS.brand} size="large" />
           ) : (
             availableActions.map((action) => (
               <AnimatedPressable
                 key={action.status}
                 style={[styles.actionButton, { backgroundColor: action.color }, action.disabled && { borderWidth: 1, borderColor: COLORS.border }]}
-                onPress={() => action.disabled ? Alert.alert('Awaiting Payment', action.disabledReason) : handleStatusUpdate(action.status)}
+                accessibilityRole="button"
+                disabled={action.disabled}
+                onPress={() => handleStatusUpdate(action.status)}
               >
                 <Text style={[styles.actionButtonText, action.disabled && { color: COLORS.textSecondary }]}>{action.label}</Text>
               </AnimatedPressable>
@@ -224,7 +239,8 @@ function getStatusStyle(status) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
-  scroll: { padding: SPACING.lg, paddingBottom: 100 },
+  scroll: { padding: SPACING.lg },
+  back: { flexDirection: 'row', gap: SPACING.sm, alignSelf: 'flex-start', alignItems: 'center', paddingVertical: SPACING.sm, marginBottom: SPACING.sm },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: SPACING.xs },
   orderId: { ...FONTS.h1, fontSize: 22, fontFamily: 'monospace' },
   badge: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: RADIUS.sm, borderWidth: 1 },
@@ -252,12 +268,12 @@ const styles = StyleSheet.create({
   paymentMethod: { ...FONTS.medium, fontSize: 14, color: COLORS.textPrimary },
   paymentStatus: { ...FONTS.bold, fontSize: 13, marginTop: 2 },
   footer: { 
-    position: 'absolute', bottom: 0, left: 0, right: 0, 
+    flexDirection: 'row', flexWrap: 'wrap',
     padding: SPACING.lg, backgroundColor: COLORS.surface, 
     borderTopWidth: 1, borderTopColor: COLORS.border,
     gap: SPACING.sm,
   },
-  actionButton: { paddingVertical: 14, borderRadius: RADIUS.md, alignItems: 'center' },
+  actionButton: { flexGrow: 1, paddingHorizontal: SPACING.lg, paddingVertical: 14, borderRadius: RADIUS.md, alignItems: 'center' },
   actionButtonText: { ...FONTS.bold, color: COLORS.black, fontSize: 15 },
   adminInfoCard: {
     backgroundColor: COLORS.surfaceLight,

@@ -1,53 +1,52 @@
-import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, RefreshControl, Alert } from 'react-native';
+import React, { useCallback, useState } from 'react';
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, RefreshControl } from 'react-native';
 import { useSelector } from 'react-redux';
 import supabase from '../../lib/supabase';
+import { useFocusEffect } from '@react-navigation/native';
+import { withTimeout } from '../../lib/fetchWithTimeout';
+import RefreshButton from '../../components/RefreshButton';
+import ScreenStatus from '../../components/ScreenStatus';
 import { Bell, ArrowLeft } from '../../constants/icons';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import { format } from 'date-fns';
 
 export default function NotificationsScreen({ navigation }) {
-  const { profile } = useSelector((state) => state.auth);
+  const userId = useSelector((state) => state.auth.user?.id);
   
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    if (profile?.id) {
-      loadNotifications();
-    }
-  }, [profile?.id]);
+  const [error, setError] = useState(null);
 
-  async function loadNotifications() {
+  const loadNotifications = useCallback(async () => {
+    if (!userId) return;
     setLoading(true);
+    setError(null);
     try {
-      const { data, error } = await supabase
-        .from('notifications')
+      const { data, error } = await withTimeout(supabase.from('notifications')
         .select('*')
-        .eq('user_id', profile.id)
+        .eq('user_id', userId)
         .order('created_at', { ascending: false })
-        .limit(50);
-        
+        .limit(50));
       if (error) throw error;
       setNotifications(data || []);
-      
-      // Mark as read in the background
-      const unreadIds = (data || []).filter(n => !n.is_read).map(n => n.id);
+
+      const unreadIds = (data || []).filter((notification) => !notification.is_read).map((notification) => notification.id);
       if (unreadIds.length > 0) {
-        supabase
-          .from('notifications')
-          .update({ is_read: true })
-          .in('id', unreadIds)
-          .then(({ error: updateError }) => {
-            if (updateError) console.warn('Failed to mark notifications as read', updateError);
-          });
+        const { error } = await withTimeout(supabase.from('notifications')
+          .update({ is_read: true }).eq('user_id', userId).in('id', unreadIds));
+        if (error) throw error;
       }
-    } catch (err) {
-      Alert.alert('Error', err.message);
+    } catch (error) {
+      setError(error.message);
     } finally {
       setLoading(false);
     }
-  }
+  }, [userId]);
+
+  useFocusEffect(useCallback(() => {
+    loadNotifications();
+  }, [loadNotifications]));
 
   const renderItem = ({ item }) => (
     <View style={[styles.card, !item.is_read && styles.cardUnread]}>
@@ -62,20 +61,23 @@ export default function NotificationsScreen({ navigation }) {
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton}>
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Back to profile"
+          onPress={() => navigation.getState().index > 0 ? navigation.goBack() : navigation.navigate('Profile')} style={styles.backButton}>
           <ArrowLeft color={COLORS.textPrimary} size={24} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Notifications</Text>
+        <View style={styles.refresh}><RefreshButton loading={loading} onPress={loadNotifications} /></View>
       </View>
 
       <FlatList
+        ListHeaderComponent={error ? <ScreenStatus message={error} onRetry={loadNotifications} /> : null}
         data={notifications}
         keyExtractor={item => item.id}
         renderItem={renderItem}
         contentContainerStyle={styles.list}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={loadNotifications} tintColor={COLORS.brand} />}
         ListEmptyComponent={
-          loading ? null : (
+          loading ? <ScreenStatus loading message="Loading notifications…" /> : !error && (
             <View style={styles.emptyContainer}>
               <Bell color={COLORS.textMuted} size={48} style={styles.emptyIcon} />
               <Text style={styles.emptyTitle}>No notifications</Text>
@@ -89,6 +91,7 @@ export default function NotificationsScreen({ navigation }) {
 }
 
 const styles = StyleSheet.create({
+  refresh: { marginLeft: 'auto' },
   container: { flex: 1, backgroundColor: COLORS.bg },
   header: { flexDirection: 'row', alignItems: 'center', padding: SPACING.lg, borderBottomWidth: 1, borderBottomColor: COLORS.border },
   backButton: { marginRight: SPACING.md, padding: SPACING.xs },

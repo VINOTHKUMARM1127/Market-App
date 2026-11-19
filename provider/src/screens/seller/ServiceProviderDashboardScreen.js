@@ -1,51 +1,54 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, RefreshControl, TextInput, TouchableOpacity } from 'react-native';
-import { useSelector, useDispatch } from 'react-redux';
-import { fetchServiceProvider } from '../../store/slices/authSlice';
+import { useFocusEffect } from '@react-navigation/native';
+import { useSelector } from 'react-redux';
+import RefreshButton from '../../components/RefreshButton';
+import ScreenStatus from '../../components/ScreenStatus';
+import { withTimeout } from '../../lib/fetchWithTimeout';
 import { format, isValid, parse } from 'date-fns';
 import supabase from '../../lib/supabase';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
 export default function ServiceProviderDashboardScreen() {
-  const dispatch = useDispatch();
-  const { profile, serviceProvider } = useSelector((state) => state.auth);
+  const { serviceProvider } = useSelector((state) => state.auth);
   const [categories, setCategories] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [jobs, setJobs] = useState([]);
   const [appointments, setAppointments] = useState({});
   const [busy, setBusy] = useState(null);
-  const [error, setError] = useState(null);
+  const [categoryError, setCategoryError] = useState(null);
+  const [jobError, setJobError] = useState(null);
+  const [jobActionError, setJobActionError] = useState(null);
+  const [requiresUpdate, setRequiresUpdate] = useState(false);
 
   const loadDashboard = useCallback(async () => {
     if (!serviceProvider?.id) return;
     setLoading(true);
-    setError(null);
-    try {
-      const [categoryResult, jobResult] = await Promise.all([
-        supabase.from('service_provider_categories').select('category:categories(name)').eq('provider_id', serviceProvider.id),
-        supabase.from('service_requests')
-          .select('id, status, provider_response, preferred_time, scheduled_at, address, phone, notes, category:categories(name)')
-          .eq('provider_id', serviceProvider.id).order('created_at', { ascending: false }),
-      ]);
-      if (categoryResult.error) throw categoryResult.error;
-      if (jobResult.error) throw jobResult.error;
-      setCategories(categoryResult.data.map((row) => row.category?.name).filter(Boolean));
-      setJobs(jobResult.data);
-    } catch (error) {
-      setError(error.message);
-    } finally {
-      setLoading(false);
-    }
+    setCategoryError(null);
+    setJobError(null);
+
+    const [categoriesResult, jobsResult] = await Promise.allSettled([
+      withTimeout(supabase.from('service_provider_categories').select('category:categories(name)').eq('provider_id', serviceProvider.id)),
+      withTimeout(supabase.from('service_requests')
+        .select('id, status, provider_response, preferred_time, scheduled_at, address, phone, notes, category:categories(name)')
+        .eq('provider_id', serviceProvider.id).order('created_at', { ascending: false })),
+    ]);
+    const categoryFailure = categoriesResult.status === 'rejected' ? categoriesResult.reason : categoriesResult.value.error;
+    const jobFailure = jobsResult.status === 'rejected' ? jobsResult.reason : jobsResult.value.error;
+    const legacy = ['42703', 'PGRST204'].includes(jobFailure?.code) &&
+      /provider_response|scheduled_at/.test(jobFailure?.message);
+
+    if (categoryFailure) setCategoryError(categoryFailure.message);
+    else setCategories((categoriesResult.value.data || []).map((row) => row.category?.name).filter(Boolean));
+    setRequiresUpdate(legacy);
+    if (jobFailure && !legacy) setJobError(jobFailure.message);
+    if (!jobFailure) setJobs(jobsResult.value.data || []);
+    setLoading(false);
   }, [serviceProvider?.id]);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     loadDashboard();
-  }, [loadDashboard]);
-
-  function refresh() {
-    if (profile?.id) dispatch(fetchServiceProvider(profile.id));
-    loadDashboard();
-  }
+  }, [loadDashboard]));
 
   async function updateJob(job, action) {
     if (busy) return;
@@ -56,22 +59,22 @@ export default function ServiceProviderDashboardScreen() {
     if (action === 'accept') {
       const date = parse(dateText.trim(), 'dd/MM/yyyy HH:mm', new Date());
       if (!isValid(date) || date <= new Date()) {
-        setError('Enter a future appointment as DD/MM/YYYY HH:mm.');
+        setJobActionError({ id: job.id, message: 'Enter a future appointment as DD/MM/YYYY HH:mm.' });
         return;
       }
       scheduledAt = date.toISOString();
     }
 
     setBusy(job.id);
-    setError(null);
+    setJobActionError(null);
     try {
-      const { error } = await supabase.rpc('update_service_job', {
+      const { error } = await withTimeout(supabase.rpc('update_service_job', {
         p_request_id: job.id, p_action: action, p_scheduled_at: scheduledAt,
-      });
+      }));
       if (error) throw error;
       await loadDashboard();
     } catch (error) {
-      setError(error.message);
+      setJobActionError({ id: job.id, message: error.message });
     } finally {
       setBusy(null);
     }
@@ -81,17 +84,19 @@ export default function ServiceProviderDashboardScreen() {
     <ScrollView 
       style={styles.container} 
       contentContainerStyle={styles.scroll}
-      refreshControl={<RefreshControl refreshing={loading} onRefresh={refresh} tintColor={COLORS.brand} />}
+      refreshControl={<RefreshControl refreshing={loading} onRefresh={loadDashboard} tintColor={COLORS.brand} />}
     >
-      <Text style={styles.greeting}>Welcome back</Text>
-      <Text style={styles.name}>{serviceProvider?.name || 'Service Provider'}</Text>
+      <View style={styles.heading}>
+        <Text accessibilityRole="header" style={styles.name}>{serviceProvider?.name || 'Service Provider'}</Text>
+        <RefreshButton loading={loading} onPress={loadDashboard} />
+      </View>
 
       <View style={styles.statusCard}>
         <View style={styles.statusHeader}>
           <Text style={styles.statusTitle}>Account Status</Text>
           <View style={[styles.badge, { backgroundColor: COLORS.success + '20', borderColor: COLORS.success }]}>
             <Text style={[styles.badgeText, { color: COLORS.success }]}>
-              {serviceProvider?.status.toUpperCase() || 'APPROVED'}
+              {serviceProvider?.status?.toUpperCase() || 'APPROVED'}
             </Text>
           </View>
         </View>
@@ -102,7 +107,9 @@ export default function ServiceProviderDashboardScreen() {
 
       <Text style={styles.sectionTitle}>Your Services</Text>
       <View style={styles.categoriesCard}>
-        {categories.length > 0 ? (
+        {categoryError ? (
+          <Text accessibilityRole="alert" style={styles.errorText}>{categoryError}</Text>
+        ) : categories.length > 0 ? (
           <View style={styles.tagsContainer}>
             {categories.map((cat, idx) => (
               <View key={idx} style={styles.tag}>
@@ -111,22 +118,23 @@ export default function ServiceProviderDashboardScreen() {
             ))}
           </View>
         ) : (
-          <Text style={styles.emptyText}>No services registered</Text>
+          <Text style={styles.emptyText}>{loading ? 'Loading services…' : 'No services registered'}</Text>
         )}
       </View>
       
       <Text style={styles.sectionTitle}>Service Jobs</Text>
-      {error && (
-        <View style={styles.categoriesCard}>
-          <Text accessibilityRole="alert" style={styles.statusDesc}>{error}</Text>
-          <TouchableOpacity onPress={loadDashboard}><Text style={styles.tagText}>Refresh jobs</Text></TouchableOpacity>
-        </View>
+      {requiresUpdate && <ScreenStatus message="Service jobs require the marketplace database update." />}
+      {jobError && <ScreenStatus message={jobError} onRetry={loadDashboard} />}
+      {!requiresUpdate && !jobError && jobs.length === 0 && (
+        loading ? <ScreenStatus loading message="Loading jobs…" /> : <Text style={styles.emptyText}>No assigned jobs yet.</Text>
       )}
-      {!loading && jobs.length === 0 && <Text style={styles.emptyText}>No assigned jobs yet.</Text>}
-      {jobs.map((job) => (
+      {!requiresUpdate && !jobError && jobs.map((job) => (
         <View key={job.id} style={styles.categoriesCard}>
           <Text style={styles.statusTitle}>{job.category?.name || 'Service request'}</Text>
           <Text style={styles.statusDesc}>{job.status.replace(/_/g, ' ')}</Text>
+          {jobActionError?.id === job.id && (
+            <Text accessibilityRole="alert" style={styles.errorText}>{jobActionError.message}</Text>
+          )}
           {job.address && <Text style={styles.statusDesc}>{job.address}</Text>}
           {job.phone && <Text style={styles.statusDesc}>{job.phone}</Text>}
           {job.notes && <Text style={styles.statusDesc}>{job.notes}</Text>}
@@ -145,17 +153,17 @@ export default function ServiceProviderDashboardScreen() {
                 onChangeText={(text) => setAppointments((current) => ({ ...current, [job.id]: text }))}
               />
               <View style={styles.tagsContainer}>
-                <TouchableOpacity disabled={Boolean(busy)} style={styles.tag} onPress={() => updateJob(job, 'accept')}>
+                <TouchableOpacity accessibilityRole="button" disabled={Boolean(busy) || loading} style={styles.tag} onPress={() => updateJob(job, 'accept')}>
                   <Text style={styles.tagText}>Accept and Schedule</Text>
                 </TouchableOpacity>
-                <TouchableOpacity disabled={Boolean(busy)} style={styles.tag} onPress={() => updateJob(job, 'decline')}>
+                <TouchableOpacity accessibilityRole="button" disabled={Boolean(busy) || loading} style={styles.tag} onPress={() => updateJob(job, 'decline')}>
                   <Text style={styles.tagText}>Decline</Text>
                 </TouchableOpacity>
               </View>
             </>
           )}
           {job.status === 'in_progress' && (
-            <TouchableOpacity disabled={Boolean(busy)} style={styles.tag} onPress={() => updateJob(job, 'complete')}>
+            <TouchableOpacity accessibilityRole="button" disabled={Boolean(busy) || loading} style={styles.tag} onPress={() => updateJob(job, 'complete')}>
               <Text style={styles.tagText}>Mark Complete</Text>
             </TouchableOpacity>
           )}
@@ -168,8 +176,9 @@ export default function ServiceProviderDashboardScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
   scroll: { padding: SPACING.xxl },
-  greeting: { ...FONTS.caption, fontSize: 14 },
-  name: { ...FONTS.h1, fontSize: 24, marginBottom: 32 },
+  heading: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between', gap: SPACING.sm, marginBottom: SPACING.xl },
+  name: { ...FONTS.h1, fontSize: 24, flexShrink: 1 },
+  errorText: { ...FONTS.regular, color: COLORS.danger, marginVertical: SPACING.xs },
   statusCard: {
     backgroundColor: COLORS.surfaceLight,
     borderRadius: RADIUS.md,

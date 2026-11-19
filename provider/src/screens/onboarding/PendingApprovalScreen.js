@@ -1,20 +1,21 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Alert, ScrollView, RefreshControl } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, RefreshControl } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
 import supabase from '../../lib/supabase';
+import { Alert } from '../../lib/alert';
+import { withTimeout } from '../../lib/fetchWithTimeout';
 import { fetchStore, fetchServiceProvider } from '../../store/slices/authSlice';
 import AnimatedPressable from '../../components/AnimatedPressable';
 import { Hourglass, XCircle } from '../../constants/icons';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
-export default function PendingApprovalScreen({ status, rejectionReason, rejectionReasonType, entityType }) {
+export default function PendingApprovalScreen({ status, rejectionReason, entityType }) {
   const dispatch = useDispatch();
   const { profile } = useSelector((state) => state.auth);
   const [refreshing, setRefreshing] = useState(false);
 
   const labels = {
     store: 'Store',
-    delivery_partner: 'Delivery Partner',
     service_provider: 'Service Provider',
   };
   const entityLabel = labels[entityType] || 'Account';
@@ -25,19 +26,17 @@ export default function PendingApprovalScreen({ status, rejectionReason, rejecti
 
 
   async function handleLogout() {
-    await supabase.auth.signOut();
+    const { error } = await supabase.auth.signOut();
+    if (error) Alert.alert('Unable to sign out', error.message);
   }
 
   async function onRefresh() {
+    if (refreshing || !profile?.id) return;
     setRefreshing(true);
     try {
-      if (profile?.id) {
-        if (entityType === 'store') {
-          await dispatch(fetchStore(profile.id));
-        } else if (entityType === 'service_provider') {
-          await dispatch(fetchServiceProvider(profile.id));
-        }
-      }
+      await dispatch(entityType === 'store' ? fetchStore(profile.id) : fetchServiceProvider(profile.id)).unwrap();
+    } catch (error) {
+      Alert.alert('Unable to check status', error.message);
     } finally {
       setRefreshing(false);
     }
@@ -55,18 +54,15 @@ export default function PendingApprovalScreen({ status, rejectionReason, rejecti
           onPress: async () => {
             try {
               setRefreshing(true);
-              const { error } = await supabase.rpc('delete_pending_registration', {
+              const { error } = await withTimeout(supabase.rpc('delete_pending_registration', {
                 p_entity_type: entityType
-              });
+              }));
               if (error) throw error;
 
-              // Refetch everything to trigger AppNavigator fallback to RoleSelect
-              if (profile?.id) {
-                dispatch(fetchStore(profile.id));
-                dispatch(fetchServiceProvider(profile.id));
-              }
+              await dispatch(entityType === 'store' ? fetchStore(profile.id) : fetchServiceProvider(profile.id)).unwrap();
             } catch (err) {
               Alert.alert('Error', err.message);
+            } finally {
               setRefreshing(false);
             }
           }
@@ -92,7 +88,7 @@ export default function PendingApprovalScreen({ status, rejectionReason, rejecti
       </Text>
       <Text style={styles.subtitle}>
         {isPending
-          ? 'Your registration is being reviewed by our team. Pull down to refresh and check status, or you will be notified once approved.'
+          ? 'Your registration is being reviewed. Check its status here.'
           : 'Unfortunately your registration was not approved.'}
       </Text>
 
@@ -105,8 +101,14 @@ export default function PendingApprovalScreen({ status, rejectionReason, rejecti
 
 
 
+      <AnimatedPressable accessibilityRole="button" style={styles.reattachButton} onPress={onRefresh} disabled={refreshing}>
+        <Text style={styles.reattachText}>{refreshing ? 'Checking…' : 'Check approval status'}</Text>
+      </AnimatedPressable>
+
       <AnimatedPressable
         style={styles.logoutButton}
+        accessibilityRole="button"
+        disabled={refreshing}
         onPress={handleLogout}
       >
         <Text style={styles.logoutText}>Sign Out</Text>
@@ -115,6 +117,8 @@ export default function PendingApprovalScreen({ status, rejectionReason, rejecti
       {(isPending || isRejected) && (
         <AnimatedPressable
           style={styles.deleteButton}
+          accessibilityRole="button"
+          disabled={refreshing}
           onPress={handleDeleteRegistration}
         >
           <Text style={styles.deleteText}>Delete this registration</Text>
@@ -127,6 +131,9 @@ export default function PendingApprovalScreen({ status, rejectionReason, rejecti
 const styles = StyleSheet.create({
   container: {
     flexGrow: 1,
+    alignSelf: 'center',
+    width: '100%',
+    maxWidth: 540,
     backgroundColor: COLORS.bg,
     justifyContent: 'center',
     alignItems: 'center',

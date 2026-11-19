@@ -1,88 +1,103 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { MAP_STYLE_URL } from '../../constants/mapConfig';
+import { withTimeout } from '../../lib/fetchWithTimeout';
+import { COLORS, FONTS, SPACING } from '../../constants/theme';
+
+const MAPLIBRE_URL = 'https://unpkg.com/maplibre-gl@5.6.2/dist/maplibre-gl';
+let mapLibrary;
+
+function loadMapLibrary() {
+  if (window.maplibregl) return Promise.resolve(window.maplibregl);
+  if (!mapLibrary) {
+    mapLibrary = withTimeout(new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = MAPLIBRE_URL + '.js';
+      script.async = true;
+      script.onload = () => window.maplibregl ? resolve(window.maplibregl) : reject(new Error('Map library unavailable'));
+      script.onerror = () => reject(new Error('Map library unavailable'));
+      document.head.appendChild(script);
+      if (!document.querySelector('link[data-provider-map]')) {
+        const css = document.createElement('link');
+        css.rel = 'stylesheet';
+        css.href = MAPLIBRE_URL + '.css';
+        css.dataset.providerMap = '';
+        document.head.appendChild(css);
+      }
+    }), 8000).catch((error) => {
+      mapLibrary = null;
+      throw error;
+    });
+  }
+  return mapLibrary;
+}
 
 export const Marker = () => null;
 
-export const MapView = ({ style, region, initialRegion, onPress, children }) => {
-  const targetRegion = region || initialRegion;
-  const mapContainerRef = useRef(null);
+export default function MapView({ style, region, initialRegion, onPress }) {
+  const containerRef = useRef(null);
   const mapRef = useRef(null);
   const markerRef = useRef(null);
-  // Default to true if already loaded, else false
-  const [maplibreLoaded, setMaplibreLoaded] = useState(typeof window !== 'undefined' && !!window.maplibregl);
-
-  const onPressRef = useRef(onPress);
-  useEffect(() => {
-    onPressRef.current = onPress;
-  }, [onPress]);
+  const selection = useRef({ region, initialRegion, onPress });
+  selection.current = { region, initialRegion, onPress };
+  const [status, setStatus] = useState('loading');
 
   useEffect(() => {
-    if (typeof window === 'undefined' || window.maplibregl) {
-      if (!maplibreLoaded) setMaplibreLoaded(true);
-      return;
-    }
+    let active = true;
+    loadMapLibrary().then((library) => {
+      if (!active || !containerRef.current) return;
+      const { region, initialRegion } = selection.current;
+      const target = region || initialRegion;
+      const map = new library.Map({
+        container: containerRef.current,
+        style: MAP_STYLE_URL,
+        center: [target.longitude, target.latitude],
+        zoom: region ? 14 : 12,
+      });
+      mapRef.current = map;
+      const marker = new library.Marker({ draggable: true, color: COLORS.brandDark });
+      markerRef.current = marker;
 
-    const script = document.createElement('script');
-    script.src = 'https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.js';
-    script.async = true;
-    script.onload = () => setMaplibreLoaded(true);
-    document.head.appendChild(script);
+      const choose = ({ lat, lng }) => {
+        selection.current.onPress?.({ nativeEvent: { coordinate: { latitude: lat, longitude: lng } } });
+      };
+      map.on('click', ({ lngLat }) => choose(lngLat));
+      marker.on('dragend', () => choose(marker.getLngLat()));
+      if (region) marker.setLngLat([region.longitude, region.latitude]).addTo(map);
+      map.addControl(new library.NavigationControl({ showCompass: false }));
+      setStatus('ready');
+    }).catch(() => {
+      if (active) setStatus('unavailable');
+    });
 
-    const link = document.createElement('link');
-    link.href = 'https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.css';
-    link.rel = 'stylesheet';
-    document.head.appendChild(link);
+    return () => {
+      active = false;
+      markerRef.current?.remove();
+      mapRef.current?.remove();
+      markerRef.current = null;
+      mapRef.current = null;
+    };
   }, []);
 
   useEffect(() => {
-    if (!maplibreLoaded || !targetRegion?.latitude || !targetRegion?.longitude || !mapContainerRef.current) return;
-    
-    if (!mapRef.current) {
-      mapRef.current = new window.maplibregl.Map({
-        container: mapContainerRef.current,
-        style: MAP_STYLE_URL,
-        center: [targetRegion.longitude, targetRegion.latitude],
-        zoom: 15
-      });
-
-      markerRef.current = new window.maplibregl.Marker({ draggable: true })
-        .setLngLat([targetRegion.longitude, targetRegion.latitude])
-        .addTo(mapRef.current);
-
-      markerRef.current.on('dragend', () => {
-        const lngLat = markerRef.current.getLngLat();
-        if (onPressRef.current) {
-           onPressRef.current({ nativeEvent: { coordinate: { latitude: lngLat.lat, longitude: lngLat.lng } } });
-        }
-      });
-
-      mapRef.current.on('click', (e) => {
-        if (onPressRef.current) {
-           markerRef.current.setLngLat(e.lngLat);
-           onPressRef.current({ nativeEvent: { coordinate: { latitude: e.lngLat.lat, longitude: e.lngLat.lng } } });
-        }
-      });
-    } else {
-      mapRef.current.flyTo({ center: [targetRegion.longitude, targetRegion.latitude] });
-      markerRef.current.setLngLat([targetRegion.longitude, targetRegion.latitude]);
-    }
-  }, [maplibreLoaded, targetRegion?.latitude, targetRegion?.longitude]);
-
-  if (!targetRegion?.latitude || !targetRegion?.longitude) {
-    return (
-      <View style={[style, { backgroundColor: '#f1f5f9', justifyContent: 'center', alignItems: 'center' }]}>
-        <span style={{color: '#94a3b8', fontSize: '13px', fontFamily: 'sans-serif'}}>Location not set</span>
-      </View>
-    );
-  }
+    if (!region || !mapRef.current) return;
+    const center = [region.longitude, region.latitude];
+    markerRef.current?.setLngLat(center).addTo(mapRef.current);
+    mapRef.current.jumpTo({ center });
+  }, [region?.latitude, region?.longitude]);
 
   return (
-    <View style={style}>
-      <div ref={mapContainerRef} style={{ width: '100%', height: '100%', position: 'absolute' }} />
-      <View style={{ display: 'none' }}>{children}</View>
+    <View style={[styles.mapBox, style]}>
+      <div ref={containerRef} style={styles.map} />
+      {status !== 'ready' && <Text accessibilityLiveRegion="polite" style={styles.message}>
+        {status === 'loading' ? 'Loading map…' : 'Map unavailable. Enter the coordinates below.'}
+      </Text>}
     </View>
   );
-};
+}
 
-export default MapView;
+const styles = StyleSheet.create({
+  mapBox: { overflow: 'hidden', backgroundColor: COLORS.surfaceLight, justifyContent: 'center', alignItems: 'center' },
+  map: { position: 'absolute', inset: 0 },
+  message: { ...FONTS.regular, color: COLORS.textSecondary, padding: SPACING.lg, textAlign: 'center' },
+});

@@ -1,27 +1,28 @@
-import React, { useEffect } from 'react';
+import React, { useCallback } from 'react';
 import { View, Text, StyleSheet, FlatList, TouchableOpacity, RefreshControl, Image } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import RefreshButton from '../../components/RefreshButton';
+import ScreenStatus from '../../components/ScreenStatus';
 import { useSelector, useDispatch } from 'react-redux';
 import { fetchProductRequests } from '../../store/slices/sellerSlice';
-import { ArrowLeft, Package, Clock, CheckCircle2, XCircle } from '../../constants/icons';
+import { ArrowLeft, Package, Clock, CheckCircle, XCircle } from '../../constants/icons';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import { format } from 'date-fns';
 
 export default function MyProductRequestsScreen({ navigation }) {
   const dispatch = useDispatch();
   const { store } = useSelector((state) => state.auth);
-  const { productRequests, productRequestsLoading } = useSelector((state) => state.seller);
+  const { productRequests, productRequestsLoading, errors } = useSelector((state) => state.seller);
 
-  useEffect(() => {
-    if (store?.id) {
-      dispatch(fetchProductRequests(store.id));
-    }
-  }, [store?.id]);
+  const refresh = useCallback(() => {
+    if (store?.id) dispatch(fetchProductRequests(store.id));
+  }, [dispatch, store?.id]);
 
-  function handleRefresh() {
-    if (store?.id) {
-      dispatch(fetchProductRequests(store.id));
-    }
-  }
+  useFocusEffect(useCallback(() => {
+    refresh();
+  }, [refresh]));
+
+  const error = errors.productRequests;
 
   const renderItem = ({ item }) => {
     const isApproved = item.status === 'approved';
@@ -52,7 +53,7 @@ export default function MyProductRequestsScreen({ navigation }) {
             isRejected && styles.badgeRejected,
             isPending && styles.badgePending
           ]}>
-            {isApproved && <CheckCircle2 size={12} color={COLORS.success} />}
+            {isApproved && <CheckCircle size={12} color={COLORS.success} />}
             {isRejected && <XCircle size={12} color={COLORS.danger} />}
             {isPending && <Clock size={12} color={COLORS.warning} />}
             <Text style={[
@@ -83,20 +84,23 @@ export default function MyProductRequestsScreen({ navigation }) {
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton}>
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Back to inventory"
+          onPress={() => navigation.getState().index > 0 ? navigation.goBack() : navigation.navigate('Inventory')} style={styles.backButton}>
           <ArrowLeft color={COLORS.textPrimary} size={24} />
         </TouchableOpacity>
         <Text style={styles.title}>My Requests</Text>
+        <View style={styles.refresh}><RefreshButton loading={productRequestsLoading} onPress={refresh} /></View>
       </View>
 
       <FlatList
+        ListHeaderComponent={error ? <ScreenStatus message={error} onRetry={refresh} /> : null}
         data={productRequests}
         keyExtractor={item => item.id}
         renderItem={renderItem}
         contentContainerStyle={styles.list}
-        refreshControl={<RefreshControl refreshing={productRequestsLoading} onRefresh={handleRefresh} tintColor={COLORS.brand} />}
+        refreshControl={<RefreshControl refreshing={productRequestsLoading} onRefresh={refresh} tintColor={COLORS.brand} />}
         ListEmptyComponent={
-          productRequestsLoading ? null : (
+          productRequestsLoading ? <ScreenStatus loading message="Loading product requests…" /> : !error && (
             <View style={styles.empty}>
               <Package color={COLORS.textMuted} size={48} style={styles.emptyIcon} />
               <Text style={styles.emptyTitle}>No requests yet</Text>
@@ -110,6 +114,7 @@ export default function MyProductRequestsScreen({ navigation }) {
 }
 
 const styles = StyleSheet.create({
+  refresh: { marginLeft: 'auto' },
   container: { flex: 1, backgroundColor: COLORS.bg },
   header: { flexDirection: 'row', alignItems: 'center', padding: SPACING.lg },
   backButton: { marginRight: SPACING.md, padding: SPACING.xs },

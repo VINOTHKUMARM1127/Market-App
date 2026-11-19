@@ -1,6 +1,10 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, RefreshControl } from 'react-native';
+import React, { useState, useEffect, useCallback } from 'react';
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, RefreshControl, ScrollView } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
+import { useFocusEffect } from '@react-navigation/native';
+import { isAwaitingPayment, money, orderTotal } from '../../lib/orders';
+import ScreenStatus from '../../components/ScreenStatus';
+import RefreshButton from '../../components/RefreshButton';
 import { fetchOrders } from '../../store/slices/sellerSlice';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import { Package } from '../../constants/icons';
@@ -10,47 +14,42 @@ import { format } from 'date-fns';
 export default function OrderListScreen({ route, navigation }) {
   const dispatch = useDispatch();
   const { store } = useSelector((state) => state.auth);
-  const { orders, ordersLoading } = useSelector((state) => state.seller);
+  const { orders, ordersLoading, errors } = useSelector((state) => state.seller);
   const initialFilter = route.params?.filter || '';
   
   const [filter, setFilter] = useState(initialFilter);
 
-  useEffect(() => {
-    if (store?.id) {
-      dispatch(fetchOrders({ storeId: store.id }));
-    }
-  }, [store?.id]);
-
-  function refresh() {
-    if (store?.id) {
-      dispatch(fetchOrders({ storeId: store.id }));
-    }
-  }
+  const refresh = useCallback(() => {
+    if (store?.id) dispatch(fetchOrders({ storeId: store.id }));
+  }, [dispatch, store?.id]);
+  useFocusEffect(refresh);
+  useEffect(() => { setFilter(initialFilter); }, [initialFilter]);
 
   const filteredOrders = orders.filter(o => {
     if (!filter) return true;
     if (filter === 'awaiting_payment') {
-      const payment = o.payments?.[0];
-      return o.status === 'pending' && o.payment_method === 'razorpay' && payment?.status !== 'captured';
+      return isAwaitingPayment(o);
     }
-    return o.status === filter;
+    return o.status === filter && !isAwaitingPayment(o);
   });
 
   const renderItem = ({ item }) => (
     <TouchableOpacity 
       style={styles.card}
       activeOpacity={0.7}
-      onPress={() => navigation.navigate('OrderDetail', { order: item })}
+      accessibilityRole="button"
+      accessibilityLabel={`Open order ${item.id.slice(0, 8)}`}
+      onPress={() => navigation.navigate('OrderDetail', { orderId: item.id })}
     >
       <View style={styles.cardHeader}>
         <Text style={styles.orderId}>Order #{item.id.slice(0, 8)}</Text>
         <View style={[styles.badge, getStatusStyle(item.status)]}>
-          <Text style={styles.badgeText}>{item.status.replace(/_/g, ' ').toUpperCase()}</Text>
+          <Text style={styles.badgeText}>{isAwaitingPayment(item) ? 'AWAITING PAYMENT' : item.status.replace(/_/g, ' ').toUpperCase()}</Text>
         </View>
       </View>
       <View style={styles.cardBody}>
         <Text style={styles.itemsCount}>{item.order_items?.length || 0} items</Text>
-        <Text style={styles.total}>₹{parseFloat(item.total).toLocaleString('en-IN')}</Text>
+        <Text style={styles.total}>{money(orderTotal(item))}</Text>
       </View>
       <Text style={styles.date}>{format(new Date(item.created_at), 'dd MMM, hh:mm a')}</Text>
     </TouchableOpacity>
@@ -60,6 +59,7 @@ export default function OrderListScreen({ route, navigation }) {
     <View style={styles.container}>
       <View style={styles.header}>
         <Text style={styles.title}>Orders</Text>
+        <RefreshButton loading={ordersLoading} onPress={refresh} />
       </View>
 
       <View style={styles.filters}>
@@ -68,6 +68,8 @@ export default function OrderListScreen({ route, navigation }) {
             <TouchableOpacity 
               key={f} 
               style={[styles.filterChip, filter === f && styles.filterChipActive]}
+              accessibilityRole="button"
+              accessibilityState={{ selected: filter === f }}
               onPress={() => setFilter(f)}
             >
               <Text style={[styles.filterText, filter === f && styles.filterTextActive]}>
@@ -78,6 +80,7 @@ export default function OrderListScreen({ route, navigation }) {
         </ScrollView>
       </View>
 
+      {errors.orders && <ScreenStatus message="Unable to load orders." onRetry={refresh} />}
       <FlatList
         data={filteredOrders}
         keyExtractor={item => item.id}
@@ -91,7 +94,7 @@ export default function OrderListScreen({ route, navigation }) {
               <Skeleton height={110} style={{ marginBottom: SPACING.md }} />
               <Skeleton height={110} />
             </View>
-          ) : (
+          ) : !errors.orders && (
             <View style={styles.empty}>
               <Package color={COLORS.textMuted} size={48} style={styles.emptyIcon} />
               <Text style={styles.emptyText}>No orders found</Text>
@@ -113,12 +116,9 @@ function getStatusStyle(status) {
   }
 }
 
-// Needed ScrollView import
-import { ScrollView } from 'react-native';
-
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
-  header: { padding: SPACING.lg, paddingBottom: SPACING.md },
+  header: { padding: SPACING.lg, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: SPACING.sm },
   title: { ...FONTS.h1, fontSize: 24 },
   filters: { paddingBottom: SPACING.sm },
   filterScroll: { paddingHorizontal: SPACING.lg, gap: SPACING.sm },

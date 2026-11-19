@@ -1,8 +1,9 @@
 import React from 'react';
+import { Platform, useWindowDimensions } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useSelector } from 'react-redux';
-import { COLORS, SHADOWS } from '../constants/theme';
+import { COLORS } from '../constants/theme';
 import { LayoutDashboard, ClipboardList, Boxes, User } from '../constants/icons';
 import AnimatedTabIcon from '../components/AnimatedTabIcon';
 
@@ -33,7 +34,6 @@ function DashboardStack() {
     <DashStack.Navigator screenOptions={{ headerShown: false }}>
       <DashStack.Screen name="SellerDashboard" component={SellerDashboardScreen} />
       <DashStack.Screen name="Commission" component={CommissionScreen} />
-      <DashStack.Screen name="Notifications" component={NotificationsScreen} />
     </DashStack.Navigator>
   );
 }
@@ -67,40 +67,41 @@ function InventoryStack() {
 }
 
 function ProfileStack() {
+  const store = useSelector((state) => state.auth.store);
   return (
     <ProfStack.Navigator screenOptions={{ headerShown: false }}>
       <ProfStack.Screen name="Profile" component={ProfileScreen} />
-      <ProfStack.Screen name="BusinessProfile" component={BusinessProfileScreen} />
+      {store && <ProfStack.Screen name="BusinessProfile" component={BusinessProfileScreen} />}
+      <ProfStack.Screen name="Notifications" component={NotificationsScreen} />
     </ProfStack.Navigator>
   );
 }
 
 export default function SellerTabs() {
   const { store, serviceProvider } = useSelector((state) => state.auth);
+  const { width } = useWindowDimensions();
+  const rail = Platform.OS === 'web' && width >= 960;
+  const tabOptions = {
+    headerShown: false,
+    tabBarPosition: rail ? 'left' : 'bottom',
+    tabBarVariant: rail ? 'material' : 'uikit',
+    tabBarStyle: rail
+      ? { width: 208, backgroundColor: COLORS.surface, paddingTop: 24, borderRightColor: COLORS.border, borderRightWidth: 1 }
+      : { backgroundColor: COLORS.surface, borderTopColor: COLORS.border, height: 60 },
+    tabBarActiveTintColor: COLORS.brandDark,
+    tabBarInactiveTintColor: COLORS.textSecondary,
+    tabBarLabelStyle: { fontSize: rail ? 14 : 11, fontWeight: '600' },
+  };
 
   // Service provider (no store) gets a simpler tab layout
   if (!store && serviceProvider) {
     return (
-      <Tab.Navigator
-        screenOptions={{
-          headerShown: false,
-          tabBarStyle: {
-            backgroundColor: COLORS.surface,
-            borderTopWidth: 0,
-            ...SHADOWS.md,
-            height: 60,
-            paddingBottom: 8,
-          },
-          tabBarActiveTintColor: COLORS.brand,
-          tabBarInactiveTintColor: COLORS.textMuted,
-          tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
-        }}
-      >
+      <Tab.Navigator screenOptions={tabOptions}>
         <Tab.Screen
           name="DashTab"
           component={ServiceProviderDashboardScreen}
           options={{
-            tabBarLabel: 'Dashboard',
+            tabBarLabel: 'Service Jobs',
             tabBarIcon: ({ focused, color }) => (
               <AnimatedTabIcon focused={focused} color={color} IconComponent={LayoutDashboard} />
             )
@@ -123,21 +124,7 @@ export default function SellerTabs() {
   const isSelfFulfilled = store?.fulfillment_mode === 'self_fulfilled';
 
   return (
-    <Tab.Navigator
-      screenOptions={{
-        headerShown: false,
-        tabBarStyle: {
-          backgroundColor: COLORS.surface,
-          borderTopWidth: 0,
-          ...SHADOWS.md,
-          height: 60,
-          paddingBottom: 8,
-        },
-        tabBarActiveTintColor: COLORS.brand,
-        tabBarInactiveTintColor: COLORS.textMuted,
-        tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
-      }}
-    >
+    <Tab.Navigator screenOptions={tabOptions}>
       <Tab.Screen
         name="DashTab"
         component={DashboardStack}

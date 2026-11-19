@@ -1,10 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity, Switch,
-  RefreshControl, Image, Alert, Modal, TextInput, KeyboardAvoidingView, Platform,
+  RefreshControl, Image, Modal, TextInput, KeyboardAvoidingView, Platform,
 } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
 import supabase from '../../lib/supabase';
+import { Alert } from '../../lib/alert';
+import { useFocusEffect } from '@react-navigation/native';
+import { withTimeout } from '../../lib/fetchWithTimeout';
+import RefreshButton from '../../components/RefreshButton';
+import ScreenStatus from '../../components/ScreenStatus';
 import { fetchInventory } from '../../store/slices/sellerSlice';
 import { Package, Pencil, FileText } from '../../constants/icons';
 import AnimatedPressable from '../../components/AnimatedPressable';
@@ -14,7 +19,7 @@ import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 export default function InventoryScreen({ navigation }) {
   const dispatch = useDispatch();
   const { store } = useSelector((state) => state.auth);
-  const { inventory, inventoryLoading } = useSelector((state) => state.seller);
+  const { inventory, inventoryLoading, inventorySupportsStock, errors } = useSelector((state) => state.seller);
   
   // Local state for optimistic updates for toggles
   const [updating, setUpdating] = useState({}); 
@@ -24,18 +29,12 @@ export default function InventoryScreen({ navigation }) {
   const [editingItem, setEditingItem] = useState(null);
   const [editPriceInput, setEditPriceInput] = useState('');
   const [stockInput, setStockInput] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    if (store?.id) {
-      dispatch(fetchInventory(store.id));
-    }
-  }, [store?.id]);
-
-  function refresh() {
-    if (store?.id) {
-      dispatch(fetchInventory(store.id));
-    }
-  }
+  const refresh = useCallback(() => {
+    if (store?.id) dispatch(fetchInventory(store.id));
+  }, [dispatch, store?.id]);
+  useFocusEffect(refresh);
 
   async function toggleAvailability(item) {
     if (updating[item.id]) return;
@@ -44,10 +43,10 @@ export default function InventoryScreen({ navigation }) {
     const newStatus = !item.is_available;
     
     try {
-      const { error } = await supabase
+      const { error } = await withTimeout(supabase
         .from('store_products')
         .update({ is_available: newStatus })
-        .eq('id', item.id);
+        .eq('id', item.id).eq('store_id', store.id).select('id').single());
         
       if (error) throw error;
       
@@ -69,8 +68,9 @@ export default function InventoryScreen({ navigation }) {
   }
 
   async function handleEditPriceSubmit() {
-    const parsedPrice = parseFloat(editPriceInput);
-    if (isNaN(parsedPrice) || parsedPrice <= 0) {
+    if (saving || !editingItem) return;
+    const parsedPrice = Number(editPriceInput);
+    if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
       Alert.alert('Invalid Price', 'Please enter a valid number greater than 0.');
       return;
     }
@@ -80,11 +80,12 @@ export default function InventoryScreen({ navigation }) {
       Alert.alert('Invalid Stock', 'Enter a whole number of available units.');
       return;
     }
+    setSaving(true);
     try {
-      const { error } = await supabase
-        .from('store_products')
-        .update({ price: parsedPrice, stock_quantity: stock })
-        .eq('id', editingItem.id);
+      const changes = { price: parsedPrice };
+      if (inventorySupportsStock) changes.stock_quantity = stock;
+      const { error } = await withTimeout(supabase.from('store_products').update(changes)
+        .eq('id', editingItem.id).eq('store_id', store.id).select('id').single());
 
       if (error) throw error;
 
@@ -93,10 +94,13 @@ export default function InventoryScreen({ navigation }) {
       dispatch(fetchInventory(store.id));
     } catch (err) {
       Alert.alert('Update Failed', err.message);
+    } finally {
+      setSaving(false);
     }
   }
 
   function handleEditPriceCancel() {
+    if (saving) return;
     setEditModalVisible(false);
     setEditingItem(null);
     setEditPriceInput('');
@@ -121,10 +125,10 @@ export default function InventoryScreen({ navigation }) {
 
   async function removeFromInventory(item) {
     try {
-      const { error } = await supabase
+      const { error } = await withTimeout(supabase
         .from('store_products')
         .delete()
-        .eq('id', item.id);
+        .eq('id', item.id).eq('store_id', store.id).select('id').single());
 
       if (error) throw error;
       dispatch(fetchInventory(store.id));
@@ -135,15 +139,15 @@ export default function InventoryScreen({ navigation }) {
 
   const renderItem = ({ item }) => {
     const product = item.product || {};
-    const imageUrl = product.images?.[0] || 'https://via.placeholder.com/150';
+    const imageUrl = product.images?.[0];
     
     return (
       <View style={[styles.card, !item.is_available && styles.cardInactive]}>
-        <Image source={{ uri: imageUrl }} style={styles.image} />
+        {imageUrl ? <Image source={{ uri: imageUrl }} style={styles.image} /> : <Package size={28} color={COLORS.textMuted} />}
         
         <View style={styles.details}>
           <Text style={styles.name} numberOfLines={2}>{product.name}</Text>
-          <TouchableOpacity onPress={() => openEditPrice(item)} activeOpacity={0.6} style={styles.priceRow}>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Edit ${product.name || 'product'}`} onPress={() => openEditPrice(item)} activeOpacity={0.6} style={styles.priceRow}>
             <Text style={styles.price}>₹{parseFloat(item.price).toLocaleString('en-IN')}</Text>
             <Pencil color={COLORS.brand} size={14} style={{ marginLeft: 4 }} />
           </TouchableOpacity>
@@ -156,6 +160,7 @@ export default function InventoryScreen({ navigation }) {
               {item.is_available && item.stock_quantity !== 0 ? 'In Stock' : 'Out of Stock'}
             </Text>
             <Switch
+              accessibilityLabel={`Availability for ${product.name || 'product'}`}
               value={item.is_available}
               onValueChange={() => toggleAvailability(item)}
               trackColor={{ false: COLORS.border, true: COLORS.success + '80' }}
@@ -165,6 +170,7 @@ export default function InventoryScreen({ navigation }) {
           </View>
           <TouchableOpacity
             style={styles.removeBtn}
+            accessibilityRole="button"
             onPress={() => confirmRemove(item)}
             activeOpacity={0.6}
           >
@@ -182,12 +188,14 @@ export default function InventoryScreen({ navigation }) {
           <Text style={styles.title}>Inventory</Text>
           <AnimatedPressable 
             style={styles.addButton}
+            accessibilityRole="button"
             onPress={() => navigation.navigate('AddProduct')}
           >
             <Text style={styles.addButtonText}>+ Add Product</Text>
           </AnimatedPressable>
         </View>
         <View style={styles.headerBottom}>
+          <RefreshButton loading={inventoryLoading} onPress={refresh} />
           <TouchableOpacity onPress={() => navigation.navigate('RequestProduct')} style={styles.textBtn}>
             <Text style={styles.textBtnText}>Request New Product</Text>
           </TouchableOpacity>
@@ -198,6 +206,7 @@ export default function InventoryScreen({ navigation }) {
         </View>
       </View>
 
+      {errors.inventory && <ScreenStatus message="Unable to load inventory." onRetry={refresh} />}
       <FlatList
         data={inventory}
         keyExtractor={item => item.id}
@@ -211,7 +220,7 @@ export default function InventoryScreen({ navigation }) {
               <Skeleton height={100} style={{ marginBottom: SPACING.md }} />
               <Skeleton height={100} />
             </View>
-          ) : (
+          ) : !errors.inventory && (
             <View style={styles.empty}>
               <Package color={COLORS.textMuted} size={48} style={styles.emptyIcon} />
               <Text style={styles.emptyText}>No products in your store.</Text>
@@ -233,7 +242,7 @@ export default function InventoryScreen({ navigation }) {
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Edit Price and Stock</Text>
+            <Text style={styles.modalTitle}>{inventorySupportsStock ? 'Edit Price and Stock' : 'Edit Price'}</Text>
             <Text style={styles.modalSubtitle}>
               Update price for {editingItem?.product?.name || 'this product'}
               {editingItem?.product?.unit ? ` (per ${editingItem.product.unit})` : ''}:
@@ -244,13 +253,14 @@ export default function InventoryScreen({ navigation }) {
               placeholder="e.g. 120"
               placeholderTextColor={COLORS.textMuted}
               keyboardType="numeric"
+              accessibilityLabel="Price"
               value={editPriceInput}
               onChangeText={setEditPriceInput}
               autoFocus
               selectTextOnFocus
             />
 
-            <TextInput
+            {inventorySupportsStock && <TextInput
               style={styles.modalInput}
               accessibilityLabel="Stock quantity"
               placeholder="Stock quantity (optional)"
@@ -258,7 +268,7 @@ export default function InventoryScreen({ navigation }) {
               keyboardType="number-pad"
               value={stockInput}
               onChangeText={setStockInput}
-            />
+            />}
 
             <View style={styles.modalActions}>
               <TouchableOpacity
@@ -272,7 +282,8 @@ export default function InventoryScreen({ navigation }) {
               <TouchableOpacity
                 style={[styles.modalSaveBtn, !editPriceInput.trim() && { opacity: 0.5 }]}
                 onPress={handleEditPriceSubmit}
-                disabled={!editPriceInput.trim()}
+                accessibilityRole="button"
+                disabled={saving || !editPriceInput.trim()}
                 activeOpacity={0.7}
               >
                 <Text style={styles.modalSaveText}>Save Price</Text>
@@ -298,7 +309,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: SPACING.md,
   },
-  headerBottom: {
+  headerBottom: { flexWrap: 'wrap',
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING.lg,
