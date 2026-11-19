@@ -72,14 +72,16 @@ serve(async (req) => {
       body: JSON.stringify(messages),
     })
 
-    const expoResult = await expoResponse.json()
+    if (!expoResponse.ok) throw new Error(`Expo push returned ${expoResponse.status}`)
+    const expoResult: { data?: Array<{ status: string; details?: { error?: string } }> } = await expoResponse.json()
     
     // Check for unregistered tokens to clean up
-    const tokensToRemove = []
+    const tokensToRemove: string[] = []
     if (expoResult.data) {
       expoResult.data.forEach((receipt, index) => {
-        if (receipt.status === 'error' && receipt.details && receipt.details.error === 'DeviceNotRegistered') {
-          tokensToRemove.push(tokens[index].token)
+        const token = tokens[index]?.token
+        if (token && receipt.status === 'error' && receipt.details?.error === 'DeviceNotRegistered') {
+          tokensToRemove.push(token)
         }
       })
     }
@@ -97,7 +99,8 @@ serve(async (req) => {
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
     )
   } catch (error) {
-    return new Response(JSON.stringify({ error: error.message }), {
+    console.error('Push notification dispatch failed', error)
+    return new Response(JSON.stringify({ error: 'Push notification dispatch failed' }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       status: 500,
     })
