@@ -1,23 +1,37 @@
 # Erode Market
 
-| Directory | App | Local command |
+Erode Market connects customers, store owners, service providers, delivery partners, and marketplace staff through four apps and a shared Supabase backend.
+
+| Folder | What it does | Local command |
 | --- | --- | --- |
-| `customer` | Customer shopping and service requests | `npm run web` |
-| `admin` | Catalog, fulfillment, staff, payments | `npm run dev` |
-| `provider` | Seller fulfillment and service jobs | `npm start` |
-| `delivery` | Driver onboarding, pickup, and handoff | `npm start` |
-| `supabase` | Migrations, Edge Functions, and workflow checks | `npx supabase start` |
+| [Admin](admin/README.md) | Manage catalog, approvals, orders, service requests, staff, and payments | `npm run dev` |
+| [Customer](customer/README.md) | Shop, check out, track orders, and request services | `npm run web` |
+| [Provider](provider/README.md) | Register a business, manage seller orders and inventory, or take service jobs | `npm run web` |
+| [Delivery](delivery/README.md) | Register as a driver, pick up orders, and complete handoffs | `npm run android` |
+| [Supabase](supabase/README.md) | Postgres migrations, authentication, Edge Functions, and workflow tests | `npx supabase start` |
 
-Use Node 24 and run `npm ci` in each app directory. Copy the app's `.env.example` to `.env.local` and supply the URL and publishable key for the intended Supabase environment. The customer and admin Vercel projects use `customer` and `admin` as their respective root directories. Put preview and production values in the corresponding Vercel environments.
+## Local setup
 
-## Test and release
+1. Use Node.js 24 and npm. Set up an isolated Supabase stack or use a shared staging project. The [backend README](supabase/README.md) covers local startup and test data.
+2. From each app directory you need, run `npm ci` and copy `.env.example` to `.env.local`. Use the URL and publishable key from the same Supabase environment across the apps. The `*_ANON_KEY` variable names also accept a legacy anon key. Keep server credentials in the backend.
+3. Open each app in its own terminal and run the command in the table. Open the URL the web dev server prints. Use a device build to test native payments, push notifications, and background location.
+4. Use separate test accounts for customer, seller or service provider, delivery partner, and staff. Enable the email OTP template before testing customer, provider, or driver sign-in. Create the first administrator in Supabase Auth and set its marketplace profile role to `super_admin` from a trusted SQL session.
 
-1. From `supabase`, start a local Supabase stack or use an isolated staging project. Apply the migrations and run `psql "$LOCAL_DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/marketplace_workflows.sql` with a trusted local PostgreSQL connection. The SQL test rolls back its fixtures.
-2. Use the Supabase Auth dashboard or an invitation to create the first administrator. Set the matching `public.users.role` to `super_admin` from the trusted SQL editor. Configure the Auth email OTP template to show the token and add the customer web and native OAuth redirect URLs for the environment.
-3. Configure the Edge Functions with the project's Razorpay keys and webhook signing secret. Use test mode in staging. Store the staging project URL and worker token in Vault as `market_supabase_url` and `market_worker_token`. Set the same token as `MARKET_WORKER_TOKEN` in Edge Function secrets. Deploy `create-razorpay-order`, `verify-razorpay-payment`, `razorpay-webhook`, `process-refund`, `reconcile-razorpay-payments`, and `send-push-notification`. Register the webhook for captured payments.
-4. Set up Cloudflare R2 with a dedicated private bucket for KYC. Set `R2_KYC_BUCKET_NAME` for `cloudflare-upload` and `kyc-doc-url`. Move existing KYC objects to the private bucket with the same object keys before switching the functions. Replace references to other legacy public URLs with their new private keys. Keep catalog assets in the public asset bucket.
-5. Build admin with `npm run build` and customer web with `npm run build:web`. Use Expo development builds for device testing of Razorpay, background location, and push notifications. Provider and delivery Android projects are generated from their Expo configs. Confirm their package IDs against the existing store listings before creating signed EAS builds.
-6. Test a COD order and a Razorpay test order through customer, provider or admin, and delivery. Verify pickup, OTP handoff, reorder and payment retry, cancellation, refund, and the inventory counts. Submit a service request, assign a provider, and verify decline, scheduling, and completion in both apps.
-7. Review active demo products and publish only the intended catalog. Rotate any credentials distributed with the upload. Release the customer, admin, delivery client, and database together. The delivery client uses the new handoff function and customers use the new code endpoint after the migration.
+## How the apps connect
 
-The customer uses Geoapify tiles when `EXPO_PUBLIC_MAP_API_KEY` is configured and OpenStreetMap tiles during setup without that key. Configure the production tile key in the Vercel and Expo environments.
+For an order, the customer checks out, the seller or admin prepares the order, and an approved delivery partner accepts or receives the assignment. After pickup the customer can retrieve the handoff code and share it with the driver to mark the order delivered.
+
+For a service request, the customer submits a request, staff assign an approved service provider, and the provider can accept and schedule it, decline it, or mark an accepted job complete.
+
+## Builds and release
+
+| App | Build command | Output |
+| --- | --- | --- |
+| Admin web | `npm run build` | `admin/dist` |
+| Customer web | `npm run build:web` | `customer/dist` |
+| Provider web | `npm run build:web` | `provider/dist` |
+| Delivery Android | `npx eas-cli build --platform android --profile production` | Android App Bundle from EAS |
+
+Run build commands from the app directory. For the existing Vercel projects, use `admin`, `customer`, or `provider` as the project root. Set the matching public variables for Preview and Production before building. The Expo app directories each have EAS settings for the builds they support.
+
+Validate the [backend workflow migration and integrations](supabase/README.md) in staging before releasing dependent clients. Verify a COD order and a Razorpay test order across customer, seller or admin, and delivery. Cover pickup, handoff code, reorder, retry, cancellation, refunds, and stock changes. Check service assignment, decline, scheduling, and completion with a provider account. Review the active catalog so the intended products and images appear in production.

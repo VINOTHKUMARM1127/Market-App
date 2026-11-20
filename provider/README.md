@@ -1,18 +1,35 @@
 # Doorly Provider Web App
 
-From the `provider` directory, run `npm ci`, then `npm run build:web`. The static site is exported to `dist`. For local development, run `npm run web`.
+The Expo web app serves store owners and service providers. After email OTP sign-in, users register a business and wait for staff approval. Approved store owners can view orders and commission details. Self-fulfilled stores can also update orders, manage inventory, and request new catalog products. Approved service providers can manage assigned jobs.
 
-Set these environment variables before building, or copy `.env.example` to `.env` for local development.
+## Run locally
+
+From `provider`, using Node.js 24:
+
+```bash
+npm ci
+cp .env.example .env.local
+```
+
+Set these values in `.env.local` before starting Expo.
 
 ```dotenv
 EXPO_PUBLIC_SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
 EXPO_PUBLIC_SUPABASE_ANON_KEY=YOUR_PUBLISHABLE_OR_ANON_KEY
 ```
 
-Use the same Supabase project as the marketplace apps. Expo includes these variables in the browser bundle, so use the project's publishable or legacy anon key.
+Run `npm run web` and follow the output in the terminal.
 
-Use `provider` as the hosting project root and `dist` as its output directory. Serve `index.html` for browser routes such as `/orders` or `/inventory` so users can reload or open those links directly.
+Use the same Supabase environment as the admin and customer apps. Store registration captures pickup coordinates with browser geolocation, a map pin, or manual entry. The map uses OpenStreetMap data through OpenFreeMap. [Map configuration](src/constants/mapConfig.js)
 
-Stock quantities and service job scheduling require the marketplace workflow migration in the Supabase project. On older databases, providers can still manage inventory price and availability and view their service account.
+## Build and host
 
-The pickup location form supports browser geolocation and manual coordinates. The map uses OpenStreetMap tiles. Tile settings are in `src/constants/mapConfig.js`.
+Run `npm run build:web` from `provider` to export the static site to `dist/`. Use `provider` as the Vercel project root and set the public environment variables before the build. [vercel.json](vercel.json) also configures the `index.html` fallback so direct links such as `/orders` and `/inventory` can be refreshed.
+
+## Check the provider flow
+
+Register a seller and a service provider with separate test accounts. Approve each registration in Admin and use **Check approval status** in Provider. For a self-fulfilled store, test the order through **Ready for Pickup**, update stock or availability, and submit a product request. For a service provider, test declining a job, accepting a second job with an appointment time, and completing it.
+
+Stock quantities and service job scheduling require the [marketplace workflow migration](../supabase/supabase/migrations/20261119160936_secure_marketplace_workflows.sql). On the older schema, sellers can still update price and availability, and service providers can view their account and registered services.
+
+[Navigation](src/navigation/) · [Source screens](src/screens/) · [Supabase backend](../supabase/README.md)
