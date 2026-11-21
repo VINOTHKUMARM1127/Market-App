@@ -1,5 +1,8 @@
-import React, { useEffect } from 'react';
+import React, { useCallback } from 'react';
 import { View, Text, StyleSheet, ScrollView, RefreshControl, TouchableOpacity } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import RefreshButton from '../../components/RefreshButton';
+import ScreenStatus from '../../components/ScreenStatus';
 import { useSelector, useDispatch } from 'react-redux';
 import { fetchCommission } from '../../store/slices/sellerSlice';
 import { ArrowLeft } from '../../constants/icons';
@@ -9,37 +12,39 @@ import { format } from 'date-fns';
 export default function CommissionScreen({ navigation }) {
   const dispatch = useDispatch();
   const { store } = useSelector((state) => state.auth);
-  const { commission, commissionLoading } = useSelector((state) => state.seller);
+  const { commission, commissionLoading, errors } = useSelector((state) => state.seller);
 
-  useEffect(() => {
-    if (store?.id) {
-      dispatch(fetchCommission(store.id));
-    }
-  }, [store?.id]);
+  const refresh = useCallback(() => {
+    if (store?.id) dispatch(fetchCommission(store.id));
+  }, [dispatch, store?.id]);
 
-  function refresh() {
-    if (store?.id) {
-      dispatch(fetchCommission(store.id));
-    }
-  }
+  useFocusEffect(useCallback(() => {
+    refresh();
+  }, [refresh]));
+
+  const error = errors.commission;
 
   const { agreement, totalCommission } = commission;
 
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton}>
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Back to dashboard"
+          onPress={() => navigation.getState().index > 0 ? navigation.goBack() : navigation.navigate('SellerDashboard')} style={styles.backButton}>
           <ArrowLeft color={COLORS.textPrimary} size={24} />
         </TouchableOpacity>
         <Text style={styles.title}>Commission Details</Text>
+        <View style={styles.refresh}><RefreshButton loading={commissionLoading} onPress={refresh} /></View>
       </View>
 
-      <ScrollView 
+      {error ? <ScreenStatus message={error} onRetry={refresh} /> : commissionLoading ? (
+        <ScreenStatus loading message="Loading commission details…" />
+      ) : <ScrollView
         contentContainerStyle={styles.scroll}
         refreshControl={<RefreshControl refreshing={commissionLoading} onRefresh={refresh} tintColor={COLORS.brand} />}
       >
         <View style={styles.summaryCard}>
-          <Text style={styles.summaryLabel}>Total Commission Owed to Platform</Text>
+          <Text style={styles.summaryLabel}>Total recorded commission</Text>
           <Text style={styles.summaryValue}>₹{totalCommission.toLocaleString('en-IN')}</Text>
         </View>
 
@@ -49,7 +54,7 @@ export default function CommissionScreen({ navigation }) {
           <View style={styles.agreementCard}>
             <View style={styles.row}>
               <Text style={styles.label}>Rate</Text>
-              <Text style={styles.value}>{agreement.rate}%</Text>
+              <Text style={styles.value}>{agreement.structure === 'flat' ? `₹${Number(agreement.rate).toLocaleString('en-IN')}` : `${agreement.rate}%`}</Text>
             </View>
             <View style={styles.divider} />
             <View style={styles.row}>
@@ -71,17 +76,16 @@ export default function CommissionScreen({ navigation }) {
         <View style={styles.infoBox}>
           <Text style={styles.infoTitle}>How it works</Text>
           <Text style={styles.infoText}>
-            Commission is calculated based on your active agreement when an order is placed. 
-            The amount is automatically deducted from your payouts. Contact admin if you have 
-            questions about your rate.
+            Commission is calculated from your active agreement when an order is placed. Contact support for questions about your rate or payouts.
           </Text>
         </View>
-      </ScrollView>
+      </ScrollView>}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  refresh: { marginLeft: 'auto' },
   container: { flex: 1, backgroundColor: COLORS.bg },
   header: { 
     flexDirection: 'row', 

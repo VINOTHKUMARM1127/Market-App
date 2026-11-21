@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, ActivityIndicator, Platform } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
 import supabase from '../../lib/supabase';
+import { Alert } from '../../lib/alert';
+import { withTimeout } from '../../lib/fetchWithTimeout';
 import { fetchStore } from '../../store/slices/authSlice';
 import { ArrowLeft } from '../../constants/icons';
 import AnimatedPressable from '../../components/AnimatedPressable';
@@ -16,10 +18,11 @@ export default function BusinessProfileScreen({ navigation }) {
   const [address, setAddress] = useState(store?.address || '');
   const [phone, setPhone] = useState(store?.owner_phone || '');
   const [email, setEmail] = useState(store?.owner_email || '');
-  const [location, setLocation] = useState(store?.lat && store?.lng ? { latitude: Number(store.lat), longitude: Number(store.lng) } : null);
+  const [location, setLocation] = useState(store?.lat != null && store?.lng != null ? { latitude: Number(store.lat), longitude: Number(store.lng) } : null);
   const [loading, setLoading] = useState(false);
 
   async function handleSave() {
+    if (!store?.id || loading) return;
     if (!name.trim()) {
       Alert.alert('Error', 'Shop name is required');
       return;
@@ -31,7 +34,7 @@ export default function BusinessProfileScreen({ navigation }) {
 
     setLoading(true);
     try {
-      const { error } = await supabase.rpc('update_store_profile', {
+      const { error } = await withTimeout(supabase.rpc('update_store_profile', {
         p_store_id: store.id,
         p_name: name.trim(),
         p_address: address.trim() || null,
@@ -39,13 +42,13 @@ export default function BusinessProfileScreen({ navigation }) {
         p_owner_email: email.trim() || null,
         p_lat: location.latitude,
         p_lng: location.longitude,
-      });
+      }));
 
       if (error) throw error;
 
-      dispatch(fetchStore(store.owner_id));
+      await dispatch(fetchStore(store.owner_id)).unwrap();
       Alert.alert('Success', 'Business profile updated successfully');
-      navigation.goBack();
+      navigation.getState().index > 0 ? navigation.goBack() : navigation.navigate('Profile');
     } catch (err) {
       Alert.alert('Update Failed', err.message);
     } finally {
@@ -56,7 +59,7 @@ export default function BusinessProfileScreen({ navigation }) {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton}>
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Back to profile" onPress={() => navigation.getState().index > 0 ? navigation.goBack() : navigation.navigate('Profile')} style={styles.backButton}>
           <ArrowLeft color={COLORS.textPrimary} size={24} />
         </TouchableOpacity>
         <Text style={styles.title}>Business Profile</Text>
@@ -123,6 +126,7 @@ export default function BusinessProfileScreen({ navigation }) {
 
         <AnimatedPressable
           style={[styles.button, loading && styles.buttonDisabled]}
+          accessibilityRole="button"
           onPress={handleSave}
           disabled={loading}
         >

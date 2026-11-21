@@ -1,63 +1,64 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity,
-  Image, Alert, ActivityIndicator, Modal, KeyboardAvoidingView, Platform,
+  Image, ActivityIndicator, Modal, KeyboardAvoidingView, Platform,
 } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
 import supabase from '../../lib/supabase';
+import { Alert } from '../../lib/alert';
+import { withTimeout } from '../../lib/fetchWithTimeout';
+import ScreenStatus from '../../components/ScreenStatus';
 import { fetchInventory } from '../../store/slices/sellerSlice';
-import { ArrowLeft } from '../../constants/icons';
+import { ArrowLeft, Package } from '../../constants/icons';
 import AnimatedPressable from '../../components/AnimatedPressable';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
 export default function AddProductScreen({ navigation }) {
   const dispatch = useDispatch();
   const { store } = useSelector((state) => state.auth);
-  const { inventory } = useSelector((state) => state.seller);
+  const { inventory, inventorySupportsStock } = useSelector((state) => state.seller);
   
   const [search, setSearch] = useState('');
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(false);
   const [addingId, setAddingId] = useState(null);
+  const [catalogError, setCatalogError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   // Price modal state
   const [priceModalVisible, setPriceModalVisible] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [priceInput, setPriceInput] = useState('');
+  const [stockInput, setStockInput] = useState('');
 
   // Array of product_ids already in the store's inventory
   const existingProductIds = inventory.map(item => item.product_id);
 
   useEffect(() => {
-    searchProducts();
-  }, [search]);
+    if (store?.id) dispatch(fetchInventory(store.id));
+  }, [dispatch, store?.id]);
 
-  async function searchProducts() {
+  useEffect(() => {
+    let active = true;
     setLoading(true);
-    let query = supabase
-      .from('products')
-      .select('id, name, description, images, unit')
-      .order('name');
-
-    // Filter by the store's own section — sellers should only see
-    // products belonging to their section (e.g. Groceries, Meat)
-    if (store?.section_id) {
-      query = query.eq('section_id', store.section_id);
-    }
-      
-    if (search.trim()) {
-      query = query.ilike('name', `%${search.trim()}%`);
-    }
-    
-    // Limit to 50 results to keep it fast
-    query = query.limit(50);
-
-    const { data, error } = await query;
-    if (!error) {
-      setProducts(data || []);
-    }
-    setLoading(false);
-  }
+    setCatalogError(false);
+    const timer = setTimeout(async () => {
+      try {
+        let query = supabase.from('products').select('id, name, description, images, unit')
+          .eq('is_active', true).order('name').limit(50);
+        if (store?.section_id) query = query.eq('section_id', store.section_id);
+        if (search.trim()) query = query.ilike('name', `%${search.trim()}%`);
+        const { data, error } = await withTimeout(query);
+        if (error) throw error;
+        if (active) setProducts(data || []);
+      } catch {
+        if (active) setCatalogError(true);
+      } finally {
+        if (active) setLoading(false);
+      }
+    }, search.trim() ? 250 : 0);
+    return () => { active = false; clearTimeout(timer); };
+  }, [search, store?.section_id, attempt]);
 
   function promptPriceAndAdd(product) {
     if (existingProductIds.includes(product.id)) {
@@ -68,17 +69,23 @@ export default function AddProductScreen({ navigation }) {
     // Open the cross-platform price modal instead of Alert.prompt (iOS-only)
     setSelectedProduct(product);
     setPriceInput('');
+    setStockInput('');
     setPriceModalVisible(true);
   }
 
   function handlePriceSubmit() {
-    const parsedPrice = parseFloat(priceInput);
-    if (isNaN(parsedPrice) || parsedPrice <= 0) {
+    if (addingId || !selectedProduct) return;
+    const parsedPrice = Number(priceInput);
+    if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
       Alert.alert('Invalid Price', 'Please enter a valid number greater than 0.');
       return;
     }
-    setPriceModalVisible(false);
-    addToInventory(selectedProduct.id, parsedPrice);
+    const stock = stockInput.trim() === '' ? null : Number(stockInput);
+    if (stock !== null && (!Number.isSafeInteger(stock) || stock < 0)) {
+      Alert.alert('Invalid Stock', 'Enter a whole number of available units.');
+      return;
+    }
+    addToInventory(selectedProduct.id, parsedPrice, stock);
   }
 
   function handlePriceCancel() {
@@ -87,26 +94,16 @@ export default function AddProductScreen({ navigation }) {
     setPriceInput('');
   }
 
-  async function addToInventory(productId, price) {
+  async function addToInventory(productId, price, stock) {
     setAddingId(productId);
     try {
-      const { error } = await supabase
-        .from('store_products')
-        .insert({
-          store_id: store.id,
-          product_id: productId,
-          price: price,
-          is_available: true
-        });
-
-      if (error) throw error;
-      
-      // Refresh inventory in the background
-      dispatch(fetchInventory(store.id));
-      Alert.alert('Success', 'Product added to your inventory.');
-      
-      // Navigate back to inventory screen
-      navigation.goBack();
+      const record = { store_id: store.id, product_id: productId, price, is_available: true };
+      if (inventorySupportsStock) record.stock_quantity = stock;
+      const { error } = await withTimeout(supabase.from('store_products').insert(record));
+      if (error && error.code !== '23505') throw error;
+      await dispatch(fetchInventory(store.id));
+      setPriceModalVisible(false);
+      navigation.getState().index > 0 ? navigation.goBack() : navigation.navigate('Inventory');
     } catch (err) {
       Alert.alert('Error', err.message);
     } finally {
@@ -116,12 +113,12 @@ export default function AddProductScreen({ navigation }) {
 
   const renderItem = ({ item }) => {
     const isAdded = existingProductIds.includes(item.id);
-    const imageUrl = item.images?.[0] || 'https://via.placeholder.com/150';
+    const imageUrl = item.images?.[0];
     const isAdding = addingId === item.id;
     
     return (
       <View style={styles.card}>
-        <Image source={{ uri: imageUrl }} style={styles.image} />
+        {imageUrl ? <Image source={{ uri: imageUrl }} style={styles.image} /> : <Package size={28} color={COLORS.textMuted} />}
         
         <View style={styles.details}>
           <Text style={styles.name} numberOfLines={2}>{item.name}</Text>
@@ -130,6 +127,8 @@ export default function AddProductScreen({ navigation }) {
         
         <AnimatedPressable
           style={[styles.addButton, isAdded && styles.addButtonDisabled]}
+          accessibilityRole="button"
+          accessibilityLabel={`Add ${item.name}`}
           onPress={() => promptPriceAndAdd(item)}
           disabled={isAdded || isAdding}
         >
@@ -148,7 +147,7 @@ export default function AddProductScreen({ navigation }) {
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton}>
+        <TouchableOpacity onPress={() => navigation.getState().index > 0 ? navigation.goBack() : navigation.navigate('Inventory')} style={styles.backButton}>
           <ArrowLeft color={COLORS.textPrimary} size={24} />
         </TouchableOpacity>
         <Text style={styles.title}>Add Product</Text>
@@ -164,8 +163,10 @@ export default function AddProductScreen({ navigation }) {
         />
       </View>
 
-      {loading && products.length === 0 ? (
-        <ActivityIndicator color={COLORS.brand} style={{ marginTop: 40 }} />
+      {catalogError ? (
+        <ScreenStatus message="Unable to load catalog products." onRetry={() => setAttempt((value) => value + 1)} />
+      ) : loading ? (
+        <ScreenStatus loading message="Loading catalog products…" />
       ) : (
         <FlatList
           data={products}
@@ -198,7 +199,7 @@ export default function AddProductScreen({ navigation }) {
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Set Price</Text>
+            <Text style={styles.modalTitle}>{inventorySupportsStock ? 'Set Price and Stock' : 'Set Price'}</Text>
             <Text style={styles.modalSubtitle}>
               Enter your price for {selectedProduct?.name} (per {selectedProduct?.unit || 'unit'}):
             </Text>
@@ -208,11 +209,22 @@ export default function AddProductScreen({ navigation }) {
               placeholder="e.g. 120"
               placeholderTextColor={COLORS.textMuted}
               keyboardType="numeric"
+              accessibilityLabel="Price"
               value={priceInput}
               onChangeText={setPriceInput}
               autoFocus
               selectTextOnFocus
             />
+
+            {inventorySupportsStock && <TextInput
+              style={styles.modalInput}
+              accessibilityLabel="Stock quantity"
+              placeholder="Stock quantity (optional)"
+              placeholderTextColor={COLORS.textMuted}
+              keyboardType="number-pad"
+              value={stockInput}
+              onChangeText={setStockInput}
+            />}
 
             <View style={styles.modalActions}>
               <AnimatedPressable
@@ -227,7 +239,7 @@ export default function AddProductScreen({ navigation }) {
                 onPress={handlePriceSubmit}
                 disabled={!priceInput.trim()}
               >
-                <Text style={styles.modalAddText}>Add to Inventory</Text>
+                <Text style={styles.modalAddText}>{addingId ? 'Adding…' : 'Add to Inventory'}</Text>
               </AnimatedPressable>
             </View>
           </View>

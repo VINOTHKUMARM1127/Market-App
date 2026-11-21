@@ -30,4 +30,7 @@ export {
   RefreshCw,
   Phone,
   CheckCircle,
+  Clock,
+  Image as ImageIcon,
+  X,
 } from 'lucide-react-native';

@@ -1,11 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import {
-  View, Text, TextInput, TouchableOpacity, StyleSheet,
-  ScrollView, Alert, ActivityIndicator,
+  View, Text, TextInput, StyleSheet,
+  ScrollView, ActivityIndicator, Platform,
 } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
 import supabase from '../../lib/supabase';
-import { fetchStore, fetchServiceProvider } from '../../store/slices/authSlice';
+import { Alert } from '../../lib/alert';
+import { withTimeout } from '../../lib/fetchWithTimeout';
+import ScreenStatus from '../../components/ScreenStatus';
+import LocationField from '../../components/LocationField';
+import { fetchStore } from '../../store/slices/authSlice';
 import AnimatedPressable from '../../components/AnimatedPressable';
 import { Package, ChevronRight } from '../../constants/icons';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
@@ -18,6 +22,8 @@ export default function SellerOnboardingScreen({ navigation }) {
   const [selectedSection, setSelectedSection] = useState(null);
   const [shopName, setShopName] = useState('');
   const [address, setAddress] = useState('');
+  const [location, setLocation] = useState(null);
+  const [sectionsError, setSectionsError] = useState(false);
   const [phone, setPhone] = useState(profile?.phone || '');
   const [loading, setLoading] = useState(false);
   const [sectionsLoading, setSectionsLoading] = useState(true);
@@ -27,16 +33,22 @@ export default function SellerOnboardingScreen({ navigation }) {
   }, []);
 
   async function loadSections() {
-    const { data } = await supabase
-      .from('sections')
-      .select('*')
-      .eq('is_active', true)
-      .order('sort_order');
-    setSections(data || []);
-    setSectionsLoading(false);
+    setSectionsLoading(true);
+    setSectionsError(false);
+    try {
+      const { data, error } = await withTimeout(supabase.from('sections')
+        .select('id, name, icon').eq('is_active', true).order('sort_order'));
+      if (error) throw error;
+      setSections(data || []);
+    } catch {
+      setSectionsError(true);
+    } finally {
+      setSectionsLoading(false);
+    }
   }
 
   async function handleSubmit() {
+    if (loading) return;
     if (!selectedSection) {
       Alert.alert('Error', 'Please select a category');
       return;
@@ -54,15 +66,22 @@ export default function SellerOnboardingScreen({ navigation }) {
       return;
     }
 
+    if (Platform.OS === 'web' && (!address.trim() || !phone.trim() || !location)) {
+      Alert.alert('Required business details', 'Enter your shop address and contact phone, then select the pickup location.');
+      return;
+    }
+
     setLoading(true);
     try {
-      const { error } = await supabase.rpc('register_as_store', {
+      const { error } = await withTimeout(supabase.rpc('register_as_store', {
         p_name: shopName.trim(),
         p_section_id: selectedSection,
         p_address: address.trim() || null,
         p_owner_phone: phone.trim() || null,
-        p_owner_email: null,
-      });
+        p_owner_email: profile?.email || null,
+        p_lat: location?.latitude ?? null,
+        p_lng: location?.longitude ?? null,
+      }));
       
       if (error) {
         if (error.message && error.message.includes('WORLD_CONFLICT:')) {
@@ -77,8 +96,7 @@ export default function SellerOnboardingScreen({ navigation }) {
       }
 
       // Refresh store data in auth slice
-      dispatch(fetchStore(profile.id));
-      Alert.alert('Success', 'Your shop registration has been submitted for approval!');
+      await dispatch(fetchStore(profile.id)).unwrap();
     } catch (err) {
       Alert.alert('Error', err.message);
     } finally {
@@ -95,7 +113,11 @@ export default function SellerOnboardingScreen({ navigation }) {
 
       <Text style={styles.label}>Select Category</Text>
       {sectionsLoading ? (
-        <ActivityIndicator color={COLORS.brand} />
+        <ScreenStatus loading message="Loading business categories…" />
+      ) : sectionsError ? (
+        <ScreenStatus message="Unable to load business categories." onRetry={loadSections} />
+      ) : !sections.length ? (
+        <Text style={styles.subtitle}>No business categories are available.</Text>
       ) : (
         <View style={styles.sectionGrid}>
           {sections.map((s) => (
@@ -105,13 +127,11 @@ export default function SellerOnboardingScreen({ navigation }) {
                 styles.sectionCard,
                 selectedSection === s.id && styles.sectionCardActive,
               ]}
+              accessibilityRole="button"
+              accessibilityState={{ selected: selectedSection === s.id }}
               onPress={() => setSelectedSection(s.id)}
             >
-              {s.icon ? (
-                <Text style={styles.sectionIcon}>{s.icon}</Text>
-              ) : (
-                <View style={{ marginBottom: 8 }}><Package color={selectedSection === s.id ? COLORS.brand : COLORS.textPrimary} size={28} /></View>
-              )}
+              <View style={{ marginBottom: 8 }}><Package color={selectedSection === s.id ? COLORS.brandDark : COLORS.textPrimary} size={24} /></View>
               <Text style={[
                 styles.sectionName,
                 selectedSection === s.id && styles.sectionNameActive,
@@ -128,7 +148,7 @@ export default function SellerOnboardingScreen({ navigation }) {
             <>
               <AnimatedPressable
                 style={[styles.button, { flexDirection: 'row', justifyContent: 'center' }]}
-                onPress={handleSubmit}
+                accessibilityRole="button" onPress={handleSubmit}
               >
                 <Text style={styles.buttonText}>Continue as Service Provider </Text>
                 <ChevronRight color={COLORS.black} size={18} />
@@ -163,6 +183,9 @@ export default function SellerOnboardingScreen({ navigation }) {
               multiline
             />
 
+            <Text style={styles.label}>Pickup Location</Text>
+            <LocationField value={location} onChange={setLocation} title="Select your shop pickup location" />
+
             <Text style={styles.label}>Phone Number</Text>
             <TextInput
               style={styles.input}
@@ -175,7 +198,7 @@ export default function SellerOnboardingScreen({ navigation }) {
 
             <AnimatedPressable
               style={[styles.button, loading && styles.buttonDisabled]}
-              onPress={handleSubmit}
+              accessibilityRole="button" onPress={handleSubmit}
               disabled={loading}
             >
               {loading ? (
@@ -209,7 +232,7 @@ export default function SellerOnboardingScreen({ navigation }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
-  scroll: { padding: SPACING.xxl, paddingBottom: 60 },
+  scroll: { width: '100%', maxWidth: 780, alignSelf: 'center', padding: SPACING.xxl, paddingBottom: 60 },
   header: { marginBottom: 32 },
   title: { ...FONTS.h1, fontSize: 24, marginBottom: 8 },
   subtitle: { ...FONTS.caption, fontSize: 14 },

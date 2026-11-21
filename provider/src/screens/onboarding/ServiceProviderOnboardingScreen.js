@@ -1,48 +1,50 @@
 import React, { useState, useEffect } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
-  ScrollView, Alert, ActivityIndicator,
+  ScrollView, ActivityIndicator,
 } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
 import supabase from '../../lib/supabase';
+import { Alert } from '../../lib/alert';
+import { withTimeout } from '../../lib/fetchWithTimeout';
+import ScreenStatus from '../../components/ScreenStatus';
 import { fetchServiceProvider } from '../../store/slices/authSlice';
 import AnimatedPressable from '../../components/AnimatedPressable';
 import { Check } from '../../constants/icons';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
-export default function ServiceProviderOnboardingScreen({ route }) {
+export default function ServiceProviderOnboardingScreen({ route, navigation }) {
   const dispatch = useDispatch();
-  const { profile } = useSelector((state) => state.auth);
+  const { profile, serviceProvider } = useSelector((state) => state.auth);
   const sectionId = route?.params?.sectionId;
 
   const [categories, setCategories] = useState([]);
   const [selectedCategories, setSelectedCategories] = useState([]);
-  const [name, setName] = useState(profile?.name || '');
-  const [phone, setPhone] = useState(profile?.phone || '');
+  const [name, setName] = useState(serviceProvider?.name || profile?.name || '');
+  const [phone, setPhone] = useState(serviceProvider?.phone || profile?.phone || '');
   const [loading, setLoading] = useState(false);
   const [catsLoading, setCatsLoading] = useState(true);
+  const [catsError, setCatsError] = useState(false);
 
   useEffect(() => {
     loadCategories();
-  }, []);
+  }, [sectionId]);
 
   async function loadCategories() {
-    // Post-migration-024: `service_categories` was merged into `categories`.
-    // Rows in `categories` scoped to the Services section ARE the service
-    // categories now, so this reads from `categories` directly.
-    let query = supabase
-      .from('categories')
-      .select('*')
-      .eq('is_active', true)
-      .order('sort_order');
-
-    if (sectionId) {
-      query = query.eq('section_id', sectionId);
+    setCatsLoading(true);
+    setCatsError(false);
+    try {
+      let query = supabase.from('categories').select('id, name')
+        .eq('is_active', true).eq('item_type', 'service').order('sort_order');
+      if (sectionId) query = query.eq('section_id', sectionId);
+      const { data, error } = await withTimeout(query);
+      if (error) throw error;
+      setCategories(data || []);
+    } catch {
+      setCatsError(true);
+    } finally {
+      setCatsLoading(false);
     }
-
-    const { data } = await query;
-    setCategories(data || []);
-    setCatsLoading(false);
   }
 
   function toggleCategory(catId) {
@@ -54,6 +56,7 @@ export default function ServiceProviderOnboardingScreen({ route }) {
   }
 
   async function handleSubmit() {
+    if (loading) return;
     if (!name.trim()) {
       Alert.alert('Error', 'Please enter your name');
       return;
@@ -69,38 +72,28 @@ export default function ServiceProviderOnboardingScreen({ route }) {
 
     setLoading(true);
     try {
-      const { data, error: providerError } = await supabase.rpc('register_as_service_provider', {
-        p_name: name.trim(),
-        p_phone: phone.trim()
-      });
-
-      if (providerError) {
-        if (providerError.message && providerError.message.includes('WORLD_CONFLICT:')) {
-          const msg = providerError.message.replace('WORLD_CONFLICT:', '').trim();
-          Alert.alert('Account Conflict', msg, [
-            { text: 'Sign Out', onPress: () => supabase.auth.signOut(), style: 'destructive' },
-            { text: 'Cancel', style: 'cancel' }
-          ]);
-          return;
-        }
-        throw providerError;
+      const existing = await dispatch(fetchServiceProvider(profile.id)).unwrap();
+      if (existing && existing.status !== 'pending') return;
+      let providerId = existing?.id;
+      if (!providerId) {
+        const { data, error } = await withTimeout(supabase.rpc('register_as_service_provider', {
+          p_name: name.trim(),
+          p_phone: phone.trim(),
+        }));
+        if (error) throw error;
+        providerId = data?.provider_id;
       }
+      if (!providerId) throw new Error('Could not find your service registration. Try again.');
 
-      // Insert category links
-      const categoryLinks = selectedCategories.map((catId) => ({
-        provider_id: data.provider_id,
-        category_id: catId,
-      }));
-      const { error: catError } = await supabase
-        .from('service_provider_categories')
-        .insert(categoryLinks);
+      const categoryLinks = selectedCategories.map((category_id) => ({ provider_id: providerId, category_id }));
+      const { error: catError } = await withTimeout(supabase.from('service_provider_categories')
+        .upsert(categoryLinks, { onConflict: 'provider_id,category_id', ignoreDuplicates: true }));
 
       if (catError) throw catError;
 
-      dispatch(fetchServiceProvider(profile.id));
-      Alert.alert('Success', 'Your service registration has been submitted for approval!');
+      await dispatch(fetchServiceProvider(profile.id)).unwrap();
     } catch (err) {
-      Alert.alert('Error', err.message);
+      Alert.alert('Registration could not be submitted', err.message?.replace('WORLD_CONFLICT:', '').trim());
     } finally {
       setLoading(false);
     }
@@ -110,12 +103,18 @@ export default function ServiceProviderOnboardingScreen({ route }) {
     <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
       <View style={styles.header}>
         <Text style={styles.title}>Service Provider Setup</Text>
+        {!serviceProvider && (
+          <TouchableOpacity accessibilityRole="button" onPress={() => navigation.canGoBack() ? navigation.goBack() : navigation.navigate('SellerOnboarding')}>
+            <Text style={[styles.subtitle, { marginTop: SPACING.sm, color: COLORS.brandDark }]}>Change business category</Text>
+          </TouchableOpacity>
+        )}
         <Text style={styles.subtitle}>Select the services you offer</Text>
       </View>
 
       <Text style={styles.label}>Your Name</Text>
       <TextInput
         style={styles.input}
+        editable={!serviceProvider}
         value={name}
         onChangeText={setName}
         placeholder="Full name"
@@ -125,6 +124,7 @@ export default function ServiceProviderOnboardingScreen({ route }) {
       <Text style={styles.label}>Phone Number</Text>
       <TextInput
         style={styles.input}
+        editable={!serviceProvider}
         value={phone}
         onChangeText={setPhone}
         placeholder="Contact phone"
@@ -134,7 +134,9 @@ export default function ServiceProviderOnboardingScreen({ route }) {
 
       <Text style={styles.label}>Service Categories</Text>
       {catsLoading ? (
-        <ActivityIndicator color={COLORS.brand} />
+        <ScreenStatus loading message="Loading service categories…" />
+      ) : catsError ? (
+        <ScreenStatus message="Unable to load services." onRetry={loadCategories} />
       ) : categories.length === 0 ? (
         <Text style={styles.emptyText}>No service categories available</Text>
       ) : (
@@ -145,6 +147,8 @@ export default function ServiceProviderOnboardingScreen({ route }) {
               <AnimatedPressable
                 key={cat.id}
                 style={[styles.catCard, isSelected && styles.catCardActive]}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: isSelected }}
                 onPress={() => toggleCategory(cat.id)}
               >
                 <Text style={[
@@ -160,8 +164,9 @@ export default function ServiceProviderOnboardingScreen({ route }) {
 
       <AnimatedPressable
         style={[styles.button, loading && styles.buttonDisabled]}
+        accessibilityRole="button"
         onPress={handleSubmit}
-        disabled={loading}
+        disabled={loading || catsLoading || catsError}
       >
         {loading ? (
           <ActivityIndicator color={COLORS.black} size="small" />
@@ -175,7 +180,7 @@ export default function ServiceProviderOnboardingScreen({ route }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
-  scroll: { padding: SPACING.xxl, paddingBottom: 60 },
+  scroll: { width: '100%', maxWidth: 780, alignSelf: 'center', padding: SPACING.xxl, paddingBottom: 60 },
   header: { marginBottom: 32 },
   title: { ...FONTS.h1, fontSize: 24, marginBottom: 8 },
   subtitle: { ...FONTS.caption, fontSize: 14 },
