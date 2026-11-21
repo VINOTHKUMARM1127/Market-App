@@ -30,6 +30,6 @@ Run `npm run build:web` from `provider` to export the static site to `dist/`. Us
 
 Register a seller and a service provider with separate test accounts. Approve each registration in Admin and use **Check approval status** in Provider. For a self-fulfilled store, test the order through **Ready for Pickup**, update stock or availability, and submit a product request. For a service provider, test declining a job, accepting a second job with an appointment time, and completing it.
 
-Stock quantities and service job scheduling require the [marketplace workflow migration](../supabase/supabase/migrations/20261119160936_secure_marketplace_workflows.sql). On the older schema, sellers can still update price and availability, and service providers can view their account and registered services.
+Stock quantities and service job scheduling require the [marketplace preparation migration](../supabase/supabase/migrations/20261121155205_prepare_marketplace_release.sql). On the older schema, sellers can still update price and availability, and service providers can view their account and registered services.
 
 [Navigation](src/navigation/) · [Source screens](src/screens/) · [Supabase backend](../supabase/README.md)
