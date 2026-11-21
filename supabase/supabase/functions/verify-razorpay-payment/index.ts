@@ -153,8 +153,18 @@ Deno.serve(async (req) => {
     });
   }
 
+  const { data: recordedOrder, error: recordedOrderError } = await adminClient.from("orders")
+    .select("status").eq("id", order_id).single();
+  if (recordedOrderError || !recordedOrder) {
+    return new Response(JSON.stringify({ success: false, status: "checking" }), {
+      headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+    });
+  }
+  const confirmed = ["confirmed", "processing", "ready", "out_for_delivery", "delivered"].includes(recordedOrder.status);
+  const status = recordedOrder.status === "cancelled" ? "refund_review" : recordedOrder.status;
+
   return new Response(
-    JSON.stringify({ success: true }),
+    JSON.stringify({ success: confirmed, status }),
     { headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
   );
 });

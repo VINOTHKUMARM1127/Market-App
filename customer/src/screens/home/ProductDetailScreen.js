@@ -625,7 +625,7 @@ export default function ProductDetailScreen({ route, navigation }) {
             style={[styles.addButton, isDesktop && { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', width: 340 }, { backgroundColor: activeColor }]}
             onPress={() =>
               navigation.navigate('ServiceRequest', {
-                service: { id: product.category_id || product.id, name: product.name },
+                serviceId: product.category_id || product.id,
               })
             }
             activeOpacity={0.7}
@@ -638,7 +638,7 @@ export default function ProductDetailScreen({ route, navigation }) {
             style={[styles.addButton, isDesktop && { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', width: 340 }, { backgroundColor: activeColor }]}
             onPress={() =>
               navigation.navigate('ServiceRequest', {
-                service: { id: product.category_id || product.id, name: product.name },
+                serviceId: product.category_id || product.id,
               })
             }
             activeOpacity={0.7}

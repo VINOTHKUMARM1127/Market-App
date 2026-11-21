@@ -40,7 +40,8 @@ Deno.serve(async (req) => {
 
   const { email, password, name, role = "telecalling", selectedCategories = [] } = body;
 
-  if (!email || !password || !name) {
+  if (typeof email !== 'string' || !email.trim() || typeof password !== 'string' ||
+      password.length < 6 || typeof name !== 'string' || !name.trim()) {
     return new Response(JSON.stringify({ error: "Missing required fields" }), {
       status: 400,
       headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
@@ -84,56 +85,58 @@ Deno.serve(async (req) => {
   // 4. Use service role key to create the auth user
   const adminClient = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
+  if (!Array.isArray(selectedCategories) || !selectedCategories.every((id) => typeof id === "string" &&
+      /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id))) {
+    return new Response(JSON.stringify({ error: "Select valid staff categories" }), {
+      status: 400,
+      headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+    });
+  }
+
+  const categories = role === "telecalling" ? [...new Set<string>(selectedCategories)] : [];
+  if (categories.length) {
+    const { count, error } = await adminClient.from("categories")
+      .select("id", { count: "exact", head: true }).in("id", categories);
+    if (error || count !== categories.length) {
+      return new Response(JSON.stringify({ error: "Could not verify the selected categories. Reload and try again." }), {
+        status: 400,
+        headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+      });
+    }
+  }
+
   const { data: newAuthUser, error: createUserErr } = await adminClient.auth.admin.createUser({
-    email,
+    email: email.trim().toLowerCase(),
     password,
     email_confirm: true,
-    user_metadata: { name, role },
+    user_metadata: { name: name.trim() },
+    app_metadata: { marketplace_staff: { role, categories } },
   });
 
   if (createUserErr) {
-    console.error("Failed to create auth user:", createUserErr);
+    console.error("Failed to create staff account:", createUserErr.code);
     return new Response(JSON.stringify({ error: createUserErr.message }), {
-      status: 500,
+      status: 400,
       headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
     });
   }
 
   const newUserId = newAuthUser.user.id;
-
-  // 5. Explicitly update the public.users record
-  // The signup trigger will have created a 'customer' record. We need to upgrade it.
-  const { error: updateUserErr } = await adminClient
-    .from("users")
-    .update({ role, name })
-    .eq("id", newUserId);
-
-  if (updateUserErr) {
-    console.error("Failed to set user role:", updateUserErr);
-    return new Response(JSON.stringify({ error: "Auth user created, but failed to assign role" }), {
-      status: 500,
+  const { data: newProfile, error: readError } = await adminClient.from("users").select("role")
+    .eq("id", newUserId).maybeSingle();
+  if (readError || newProfile?.role !== role) {
+    // A confirmed mismatch indicates the provisioning migration is missing.
+    // A failed lookup leaves the Auth transaction's result available for staff to check.
+    if (!readError) {
+      const { error: rollbackError } = await adminClient.auth.admin.deleteUser(newUserId);
+      if (rollbackError) console.error("Could not roll back staff account", newUserId);
+    }
+    return new Response(JSON.stringify({ error: readError
+      ? "Could not verify the account. Refresh the staff list before trying again."
+      : "Staff provisioning is unavailable. Check the marketplace database migration." }), {
+      status: 503,
       headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
     });
-  }
-
-  // 6. Insert telecalling_access rows
-  if (role === "telecalling" && selectedCategories.length > 0) {
-    const accessRows = selectedCategories.map((catId: string) => ({
-      user_id: newUserId,
-      category_id: catId,
-    }));
-
-    const { error: accessErr } = await adminClient
-      .from("telecalling_access")
-      .insert(accessRows);
-
-    if (accessErr) {
-      console.error("Failed to set telecalling access:", accessErr);
-      return new Response(JSON.stringify({ error: "User created, but failed to assign category access" }), {
-        status: 500,
-        headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
-      });
-    }
   }
 
   // 7. Return success

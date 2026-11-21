@@ -20,6 +20,14 @@ DECLARE
   tally integer;
   lease uuid;
   refund_payment uuid;
+  late_order uuid;
+  staff_user uuid := gen_random_uuid();
+  bad_staff uuid := gen_random_uuid();
+  ordinary_user uuid := gen_random_uuid();
+  settlement public.settlements;
+  commission_store uuid;
+  changed_agreement uuid;
+  earnings record;
 BEGIN
   IF has_function_privilege('anon','public.confirm_razorpay_payment(uuid,text,text)','execute')
     OR has_function_privilege('authenticated','public.cancel_stale_order(uuid)','execute')
@@ -106,6 +114,25 @@ BEGIN
     RAISE EXCEPTION 'Refund state missing';
   END IF;
 
+  SELECT market_order.order_id INTO STRICT late_order
+  FROM public.place_market_checkout('smoke-test-late-payment-0001', sections, NULL,
+    'razorpay', 'Sample address', 11.34, 77.71) AS market_order;
+  lease := public.claim_gateway_order(late_order);
+  IF NOT public.finish_gateway_order(late_order, lease, 'gateway-test-late') THEN
+    RAISE EXCEPTION 'Late payment gateway order setup failed';
+  END IF;
+  UPDATE public.orders SET created_at = now() - interval '45 minutes' WHERE id = late_order;
+  PERFORM public.cancel_stale_order(late_order);
+  PERFORM public.confirm_razorpay_payment(late_order, 'gateway-test-late', 'gateway-late-payment');
+  PERFORM public.confirm_razorpay_payment(late_order, 'gateway-test-late', 'gateway-late-payment');
+  IF (SELECT status FROM public.orders WHERE id = late_order) <> 'cancelled'
+    OR NOT EXISTS (SELECT 1 FROM public.payments p WHERE p.order_id = late_order AND status = 'captured')
+    OR (SELECT count(*) FROM public.notifications
+        WHERE type = 'late_payment_capture' AND metadata->>'order_id' = late_order::text
+          AND user_id IN (admin, customer)) <> 2 THEN
+    RAISE EXCEPTION 'Late capture failed to notify the customer and staff exactly once';
+  END IF;
+
   PERFORM set_config('request.jwt.claim.sub', admin::text, true);
   UPDATE public.orders SET status = 'ready', delivery_partner_earning = 15 WHERE id = checkout.order_id;
   PERFORM public.assign_delivery_partner(checkout.order_id, partner_id);
@@ -137,6 +164,18 @@ BEGIN
   END IF;
   SELECT count(*) INTO tally FROM public.delivery_partner_ledgers l WHERE l.order_id = paid_order;
   IF tally <> 1 THEN RAISE EXCEPTION 'Driver earnings were not recorded exactly once'; END IF;
+  SELECT * INTO STRICT earnings FROM public.get_delivery_earnings(partner_id);
+  IF earnings.total_earnings <> 15 OR earnings.total_deliveries <> 1 OR earnings.today_deliveries <> 1 THEN
+    RAISE EXCEPTION 'Driver totals are incorrect';
+  END IF;
+  UPDATE public.orders SET delivery_partner_earning = 0, delivery_charge = 25 WHERE id = paid_order;
+  IF (SELECT total_earnings FROM public.get_delivery_earnings(partner_id)) <> 0 THEN
+    RAISE EXCEPTION 'A zero driver earning was replaced by the delivery charge';
+  END IF;
+  PERFORM set_config('request.jwt.claim.sub', customer::text, true);
+  IF (SELECT total_deliveries FROM public.get_delivery_earnings(partner_id)) <> 0 THEN
+    RAISE EXCEPTION 'Driver totals were exposed to another account';
+  END IF;
 
   INSERT INTO public.service_providers(user_id, name, phone, status)
   VALUES (provider, 'Test Provider', '0000000002', 'approved') RETURNING id INTO provider_id;
@@ -157,9 +196,79 @@ BEGIN
   PERFORM public.assign_service_request(request_id, provider_id);
   PERFORM set_config('request.jwt.claim.sub', provider::text, true);
   PERFORM public.update_service_job(request_id, 'accept', now() + interval '1 hour');
+  PERFORM public.change_service_appointment(request_id, 'reschedule', now() + interval '2 hours');
+  IF (SELECT scheduled_at FROM public.service_requests WHERE id = request_id) <> now() + interval '2 hours' THEN
+    RAISE EXCEPTION 'Service reschedule did not update the appointment';
+  END IF;
+  PERFORM public.change_service_appointment(request_id, 'release');
+  IF NOT EXISTS (SELECT 1 FROM public.service_requests sr WHERE sr.id = request_id
+      AND sr.status = 'pending' AND sr.provider_id IS NULL AND sr.scheduled_at IS NULL) THEN
+    RAISE EXCEPTION 'Released job was not cleared for reassignment';
+  END IF;
+  PERFORM set_config('request.jwt.claim.sub', admin::text, true);
+  PERFORM public.assign_service_request(request_id, provider_id);
+  PERFORM set_config('request.jwt.claim.sub', provider::text, true);
+  PERFORM public.update_service_job(request_id, 'accept', now() + interval '1 hour');
   PERFORM public.update_service_job(request_id, 'complete');
   IF NOT EXISTS (SELECT 1 FROM public.service_requests WHERE id = request_id AND status = 'completed' AND scheduled_at IS NOT NULL) THEN
     RAISE EXCEPTION 'Service workflow did not complete';
+  END IF;
+
+  PERFORM set_config('request.jwt.claim.sub', customer::text, true);
+  INSERT INTO public.service_requests(customer_id, category_id, phone, address)
+  VALUES (customer, service_id, '0000000003', 'Sample address') RETURNING id INTO request_id;
+  PERFORM set_config('request.jwt.claim.sub', admin::text, true);
+  PERFORM public.assign_service_request(request_id, provider_id);
+  PERFORM set_config('request.jwt.claim.sub', customer::text, true);
+  PERFORM public.change_service_appointment(request_id, 'cancel');
+  IF NOT EXISTS (SELECT 1 FROM public.service_requests WHERE id = request_id
+      AND status = 'cancelled' AND provider_response IS NULL AND scheduled_at IS NULL) THEN
+    RAISE EXCEPTION 'Customer cancellation did not update service status';
+  END IF;
+
+  PERFORM set_config('request.jwt.claim.sub', admin::text, true);
+  INSERT INTO public.stores (owner_id, name, section_id, status)
+  VALUES (provider, 'Audit settlement store', item.section_id, 'approved') RETURNING id INTO commission_store;
+  INSERT INTO public.commission_agreements (store_id, rate)
+  VALUES (commission_store, 10) RETURNING id INTO changed_agreement;
+  PERFORM public.update_commission_agreement(changed_agreement, 20, 'flat', 'active', 'Audit rate change');
+  IF NOT EXISTS (SELECT 1 FROM public.commission_history
+      WHERE commission_history.agreement_id = changed_agreement AND previous_rate = 10 AND new_rate = 20 AND changed_by = admin) THEN
+    RAISE EXCEPTION 'Commission update did not log the change';
+  END IF;
+  INSERT INTO public.commissions (order_id, store_id, amount, payable_to)
+  VALUES (order_id, commission_store, 31, 'platform');
+  SELECT * INTO STRICT settlement FROM public.generate_settlement(commission_store, current_date, current_date);
+  IF settlement.total_commission_platform <> 31 OR settlement.total_orders <> 1
+    OR NOT EXISTS (SELECT 1 FROM public.commissions WHERE store_id = commission_store AND settlement_id = settlement.id) THEN
+    RAISE EXCEPTION 'Settlement did not claim the exact commission';
+  END IF;
+  BEGIN
+    PERFORM public.generate_settlement(commission_store, current_date - 1, current_date + 1);
+    RAISE EXCEPTION 'Commission was included in a second settlement';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM NOT LIKE 'No accrued commissions%' THEN RAISE; END IF;
+  END;
+
+  INSERT INTO auth.users (id, email, email_confirmed_at, raw_user_meta_data, raw_app_meta_data)
+  VALUES (staff_user, 'staff@example.invalid', now(), '{"name":"Test Staff"}',
+    jsonb_build_object('marketplace_staff', jsonb_build_object('role', 'telecalling', 'categories', jsonb_build_array(service_id))));
+  IF (SELECT role FROM public.users WHERE id = staff_user) <> 'telecalling'
+    OR NOT EXISTS (SELECT 1 FROM public.telecalling_access WHERE user_id = staff_user AND category_id = service_id) THEN
+    RAISE EXCEPTION 'Staff account role and category access were not created';
+  END IF;
+  BEGIN
+    INSERT INTO auth.users (id, email, email_confirmed_at, raw_user_meta_data, raw_app_meta_data)
+    VALUES (bad_staff, 'badstaff@example.invalid', now(), '{}',
+      jsonb_build_object('marketplace_staff', jsonb_build_object('role', 'telecalling', 'categories', jsonb_build_array(gen_random_uuid()))));
+    RAISE EXCEPTION 'Invalid staff category was accepted';
+  EXCEPTION WHEN foreign_key_violation THEN
+    IF EXISTS (SELECT 1 FROM auth.users WHERE id = bad_staff) THEN RAISE EXCEPTION 'Partial staff account remained'; END IF;
+  END;
+  INSERT INTO auth.users (id, email, email_confirmed_at, raw_user_meta_data)
+  VALUES (ordinary_user, 'ordinary@example.invalid', now(), '{"marketplace_staff":{"role":"super_admin","categories":[]}}');
+  IF (SELECT role FROM public.users WHERE id = ordinary_user) <> 'customer' THEN
+    RAISE EXCEPTION 'Staff provisioning trusted user-controlled metadata';
   END IF;
 END;
 $$;

@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import supabase from '../../lib/supabase';
 import { SkeletonTable, EmptyState } from '../../components/ui/States';
 import Modal from '../../components/ui/Modal';
-import { Phone, Plus, Trash2, Loader2, Shield } from 'lucide-react';
+import { Phone, Plus, Loader2, Shield } from 'lucide-react';
 
 /**
  * Telecalling staff accounts — rule 4.7.
@@ -15,6 +15,7 @@ export default function StaffAccounts() {
   const [categories, setCategories] = useState([]);
   const [showModal, setShowModal] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [createError, setCreateError] = useState(null);
   const [form, setForm] = useState({ name: '', email: '', password: '', selectedCategories: [] });
   const [accessMap, setAccessMap] = useState({});
 
@@ -41,6 +42,7 @@ export default function StaffAccounts() {
 
   async function createStaff(e) {
     e.preventDefault();
+    setCreateError(null);
     setSaving(true);
     try {
       const { data, error } = await supabase.functions.invoke('create-staff-account', {
@@ -53,14 +55,15 @@ export default function StaffAccounts() {
         },
       });
 
-      if (error) throw error;
+      if (error) {
+        const result = await error.context?.json?.().catch(() => null);
+        throw new Error(result?.error || 'Could not create the staff account. Check the details and try again.');
+      }
       if (data?.error) throw new Error(data.error);
-
-      // TODO: Send credentials email via Resend Edge Function
       setShowModal(false);
       setForm({ name: '', email: '', password: '', selectedCategories: [] });
       fetch();
-    } catch (err) { console.error('Failed to create:', err); } finally { setSaving(false); }
+    } catch (error) { setCreateError(error.message); } finally { setSaving(false); }
   }
 
   function toggleCategory(catId) {
@@ -79,7 +82,7 @@ export default function StaffAccounts() {
           <h1 className="text-xl font-bold text-slate-800">Telecalling Staff</h1>
           <p className="text-sm text-slate-500 mt-1">Category scope enforced by RLS, not just UI</p>
         </div>
-        <button onClick={() => setShowModal(true)} className="btn-primary"><Plus size={16} /> Add Staff</button>
+        <button onClick={() => { setCreateError(null); setShowModal(true); }} className="btn-primary"><Plus size={16} /> Add Staff</button>
       </div>
 
       <div className="glass-card overflow-hidden">
@@ -108,7 +111,7 @@ export default function StaffAccounts() {
         )}
       </div>
 
-      <Modal isOpen={showModal} onClose={() => setShowModal(false)} title="Create Telecalling Account" size="lg">
+      <Modal isOpen={showModal} onClose={() => !saving && setShowModal(false)} title="Create Telecalling Account" size="lg">
         <form onSubmit={createStaff} className="space-y-4">
           <div><label className="input-label">Name *</label><input className="input" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
           <div><label className="input-label">Email *</label><input className="input" type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
@@ -144,8 +147,9 @@ export default function StaffAccounts() {
               ))}
             </div>
           </div>
+          {createError && <p role="alert" className="text-sm text-red-700">{createError}</p>}
           <div className="flex justify-end gap-3 pt-2">
-            <button type="button" onClick={() => setShowModal(false)} className="btn-secondary">Cancel</button>
+            <button type="button" disabled={saving} onClick={() => setShowModal(false)} className="btn-secondary">Cancel</button>
             <button type="submit" disabled={saving} className="btn-primary">{saving ? <><Loader2 size={14} className="animate-spin" /> Creating...</> : 'Create Account'}</button>
           </div>
         </form>

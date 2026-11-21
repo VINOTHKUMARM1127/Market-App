@@ -102,7 +102,7 @@ export default function CartScreen({ navigation }) {
   const isCheckingFees = Boolean(profile?.id && (loadingAddress || checkingZone));
   const deliveryCharge = zoneResult?.in_range ? parseFloat(zoneResult.delivery_charge || 0) : 0;
   const platformFeePercent = zoneResult?.in_range ? parseFloat(zoneResult.platform_fee_percent || 0) : 0;
-  const platformFee = Math.round(total * platformFeePercent / 100);
+  const platformFee = Math.round(total * platformFeePercent) / 100;
   const grandTotal = total + deliveryCharge + platformFee;
 
   if (items.length === 0) {

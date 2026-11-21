@@ -204,8 +204,10 @@ export default function CheckoutScreen({ navigation }) {
       if (error) throw error;
       const first = placed?.[0];
       if (!first) throw new Error('The order could not be loaded. Please retry.');
+      // Retain the retry key only while the server response is unknown. The
+      // checkout RPC can resume an existing pending Razorpay order on its own.
+      await SecureStoreAdapter.removeItem(attemptKey).catch(() => {});
       if (first.status === 'cancelled') {
-        await SecureStoreAdapter.removeItem(attemptKey);
         showAlert('Checkout Expired', 'Place the order again to continue.');
         return;
       }
@@ -216,7 +218,6 @@ export default function CheckoutScreen({ navigation }) {
       }
 
       await dispatch(fetchCart(profile.id));
-      await SecureStoreAdapter.removeItem(attemptKey);
       navigation.replace('OrderConfirmation', { orderId: first.order_id, orderIds: placed.map((order) => order.order_id) });
     } catch (err) {
       showAlert('Checkout Could Not Finish', err.message || String(err));

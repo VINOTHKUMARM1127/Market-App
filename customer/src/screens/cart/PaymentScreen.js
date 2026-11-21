@@ -32,30 +32,50 @@ export default function PaymentScreen({ route, navigation }) {
   const [processing, setProcessing] = useState(false);
   const [paymentFailed, setPaymentFailed] = useState(false);
   const [loadingSummary, setLoadingSummary] = useState(true);
+  const [summaryError, setSummaryError] = useState(null);
+  const [summaryAttempt, setSummaryAttempt] = useState(0);
   const [order, setOrder] = useState(null);
   const [items, setItems] = useState([]);
 
   useEffect(() => {
     let cancelled = false;
     async function loadSummary() {
-      if (!orderId) return;
-      const [orderRes, itemsRes] = await Promise.all([
-        supabase.from('orders').select('*').eq('id', orderId).single(),
-        supabase.from('order_items').select('*').eq('order_id', orderId),
-      ]);
-      if (cancelled) return;
-      setOrder(orderRes.data || null);
-      setItems(itemsRes.data || []);
-      setLoadingSummary(false);
+      setLoadingSummary(true);
+      setSummaryError(null);
+      setOrder(null);
+      setItems([]);
+      try {
+        if (!orderId) throw new Error('Order details are unavailable.');
+        const [orderRes, itemsRes] = await Promise.all([
+          supabase.from('orders').select('*').eq('id', orderId).single(),
+          supabase.from('order_items').select('*').eq('order_id', orderId),
+        ]);
+        if (orderRes.error || itemsRes.error || !orderRes.data) {
+          throw new Error('Could not load the order summary. Try again.');
+        }
+        if (!cancelled) {
+          setOrder(orderRes.data);
+          setItems(itemsRes.data || []);
+        }
+      } catch (error) {
+        if (!cancelled) setSummaryError(error.message);
+      } finally {
+        if (!cancelled) setLoadingSummary(false);
+      }
     }
     loadSummary();
     return () => { cancelled = true; };
-  }, [orderId]);
+  }, [orderId, summaryAttempt]);
+
+  function returnToOrders() {
+    navigation.navigate('OrdersTab', { screen: 'Orders' });
+  }
 
   const subtotal = order ? parseFloat(order.total) : null;
   const deliveryCharge = order ? parseFloat(order.delivery_charge || 0) : null;
   const platformFee = order ? parseFloat(order.platform_fee || 0) : null;
   const amount = order ? subtotal + deliveryCharge + platformFee : 0;
+  const canPay = order?.status === 'pending' && order.payment_method === 'razorpay';
 
   async function handlePay() {
     // react-native-razorpay is a native module — it will be undefined when running
@@ -72,7 +92,7 @@ export default function PaymentScreen({ route, navigation }) {
       return;
     }
 
-    if (!orderId || order?.status !== 'pending' || processing) return;
+    if (!orderId || !canPay || processing) return;
     setProcessing(true);
     try {
       // 1. Create a Razorpay order via edge function (amount computed server-side)
@@ -113,7 +133,7 @@ export default function PaymentScreen({ route, navigation }) {
         navigation.replace('PaymentPending', { orderId });
       } else {
         const customerId = profile?.id || user?.id;
-      if (customerId) dispatch(fetchCart(customerId));
+        if (customerId) dispatch(fetchCart(customerId));
         navigation.replace('OrderConfirmation', { orderId });
       }
     } catch (err) {
@@ -133,7 +153,7 @@ export default function PaymentScreen({ route, navigation }) {
         <View style={styles.header}>
           <TouchableOpacity
             style={styles.backBtn}
-            onPress={() => navigation.navigate('HomeTab')}
+            onPress={returnToOrders}
           >
             <ArrowLeft size={22} color={COLORS.textPrimary} />
           </TouchableOpacity>
@@ -145,12 +165,12 @@ export default function PaymentScreen({ route, navigation }) {
           <Text style={{ ...FONTS.h2, fontSize: 24, textAlign: 'center', marginBottom: SPACING.md }}>Payment Not Completed</Text>
           <Text style={{ ...FONTS.regular, fontSize: 15, color: COLORS.textSecondary, textAlign: 'center', lineHeight: 22 }}>
             You cancelled the payment or it failed.
-            If you don't retry, this order will be automatically cancelled in 5 minutes.
+            Check Orders for the latest status. You can retry while the order is awaiting payment.
           </Text>
           
           <TouchableOpacity 
             style={[styles.payButton, { backgroundColor: activeColor, marginTop: SPACING.xl, width: '100%' }]}
-            onPress={() => setPaymentFailed(false)}
+            onPress={() => { setPaymentFailed(false); setSummaryAttempt((value) => value + 1); }}
           >
             <Text style={styles.payText}>Retry Payment</Text>
           </TouchableOpacity>
@@ -165,8 +185,10 @@ export default function PaymentScreen({ route, navigation }) {
       <View style={styles.header}>
         <TouchableOpacity
           style={styles.backBtn}
-          onPress={() => navigation.goBack()}
-          disabled={processing || order?.status !== 'pending'}
+          onPress={() => navigation.getState().index > 0 ? navigation.goBack() : returnToOrders()}
+          accessibilityLabel="Back"
+          accessibilityRole="button"
+          disabled={processing}
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
         >
           <ArrowLeft size={22} color={COLORS.textPrimary} />
@@ -180,14 +202,24 @@ export default function PaymentScreen({ route, navigation }) {
         <View style={styles.section}>
           <View style={styles.sectionHeaderRow}>
             <ClipboardList size={16} color={COLORS.textSecondary} />
-            <Text style={styles.sectionTitle}>Order #{orderId.slice(0, 8).toUpperCase()}</Text>
+            <Text style={styles.sectionTitle}>{orderId ? `Order #${orderId.slice(0, 8).toUpperCase()}` : 'Order summary'}</Text>
           </View>
 
           <View style={styles.summaryCard}>
             {loadingSummary ? (
               <ActivityIndicator color={activeColor} style={{ paddingVertical: SPACING.lg }} />
+            ) : summaryError ? (
+              <View style={{ gap: SPACING.md, paddingVertical: SPACING.md }}>
+                <Text accessibilityRole="alert" style={styles.trustDesc}>{summaryError}</Text>
+                {orderId && <TouchableOpacity accessibilityRole="button" onPress={() => setSummaryAttempt((value) => value + 1)}>
+                  <Text style={[FONTS.bold, { color: activeColor }]}>Retry</Text>
+                </TouchableOpacity>}
+              </View>
             ) : (
               <>
+                {order.status !== 'pending' && (
+                  <Text style={styles.trustDesc}>Order status: {order.status.replace(/_/g, ' ')}</Text>
+                )}
                 {items.length > 0 && (
                   <View style={styles.itemsList}>
                     {items.map((item) => (
@@ -256,7 +288,7 @@ export default function PaymentScreen({ route, navigation }) {
         <TouchableOpacity
           style={[styles.payButton, { backgroundColor: activeColor }, processing && styles.disabled]}
           onPress={handlePay}
-          disabled={processing || order?.status !== 'pending'}
+          disabled={processing || !canPay}
           activeOpacity={0.85}
         >
           {processing ? (
@@ -264,15 +296,18 @@ export default function PaymentScreen({ route, navigation }) {
           ) : (
             <>
               <ShieldCheck size={18} color={COLORS.white} style={{ marginRight: 8 }} />
-              <Text style={styles.payText}>Pay ₹{amount.toLocaleString('en-IN')} with Razorpay</Text>
+              <Text style={styles.payText}>{loadingSummary || summaryError
+                ? 'Pay with Razorpay'
+                : canPay ? `Pay ₹${amount.toLocaleString('en-IN')} with Razorpay` : 'Payment unavailable'}</Text>
             </>
           )}
         </TouchableOpacity>
 
         <TouchableOpacity
           style={styles.cancelBtn}
-          onPress={() => navigation.goBack()}
-          disabled={processing || order?.status !== 'pending'}
+          onPress={returnToOrders}
+          accessibilityRole="button"
+          disabled={processing}
         >
           <Text style={styles.cancelText}>Cancel and go back</Text>
         </TouchableOpacity>

@@ -56,10 +56,7 @@ export default function ServiceSubcategoryScreen({ route, navigation }) {
   }, [category?.id]);
 
   const handleSelectService = (sub) => {
-    navigation.navigate('ServiceRequest', {
-      service: sub,
-      parentCategory: category,
-    });
+    navigation.navigate('ServiceRequest', { serviceId: sub.id });
   };
 
   if (loading) {

@@ -1,21 +1,17 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useState } from 'react';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { NavigationContainer, DarkTheme, createNavigationContainerRef } from '@react-navigation/native';
-import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useSelector, useDispatch } from 'react-redux';
-import {
-  setSession, setLoading, fetchProfile,
-  fetchDeliveryPartner,
-} from '../store/slices/authSlice';
+import { setSession, fetchDeliveryAccount } from '../store/slices/authSlice';
 import supabase from '../lib/supabase';
 import AuthStack from './AuthStack';
 import OnboardingStack from './OnboardingStack';
 import DeliveryTabs from './DeliveryTabs';
 import SplashScreen from '../screens/auth/SplashScreen';
 import PendingApprovalScreen from '../screens/onboarding/PendingApprovalScreen';
-import { COLORS } from '../constants/theme';
+import { COLORS, SPACING, FONTS, RADIUS } from '../constants/theme';
 
-const Stack = createNativeStackNavigator();
 const navigationRef = createNavigationContainerRef();
 
 const navTheme = {
@@ -33,77 +29,39 @@ const navTheme = {
 
 export default function AppNavigator() {
   const dispatch = useDispatch();
-  const { session, profile, deliveryPartner, loading } =
-    useSelector((state) => state.auth);
-  const cleanupNotifRef = useRef(null);
+  const { user, deliveryPartner, loading, error } = useSelector((state) => state.auth);
+  const [signOutError, setSignOutError] = useState(null);
+  const userId = user?.id;
+  const isExpoGo = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
 
   useEffect(() => {
-    // Check initial session
-    supabase.auth.getSession().then(({ data: { session: s } }) => {
-      dispatch(setSession(s));
-      if (s?.user) {
-        loadAllProfiles(s.user.id);
-      }
-      dispatch(setLoading(false));
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      dispatch(setSession(session));
     });
-
-    // Listen for auth changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (_event, newSession) => {
-        dispatch(setSession(newSession));
-        if (newSession?.user) {
-          loadAllProfiles(newSession.user.id);
-        }
-      }
-    );
-
     return () => subscription.unsubscribe();
   }, [dispatch]);
 
-  const isExpoGo = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
-
-  // Setup push notification listeners with navigationRef for deep linking
   useEffect(() => {
-    if (!session?.user || isExpoGo) return;
+    if (userId) dispatch(fetchDeliveryAccount(userId));
+  }, [dispatch, userId]);
 
-    import('../lib/pushNotifications').then(module => {
-      // Clean up any previous listeners
-      if (cleanupNotifRef.current) cleanupNotifRef.current();
-      cleanupNotifRef.current = module.setupNotificationListeners(navigationRef);
-    }).catch(err => console.warn('Push notification listener setup failed:', err));
-
-    return () => {
-      if (cleanupNotifRef.current) {
-        cleanupNotifRef.current();
-        cleanupNotifRef.current = null;
-      }
-    };
-  }, [session?.user?.id, isExpoGo]);
-
-  function loadAllProfiles(userId) {
-    dispatch(fetchProfile(userId));
-    dispatch(fetchDeliveryPartner(userId));
-
-    // Push notifications are not supported in Expo Go (Android/iOS) on SDK 53+.
-    // Only attempt registration in a dev-client or standalone/production build.
-    if (isExpoGo) {
-      console.log('Skipping push notification registration: running in Expo Go.');
-      return;
-    }
-
+  useEffect(() => {
+    if (!userId || isExpoGo || Platform.OS === 'web') return;
+    let active = true;
+    let cleanup;
     import('../lib/pushNotifications').then(async (module) => {
-      if (await module.loadPushSubscription(userId)) {
+      if (!active) return;
+      cleanup = module.setupNotificationListeners(navigationRef);
+      if (await module.loadPushSubscription(userId) && active) {
         await module.registerForPushNotificationsAsync(userId);
       }
-    }).catch(err => console.warn('Push registration failed:', err));
-  }
+    }).catch((error) => console.warn('Delivery push notification setup failed:', error));
+    return () => { active = false; cleanup?.(); };
+  }, [userId, isExpoGo]);
 
-  if (loading) {
-    return <SplashScreen />;
-  }
+  if (loading) return <SplashScreen />;
 
-  // Not logged in
-  if (!session) {
+  if (!userId) {
     return (
       <NavigationContainer theme={navTheme} ref={navigationRef}>
         <AuthStack />
@@ -111,12 +69,24 @@ export default function AppNavigator() {
     );
   }
 
-  // Logged in but no public.users profile yet (OTP not verified, or profile not created)
-  if (!profile) {
+  if (error) {
+    async function signOut() {
+      const { error } = await supabase.auth.signOut();
+      setSignOutError(error ? 'Could not sign out. Try again.' : null);
+    }
     return (
-      <NavigationContainer theme={navTheme} ref={navigationRef}>
-        <AuthStack />
-      </NavigationContainer>
+      <View style={styles.errorScreen}>
+        <Text accessibilityRole="alert" style={styles.errorText}>{signOutError || error}</Text>
+        <Pressable accessibilityRole="button" style={styles.retry} onPress={() => {
+          setSignOutError(null);
+          dispatch(fetchDeliveryAccount(userId));
+        }}>
+          <Text style={FONTS.semibold}>Retry</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" onPress={signOut}>
+          <Text style={styles.errorText}>Sign Out</Text>
+        </Pressable>
+      </View>
     );
   }
 
@@ -144,3 +114,9 @@ export default function AppNavigator() {
   );
 }
 
+
+const styles = StyleSheet.create({
+  errorScreen: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: SPACING.xl, gap: SPACING.lg, backgroundColor: COLORS.bg },
+  errorText: { ...FONTS.medium, color: COLORS.textPrimary, textAlign: 'center' },
+  retry: { backgroundColor: COLORS.brand, borderRadius: RADIUS.md, paddingHorizontal: SPACING.xl, paddingVertical: SPACING.md },
+});

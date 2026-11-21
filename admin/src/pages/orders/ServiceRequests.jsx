@@ -27,6 +27,11 @@ export default function ServiceRequests() {
   const [assigning, setAssigning] = useState(false);
   const [providerId, setProviderId] = useState('');
   const [loadError, setLoadError] = useState(null);
+  const [appointment, setAppointment] = useState(null);
+  const [appointmentTime, setAppointmentTime] = useState('');
+  const [appointmentAction, setAppointmentAction] = useState('reschedule');
+  const [appointmentBusy, setAppointmentBusy] = useState(false);
+  const [appointmentError, setAppointmentError] = useState(null);
 
   useEffect(() => { fetchRequests(); }, [statusFilter]);
 
@@ -122,6 +127,37 @@ export default function ServiceRequests() {
     }
   }
 
+  function openAppointment(request) {
+    setAppointment(request);
+    setAppointmentTime(request.scheduled_at ? format(new Date(request.scheduled_at), "yyyy-MM-dd'T'HH:mm") : '');
+    setAppointmentAction(request.status === 'in_progress' && request.provider_response === 'accepted' ? 'reschedule' : 'cancel');
+    setAppointmentError(null);
+  }
+
+  async function saveAppointment(event) {
+    event.preventDefault();
+    setAppointmentError(null);
+    const date = appointmentAction === 'reschedule' ? new Date(appointmentTime) : null;
+    if (date && (!Number.isFinite(date.getTime()) || date <= new Date())) {
+      setAppointmentError('Choose a future appointment time.');
+      return;
+    }
+    setAppointmentBusy(true);
+    try {
+      const { error } = await supabase.rpc('change_service_appointment', {
+        p_request_id: appointment.id, p_action: appointmentAction, p_scheduled_at: date?.toISOString() ?? null,
+      });
+      if (error) throw error;
+      setAppointment(null);
+      toast.success('Service request updated.');
+      await fetchRequests();
+    } catch (error) {
+      setAppointmentError(error.message || 'Could not update the appointment.');
+    } finally {
+      setAppointmentBusy(false);
+    }
+  }
+
   if (loading) return <SkeletonTable columns={9} rows={5} />;
 
   return (
@@ -199,10 +235,15 @@ export default function ServiceRequests() {
                       {format(new Date(req.created_at), 'dd MMM')}
                     </td>
                     <td>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         {['pending', 'contacted'].includes(req.status) && (
                           <button type="button" onClick={() => openAssignment(req)} className="btn-primary btn-sm">
                             {req.provider_id ? 'Reassign Provider' : 'Assign Provider'}
+                          </button>
+                        )}
+                        {['pending', 'contacted', 'in_progress'].includes(req.status) && (
+                          <button type="button" onClick={() => openAppointment(req)} className="btn-secondary btn-sm">
+                            {req.status === 'in_progress' ? 'Manage Appointment' : 'Cancel Request'}
                           </button>
                         )}
                         {req.status === 'pending' && (
@@ -249,6 +290,34 @@ export default function ServiceRequests() {
             )}
           <button type="submit" disabled={!providerId || assigning || !assignment?.candidates?.length} className="btn-primary">
             {assigning ? 'Assigning…' : 'Assign Provider'}
+          </button>
+        </form>
+      </Modal>
+
+      <Modal isOpen={Boolean(appointment)} onClose={() => !appointmentBusy && setAppointment(null)} title="Manage Service Appointment">
+        <form onSubmit={saveAppointment} className="space-y-4">
+          <label className="block">
+            <span className="input-label">Action</span>
+            <select className="select" value={appointmentAction} onChange={(event) => setAppointmentAction(event.target.value)}>
+              {appointment?.status === 'in_progress' && appointment.provider_response === 'accepted' && (
+                <>
+                  <option value="reschedule">Reschedule appointment</option>
+                  <option value="release">Release for reassignment</option>
+                </>
+              )}
+              <option value="cancel">Cancel service request</option>
+            </select>
+          </label>
+          {appointmentAction === 'reschedule' && (
+            <label className="block">
+              <span className="input-label">New appointment time (local time)</span>
+              <input className="input" type="datetime-local" required value={appointmentTime}
+                onChange={(event) => setAppointmentTime(event.target.value)} />
+            </label>
+          )}
+          {appointmentError && <p role="alert" className="text-sm text-red-700">{appointmentError}</p>}
+          <button type="submit" disabled={appointmentBusy} className="btn-primary">
+            {appointmentBusy ? 'Saving…' : 'Apply Change'}
           </button>
         </form>
       </Modal>

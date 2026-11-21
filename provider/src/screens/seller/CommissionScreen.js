@@ -54,7 +54,7 @@ export default function CommissionScreen({ navigation }) {
           <View style={styles.agreementCard}>
             <View style={styles.row}>
               <Text style={styles.label}>Rate</Text>
-              <Text style={styles.value}>{agreement.rate}%</Text>
+              <Text style={styles.value}>{agreement.structure === 'flat' ? `₹${Number(agreement.rate).toLocaleString('en-IN')}` : `${agreement.rate}%`}</Text>
             </View>
             <View style={styles.divider} />
             <View style={styles.row}>

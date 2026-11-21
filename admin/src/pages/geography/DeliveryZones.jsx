@@ -1,7 +1,8 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import supabase from '../../lib/supabase';
-import { SkeletonTable, EmptyState } from '../../components/ui/States';
+import { SkeletonTable, EmptyState, ErrorState } from '../../components/ui/States';
 import Modal from '../../components/ui/Modal';
+import { useToast } from '../../components/ui/Toast';
 import { MapPin, Plus, Pencil, Trash2, Loader2 } from 'lucide-react';
 import ZonePickerMap from '../../components/geography/ZonePickerMap';
 
@@ -10,6 +11,9 @@ import ZonePickerMap from '../../components/geography/ZonePickerMap';
  * Uses Leaflet/OpenStreetMap for map visualization.
  */
 export default function DeliveryZones() {
+  const toast = useToast();
+  const [loadError, setLoadError] = useState(null);
+  const [saveError, setSaveError] = useState(null);
   const [zones, setZones] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
@@ -21,34 +25,51 @@ export default function DeliveryZones() {
 
   async function fetch() {
     setLoading(true);
-    const { data } = await supabase.from('delivery_zones').select('*').order('name');
-    setZones(data || []);
+    setLoadError(null);
+    const { data, error } = await supabase.from('delivery_zones').select('*').order('name');
+    if (error) setLoadError('Could not load delivery zones.');
+    else setZones(data || []);
     setLoading(false);
   }
 
   async function save(e) {
     e.preventDefault();
+    setSaveError(null);
+    const name = form.name.trim();
+    const lat = Number(form.center_lat);
+    const lng = Number(form.center_lng);
+    const radius = Number(form.radius_km);
+    if (!name || !String(form.center_lat).trim() || !String(form.center_lng).trim() ||
+        ![lat, lng, radius].every(Number.isFinite) || Math.abs(lat) > 90 || Math.abs(lng) > 180 || radius <= 0) {
+      setSaveError('Enter a zone name, valid coordinates, and a radius greater than zero.');
+      return;
+    }
     setSaving(true);
     try {
-      const payload = { name: form.name, center_lat: parseFloat(form.center_lat), center_lng: parseFloat(form.center_lng), radius_km: parseFloat(form.radius_km), is_active: form.is_active };
-      if (editing) {
-        await supabase.from('delivery_zones').update(payload).eq('id', editing.id);
-      } else {
-        await supabase.from('delivery_zones').insert(payload);
-      }
+      const payload = { name, center_lat: lat, center_lng: lng, radius_km: radius, is_active: form.is_active };
+      const write = editing ? supabase.from('delivery_zones').update(payload).eq('id', editing.id)
+        : supabase.from('delivery_zones').insert(payload);
+      const { error } = await write.select('id').single();
+      if (error) throw error;
       setShowModal(false);
       setEditing(null);
-      fetch();
-    } catch (err) { console.error(err); } finally { setSaving(false); }
+      await fetch();
+    } catch (error) {
+      setSaveError(error.message || 'Could not save the delivery zone.');
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function remove(id) {
     if (!confirm('Delete this zone?')) return;
-    await supabase.from('delivery_zones').delete().eq('id', id);
-    fetch();
+    const { error } = await supabase.from('delivery_zones').delete().eq('id', id).select('id').single();
+    if (error) toast.error(error.message || 'Could not delete this zone.');
+    else await fetch();
   }
 
   function openEdit(zone) {
+    setSaveError(null);
     setEditing(zone);
     setForm({ name: zone.name, center_lat: zone.center_lat, center_lng: zone.center_lng, radius_km: zone.radius_km, is_active: zone.is_active });
     setShowModal(true);
@@ -61,11 +82,11 @@ export default function DeliveryZones() {
           <h1 className="text-xl font-bold text-slate-800">Delivery Zones</h1>
           <p className="text-sm text-slate-500 mt-1">All values stored in database — no code changes needed</p>
         </div>
-        <button onClick={() => { setEditing(null); setForm({ name: '', center_lat: '', center_lng: '', radius_km: 5, is_active: true }); setShowModal(true); }} className="btn-primary"><Plus size={16} /> Add Zone</button>
+        <button onClick={() => { setSaveError(null); setEditing(null); setForm({ name: '', center_lat: '', center_lng: '', radius_km: 5, is_active: true }); setShowModal(true); }} className="btn-primary"><Plus size={16} /> Add Zone</button>
       </div>
 
       <div className="glass-card overflow-hidden">
-        {loading ? <SkeletonTable columns={6} rows={5} /> : zones.length === 0 ? <EmptyState icon={MapPin} title="No delivery zones" description="Add your first zone." /> : (
+        {loading ? <SkeletonTable columns={6} rows={5} /> : loadError ? <ErrorState message={loadError} onRetry={fetch} /> : zones.length === 0 ? <EmptyState icon={MapPin} title="No delivery zones" description="Add your first zone." /> : (
           <table className="data-table">
             <thead><tr><th>Name</th><th>Center</th><th>Radius (km)</th><th>Active</th><th></th></tr></thead>
             <tbody>
@@ -88,7 +109,7 @@ export default function DeliveryZones() {
         )}
       </div>
 
-      <Modal isOpen={showModal} onClose={() => setShowModal(false)} title={editing ? 'Edit Zone' : 'Add Zone'} size="xl">
+      <Modal isOpen={showModal} onClose={() => !saving && setShowModal(false)} title={editing ? 'Edit Zone' : 'Add Zone'} size="xl">
         <form onSubmit={save} className="space-y-4">
           <div><label className="input-label">Town / Area Name *</label><input className="input" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
 
@@ -103,6 +124,7 @@ export default function DeliveryZones() {
             <input type="checkbox" checked={form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} className="w-4 h-4 rounded border-white/[0.2] bg-surface-800" />
             <span className="text-sm text-slate-600">Active</span>
           </label>
+          {saveError && <p role="alert" className="text-sm text-red-700">{saveError}</p>}
           <div className="flex justify-end gap-3 pt-2">
             <button type="button" onClick={() => setShowModal(false)} className="btn-secondary">Cancel</button>
             <button type="submit" disabled={saving} className="btn-primary">{saving ? <Loader2 size={14} className="animate-spin" /> : editing ? 'Update' : 'Create'}</button>

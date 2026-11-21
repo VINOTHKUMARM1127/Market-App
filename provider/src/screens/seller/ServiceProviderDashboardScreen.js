@@ -7,6 +7,7 @@ import ScreenStatus from '../../components/ScreenStatus';
 import { withTimeout } from '../../lib/fetchWithTimeout';
 import { format, isValid, parse } from 'date-fns';
 import supabase from '../../lib/supabase';
+import { Alert } from '../../lib/alert';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
 export default function ServiceProviderDashboardScreen() {
@@ -50,14 +51,16 @@ export default function ServiceProviderDashboardScreen() {
     loadDashboard();
   }, [loadDashboard]));
 
+  function appointmentText(job) {
+    const time = job.scheduled_at || job.preferred_time;
+    return appointments[job.id] ?? (time ? format(new Date(time), 'dd/MM/yyyy HH:mm') : '');
+  }
+
   async function updateJob(job, action) {
     if (busy) return;
-    const dateText = appointments[job.id] ?? (
-      job.preferred_time ? format(new Date(job.preferred_time), 'dd/MM/yyyy HH:mm') : ''
-    );
     let scheduledAt = null;
-    if (action === 'accept') {
-      const date = parse(dateText.trim(), 'dd/MM/yyyy HH:mm', new Date());
+    if (action === 'accept' || action === 'reschedule') {
+      const date = parse(appointmentText(job).trim(), 'dd/MM/yyyy HH:mm', new Date());
       if (!isValid(date) || date <= new Date()) {
         setJobActionError({ id: job.id, message: 'Enter a future appointment as DD/MM/YYYY HH:mm.' });
         return;
@@ -68,10 +71,16 @@ export default function ServiceProviderDashboardScreen() {
     setBusy(job.id);
     setJobActionError(null);
     try {
-      const { error } = await withTimeout(supabase.rpc('update_service_job', {
+      const rpc = ['reschedule', 'release'].includes(action) ? 'change_service_appointment' : 'update_service_job';
+      const { error } = await withTimeout(supabase.rpc(rpc, {
         p_request_id: job.id, p_action: action, p_scheduled_at: scheduledAt,
       }));
       if (error) throw error;
+      setAppointments((current) => {
+        const updated = { ...current };
+        delete updated[job.id];
+        return updated;
+      });
       await loadDashboard();
     } catch (error) {
       setJobActionError({ id: job.id, message: error.message });
@@ -141,7 +150,8 @@ export default function ServiceProviderDashboardScreen() {
           {job.scheduled_at && (
             <Text style={styles.statusDesc}>Appointment {format(new Date(job.scheduled_at), 'dd MMM yyyy, HH:mm')}</Text>
           )}
-          {job.status === 'contacted' && job.provider_response === 'pending' && (
+          {((job.status === 'contacted' && job.provider_response === 'pending') ||
+            (job.status === 'in_progress' && job.provider_response === 'accepted')) && (
             <>
               <TextInput
                 autoCapitalize="none"
@@ -149,23 +159,34 @@ export default function ServiceProviderDashboardScreen() {
                 placeholder="DD/MM/YYYY HH:mm"
                 placeholderTextColor={COLORS.textSecondary}
                 style={styles.appointmentInput}
-                value={appointments[job.id] ?? (job.preferred_time ? format(new Date(job.preferred_time), 'dd/MM/yyyy HH:mm') : '')}
+                value={appointmentText(job)}
                 onChangeText={(text) => setAppointments((current) => ({ ...current, [job.id]: text }))}
               />
               <View style={styles.tagsContainer}>
-                <TouchableOpacity accessibilityRole="button" disabled={Boolean(busy) || loading} style={styles.tag} onPress={() => updateJob(job, 'accept')}>
-                  <Text style={styles.tagText}>Accept and Schedule</Text>
+                <TouchableOpacity accessibilityRole="button" disabled={Boolean(busy) || loading} style={styles.tag}
+                  onPress={() => updateJob(job, job.status === 'in_progress' ? 'reschedule' : 'accept')}>
+                  <Text style={styles.tagText}>{job.status === 'in_progress' ? 'Reschedule' : 'Accept and Schedule'}</Text>
                 </TouchableOpacity>
-                <TouchableOpacity accessibilityRole="button" disabled={Boolean(busy) || loading} style={styles.tag} onPress={() => updateJob(job, 'decline')}>
-                  <Text style={styles.tagText}>Decline</Text>
-                </TouchableOpacity>
+                {job.status === 'in_progress' ? (
+                  <>
+                    <TouchableOpacity accessibilityRole="button" disabled={Boolean(busy) || loading} style={styles.tag} onPress={() => updateJob(job, 'complete')}>
+                      <Text style={styles.tagText}>Mark Complete</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity accessibilityRole="button" disabled={Boolean(busy) || loading} style={styles.tag}
+                      onPress={() => Alert.alert('Release service job', 'Staff can assign this request to another provider.', [
+                        { text: 'Keep job', style: 'cancel' },
+                        { text: 'Release job', style: 'destructive', onPress: () => updateJob(job, 'release') },
+                      ])}>
+                      <Text style={styles.tagText}>Release for Reassignment</Text>
+                    </TouchableOpacity>
+                  </>
+                ) : (
+                  <TouchableOpacity accessibilityRole="button" disabled={Boolean(busy) || loading} style={styles.tag} onPress={() => updateJob(job, 'decline')}>
+                    <Text style={styles.tagText}>Decline</Text>
+                  </TouchableOpacity>
+                )}
               </View>
             </>
-          )}
-          {job.status === 'in_progress' && (
-            <TouchableOpacity accessibilityRole="button" disabled={Boolean(busy) || loading} style={styles.tag} onPress={() => updateJob(job, 'complete')}>
-              <Text style={styles.tagText}>Mark Complete</Text>
-            </TouchableOpacity>
           )}
         </View>
       ))}

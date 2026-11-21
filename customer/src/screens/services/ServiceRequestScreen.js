@@ -1,9 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
 import { showAlert } from '../../lib/alert';
 import { useSelector } from 'react-redux';
 import supabase from '../../lib/supabase';
-import { selectActiveColor } from '../../store/slices/themeSlice';
 import DynamicForm from '../../components/DynamicForm';
 import RequireLogin from '../../components/RequireLogin';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
@@ -14,11 +13,34 @@ import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
  * No cart, no checkout, no price display. Just writes to service_requests.
  */
 export default function ServiceRequestScreen({ route, navigation }) {
-  const { service } = route.params || {};
+  const serviceId = route.params?.serviceId || route.params?.service?.id;
+  const [service, setService] = useState(null);
+  const [serviceLookup, setServiceLookup] = useState('loading');
+  const [lookupAttempt, setLookupAttempt] = useState(0);
   const { profile } = useSelector((state) => state.auth);
   const activeColor = COLORS.service;
   const [values, setValues] = useState({});
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setService(null);
+    if (!serviceId) {
+      setServiceLookup('missing');
+      return;
+    }
+    setServiceLookup('loading');
+    supabase.from('categories').select('id, name')
+      .eq('id', serviceId).eq('is_active', true).in('item_type', ['service', 'vehicle_inquiry'])
+      .maybeSingle().then(({ data, error }) => {
+        if (!active) return;
+        setService(data);
+        setServiceLookup(error ? 'error' : data ? 'ready' : 'missing');
+      }).catch(() => {
+        if (active) setServiceLookup('error');
+      });
+    return () => { active = false; };
+  }, [serviceId, lookupAttempt]);
 
   function handleChange(field, value) {
     setValues((prev) => ({ ...prev, [field]: value }));
@@ -29,7 +51,7 @@ export default function ServiceRequestScreen({ route, navigation }) {
       showAlert('Sign In Required', 'Please sign in to submit a service request.');
       return;
     }
-    if (!service?.id) {
+    if (!service || service.id !== serviceId) {
       showAlert('Error', 'Service details are missing.');
       return;
     }
@@ -82,13 +104,20 @@ export default function ServiceRequestScreen({ route, navigation }) {
   if (!service) {
     return (
       <View style={styles.center}>
-        <Text style={[styles.serviceName, { marginBottom: SPACING.md }]}>Service Not Found</Text>
-        <TouchableOpacity
-          style={[styles.submitBtn, { backgroundColor: activeColor, paddingHorizontal: SPACING.xl }]}
-          onPress={() => navigation.goBack()}
-        >
-          <Text style={styles.submitText}>Go Back</Text>
-        </TouchableOpacity>
+        {serviceLookup === 'loading' ? <ActivityIndicator accessibilityLabel="Loading service" color={activeColor} /> : (
+          <>
+            <Text style={[styles.serviceName, { marginBottom: SPACING.md }]}>
+              {serviceLookup === 'error' ? 'Could not load the service' : 'Service not found'}
+            </Text>
+            <TouchableOpacity accessibilityRole="button"
+              style={[styles.submitBtn, { backgroundColor: activeColor, paddingHorizontal: SPACING.xl }]}
+              onPress={() => serviceLookup === 'error' ? setLookupAttempt((value) => value + 1)
+                : navigation.getState().index > 0 ? navigation.goBack() : navigation.navigate('HomeTab', { screen: 'ServiceCategories' })}
+            >
+              <Text style={styles.submitText}>{serviceLookup === 'error' ? 'Retry' : 'Browse services'}</Text>
+            </TouchableOpacity>
+          </>
+        )}
       </View>
     );
   }

@@ -1,89 +1,71 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import supabase from '../../lib/supabase';
 
-// Fetch user profile from public.users
-export const fetchProfile = createAsyncThunk(
-  'auth/fetchProfile',
-  async (userId) => {
-    const { data, error } = await supabase
-      .from('users')
-      .select('*')
-      .eq('id', userId)
-      .single();
-    if (error) throw error;
-    return data;
-  }
-);
+async function readProfile(userId) {
+  const { data, error } = await supabase.from('users').select('*').eq('id', userId).single();
+  if (error) throw error;
+  return data;
+}
 
-// Fetch delivery partner profile for this user (if any)
-export const fetchDeliveryPartner = createAsyncThunk(
-  'auth/fetchDeliveryPartner',
-  async (userId) => {
-    const { data } = await supabase
-      .from('delivery_partners')
-      .select('*')
-      .eq('user_id', userId)
-      .limit(1)
-      .maybeSingle();
-    return data; // null if no partner profile
-  }
-);
+async function readDeliveryPartner(userId) {
+  const { data, error } = await supabase.from('delivery_partners').select('*')
+    .eq('user_id', userId).limit(1).maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
+export const fetchDeliveryPartner = createAsyncThunk('auth/fetchDeliveryPartner', readDeliveryPartner);
+export const fetchDeliveryAccount = createAsyncThunk('auth/fetchDeliveryAccount', async (userId) => {
+  const [profile, deliveryPartner] = await Promise.all([readProfile(userId), readDeliveryPartner(userId)]);
+  if (!profile) throw new Error('The account profile is unavailable.');
+  return { profile, deliveryPartner };
+});
+
+const initialState = {
+  session: null,
+  user: null,
+  profile: null,
+  deliveryPartner: null,
+  loading: true,
+  error: null,
+  requestId: null,
+};
 
 const authSlice = createSlice({
   name: 'auth',
-  initialState: {
-    session: null,
-    user: null,            // auth.users object
-    profile: null,         // public.users row
-    deliveryPartner: null, // delivery_partners row
-    targetRole: null,      // explicit role selection during onboarding
-    loading: true,
-    error: null,
-  },
+  initialState,
   reducers: {
     setSession(state, action) {
-      state.session = action.payload;
-      state.user = action.payload?.user ?? null;
+      const session = action.payload;
+      const user = session?.user ?? null;
+      if (state.user?.id !== user?.id) {
+        return { ...initialState, session, user, loading: Boolean(user) };
+      }
+      state.session = session;
+      state.user = user;
+      if (!user) state.loading = false;
     },
-    setProfile(state, action) {
-      state.profile = action.payload;
-    },
-    setDeliveryPartner(state, action) {
-      state.deliveryPartner = action.payload;
-    },
-    setTargetRole(state, action) {
-      state.targetRole = action.payload;
-    },
-    setLoading(state, action) {
-      state.loading = action.payload;
-    },
-    clearAuth(state) {
-      state.session = null;
-      state.user = null;
-      state.profile = null;
-      state.deliveryPartner = null;
-      state.targetRole = null;
-      state.loading = false;
+  },
+  extraReducers: (builder) => builder
+    .addCase(fetchDeliveryAccount.pending, (state, action) => {
+      state.loading = true;
       state.error = null;
-    },
-  },
-  extraReducers: (builder) => {
-    builder
-      .addCase(fetchProfile.fulfilled, (state, action) => {
-        state.profile = action.payload;
-      })
-      .addCase(fetchProfile.rejected, (state, action) => {
-        state.error = action.error.message;
-      })
-      .addCase(fetchDeliveryPartner.fulfilled, (state, action) => {
-        state.deliveryPartner = action.payload;
-      })
-
-  },
+      state.requestId = action.meta.requestId;
+    })
+    .addCase(fetchDeliveryAccount.fulfilled, (state, action) => {
+      if (state.requestId !== action.meta.requestId) return;
+      Object.assign(state, action.payload, { loading: false, requestId: null });
+    })
+    .addCase(fetchDeliveryAccount.rejected, (state, action) => {
+      if (state.requestId !== action.meta.requestId) return;
+      state.loading = false;
+      state.error = 'Could not load your delivery account.';
+      state.requestId = null;
+    })
+    .addCase(fetchDeliveryPartner.fulfilled, (state, action) => {
+      if (state.user?.id === action.meta.arg) state.deliveryPartner = action.payload;
+    }),
 });
 
-export const {
-  setSession, setProfile, setDeliveryPartner,
-  setTargetRole, setLoading, clearAuth,
-} = authSlice.actions;
+export const { setSession } = authSlice.actions;
 export default authSlice.reducer;

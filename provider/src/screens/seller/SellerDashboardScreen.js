@@ -79,7 +79,9 @@ export default function SellerDashboardScreen({ navigation }) {
         <View style={styles.commissionRow}>
           <Text style={styles.commissionRate}>
             {commission.agreement
-              ? `${commission.agreement.rate}% ${commission.agreement.structure}`
+              ? (commission.agreement.structure === 'flat'
+                ? `${money(commission.agreement.rate)} flat`
+                : `${commission.agreement.rate}%`)
               : 'Not set'}
           </Text>
           <Text style={styles.commissionTotal}>

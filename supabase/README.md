@@ -39,4 +39,6 @@ These checks cover permissions, order and payment workflows, the delivery code, 
 
 ## Release dependencies
 
-The [marketplace workflow migration](supabase/migrations/20261119160936_secure_marketplace_workflows.sql) adds stock quantities, provider service scheduling, and the updated delivery handoff. Validate it and the matching Edge Functions in staging before releasing clients that use them. Roll out the customer and delivery clients together with the handoff changes, then verify a complete order and service request with separate test accounts.
+The [marketplace workflow migration](supabase/migrations/20261119160936_secure_marketplace_workflows.sql) adds stock quantities, provider service scheduling, and the updated delivery handoff. Validate it and the matching Edge Functions in staging before releasing clients that use them. Apply the [audit follow-up migration](supabase/migrations/20261121150508_close_marketplace_audit_gaps.sql) before releasing the clients and the updated `verify-razorpay-payment` and `create-staff-account` functions. It supplies refund-review notices, service appointment changes, staff provisioning, delivery earnings totals, and the settlement and commission safeguards. In Admin Payments, use **Refund Review** to find captured payments on cancelled orders and record the refund after Razorpay processes it.
+
+Roll out the customer and delivery clients together with the handoff changes, then verify a complete order and service request with separate test accounts.

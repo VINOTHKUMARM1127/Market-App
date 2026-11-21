@@ -38,10 +38,11 @@ export default function RequestProductScreen({ navigation }) {
         .select('id, name, parent_id')
         .eq('section_id', store.section_id)
         .eq('is_active', true)
+        .not('parent_id', 'is', null)
         .order('name'));
       if (error) throw error;
       const parents = new Set(data.map((category) => category.parent_id));
-      const available = data.filter((category) => !parents.has(category.id));
+      const available = data.filter((category) => category.parent_id && !parents.has(category.id));
       setCategories(available);
       setCategoryId((current) => available.some((category) => category.id === current) ? current : '');
     } catch (error) {
@@ -83,9 +84,9 @@ export default function RequestProductScreen({ navigation }) {
       setError('Enter a product name and choose a category.');
       return;
     }
-    const proposedPrice = price.trim() ? Number(price) : null;
-    if (proposedPrice !== null && (!Number.isFinite(proposedPrice) || proposedPrice <= 0)) {
-      setError('Enter a price greater than zero, or leave it blank.');
+    const proposedPrice = Number(price);
+    if (!Number.isFinite(proposedPrice) || proposedPrice < 0.01 || proposedPrice >= 100000000) {
+      setError('Enter a valid price of at least ₹0.01.');
       return;
     }
 
@@ -129,7 +130,7 @@ export default function RequestProductScreen({ navigation }) {
         <ScrollView contentContainerStyle={styles.scroll}>
           <View style={styles.infoBox}>
             <Text style={styles.infoText}>
-              Can't find a product in our master catalog? Submit a request here. Once approved by our team, it will automatically be added to your inventory.
+              Request a product that is missing from the catalog. An approved product is added to your inventory at the price you enter.
             </Text>
           </View>
 
@@ -183,7 +184,7 @@ export default function RequestProductScreen({ navigation }) {
               />
             </View>
             <View style={[styles.formGroup, { flex: 1 }]}>
-              <Text style={styles.label}>Your Price (₹)</Text>
+              <Text style={styles.label}>Your Price (₹) *</Text>
               <TextInput
                 style={styles.input}
                 accessibilityLabel="Your price"

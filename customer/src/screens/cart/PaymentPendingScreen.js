@@ -4,9 +4,8 @@ import { useSelector, useDispatch } from 'react-redux';
 import { selectActiveColor } from '../../store/slices/themeSlice';
 import supabase from '../../lib/supabase';
 import { fetchCart } from '../../store/slices/cartSlice';
-import { RefreshCcw, AlertTriangle, ArrowLeft } from 'lucide-react-native';
+import { RefreshCcw, AlertTriangle } from 'lucide-react-native';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
-import LottieView from 'lottie-react-native';
 
 export default function PaymentPendingScreen({ route, navigation }) {
   const { orderId } = route.params || {};
@@ -16,6 +15,7 @@ export default function PaymentPendingScreen({ route, navigation }) {
   
   const [status, setStatus] = useState('checking'); // checking, success, failed, timeout
   const [secondsLeft, setSecondsLeft] = useState(60);
+  const [paymentStatus, setPaymentStatus] = useState(null);
   const timerRef = useRef(null);
   const finished = useRef(false);
 
@@ -26,69 +26,70 @@ export default function PaymentPendingScreen({ route, navigation }) {
       return true;
     });
 
-    // Subscribe to realtime order updates
-    if (!orderId) return () => backHandler.remove();
-    const channel = supabase
-      .channel(`order-${orderId}-payment`)
-      .on('postgres_changes', {
-        event: 'UPDATE',
-        schema: 'public',
-        table: 'orders',
-        filter: `id=eq.${orderId}`,
-      }, (payload) => {
-        handleStatusChange(payload.new.status);
-      })
+    if (!orderId) {
+      setStatus('timeout');
+      return () => backHandler.remove();
+    }
+    let active = true;
+    let confirmationTimer;
+    finished.current = false;
+    setPaymentStatus(null);
+    setStatus('checking');
+    setSecondsLeft(60);
+
+    function handleStatusChange(newStatus) {
+      if (!active || finished.current) return;
+      if (['confirmed', 'processing', 'ready', 'out_for_delivery', 'delivered'].includes(newStatus)) {
+        finished.current = true;
+        setStatus('success');
+        clearInterval(timerRef.current);
+        const customerId = profile?.id || user?.id;
+        if (customerId) dispatch(fetchCart(customerId));
+        confirmationTimer = setTimeout(() => navigation.replace('OrderConfirmation', { orderId }), 1500);
+      } else if (newStatus === 'cancelled') {
+        setStatus('failed');
+        clearInterval(timerRef.current);
+      }
+    }
+
+    async function checkStatus() {
+      const { data } = await supabase.from('orders').select('status, payments(status, method)').eq('id', orderId).single();
+      if (!active || !data) return;
+      setPaymentStatus(data.payments?.find((payment) => payment.method === 'razorpay')?.status ?? null);
+      handleStatusChange(data.status);
+    }
+
+    const channel = supabase.channel(`order-${orderId}-payment`)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'orders', filter: `id=eq.${orderId}` }, checkStatus)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'payments', filter: `order_id=eq.${orderId}` }, checkStatus)
       .subscribe();
 
-    // Also check immediately in case it changed before subscription
-    checkStatus();
-
-    // Start countdown timer and polling
-    timerRef.current = setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          clearInterval(timerRef.current);
-          if (status === 'checking') setStatus('timeout');
-          return 0;
-        }
-        // Poll every 5 seconds
-        if (prev % 5 === 0) {
-          checkStatus();
-        }
-        return prev - 1;
-      });
-    }, 1000);
+    const deadline = Date.now() + 60000;
+    let lastPoll = 0;
+    function tick() {
+      const now = Date.now();
+      const seconds = Math.max(0, Math.ceil((deadline - now) / 1000));
+      setSecondsLeft(seconds);
+      if (now - lastPoll >= 5000) {
+        lastPoll = now;
+        checkStatus();
+      }
+      if (seconds === 0) {
+        clearInterval(timerRef.current);
+        setStatus((current) => current === 'checking' ? 'timeout' : current);
+      }
+    }
+    timerRef.current = setInterval(tick, 1000);
+    tick();
 
     return () => {
+      active = false;
       backHandler.remove();
       supabase.removeChannel(channel);
-      if (timerRef.current) clearInterval(timerRef.current);
+      clearInterval(timerRef.current);
+      clearTimeout(confirmationTimer);
     };
-  }, [orderId]);
-
-  async function checkStatus() {
-    const { data } = await supabase.from('orders').select('status').eq('id', orderId).single();
-    if (data) handleStatusChange(data.status);
-  }
-
-  function handleStatusChange(newStatus) {
-    if (finished.current) return;
-    if (['confirmed', 'processing', 'ready', 'out_for_delivery', 'delivered'].includes(newStatus)) {
-      finished.current = true;
-      setStatus('success');
-      if (timerRef.current) clearInterval(timerRef.current);
-      const customerId = profile?.id || user?.id;
-      if (customerId) dispatch(fetchCart(customerId));
-      // Small delay for UX, then navigate to success
-      setTimeout(() => {
-        navigation.replace('OrderConfirmation', { orderId });
-      }, 1500);
-    } else if (newStatus === 'cancelled') {
-      finished.current = true;
-      setStatus('failed');
-      if (timerRef.current) clearInterval(timerRef.current);
-    }
-  }
+  }, [orderId, navigation, profile?.id, user?.id, dispatch]);
 
   return (
     <View style={styles.container}>
@@ -120,9 +121,13 @@ export default function PaymentPendingScreen({ route, navigation }) {
             <View style={[styles.iconCircle, { backgroundColor: COLORS.danger + '20' }]}>
               <AlertTriangle size={40} color={COLORS.danger} />
             </View>
-            <Text style={styles.title}>Payment Failed</Text>
+            <Text style={styles.title}>Order Cancelled</Text>
             <Text style={styles.desc}>
-              Your payment could not be completed or timed out. If money was deducted, it will be refunded by your bank automatically.
+              {paymentStatus === 'refunded'
+                ? 'Razorpay has processed your refund.'
+                : paymentStatus === 'captured'
+                  ? 'Payment was received after cancellation. The marketplace team has been notified for refund review.'
+                  : 'This order was cancelled. Check the payment status in Orders if you see a charge.'}
             </Text>
             
             <TouchableOpacity 
@@ -141,7 +146,7 @@ export default function PaymentPendingScreen({ route, navigation }) {
             </View>
             <Text style={styles.title}>Still Verifying</Text>
             <Text style={styles.desc}>
-              We haven't received confirmation from the bank yet. We'll keep checking in the background. You'll receive a notification once it's confirmed.
+              Payment confirmation is still pending. Check Orders for the latest status.
             </Text>
             
             <TouchableOpacity 

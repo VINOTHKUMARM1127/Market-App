@@ -1,16 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Switch, Alert, ActivityIndicator } from 'react-native';
-import { useSelector, useDispatch } from 'react-redux';
+import { useSelector } from 'react-redux';
 import supabase from '../../lib/supabase';
-import { clearAuth } from '../../store/slices/authSlice';
-import { clearDeliveryState } from '../../store/slices/deliverySlice';
 import { ChevronRight } from '../../constants/icons';
 import AnimatedPressable from '../../components/AnimatedPressable';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 // Removed expo-notifications as it causes crashes in Expo Go >= SDK 53
 
 export default function ProfileScreen({ navigation }) {
-  const dispatch = useDispatch();
   const { profile } = useSelector((state) => state.auth);
   
   const [pushEnabled, setPushEnabled] = useState(false);
@@ -63,9 +60,8 @@ export default function ProfileScreen({ navigation }) {
           text: 'Sign Out', 
           style: 'destructive',
           onPress: async () => {
-            await supabase.auth.signOut();
-            dispatch(clearAuth());
-            dispatch(clearDeliveryState());
+            const { error } = await supabase.auth.signOut();
+            if (error) Alert.alert('Could not sign out', error.message);
           }
         }
       ]

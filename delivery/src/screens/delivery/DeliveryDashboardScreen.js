@@ -64,7 +64,7 @@ TaskManager.defineTask(LOCATION_TASK_NAME, async ({ data, error }) => {
 export default function DeliveryDashboardScreen({ navigation }) {
   const dispatch = useDispatch();
   const { deliveryPartner, profile } = useSelector((state) => state.auth);
-  const { activeAssignment, history, activeLoading } = useSelector((state) => state.delivery);
+  const { activeAssignment, earningsTotals, activeLoading } = useSelector((state) => state.delivery);
   
   const [toggleLoading, setToggleLoading] = useState(false);
   const [locationHint, setLocationHint] = useState(null);
@@ -275,14 +275,8 @@ export default function DeliveryDashboardScreen({ navigation }) {
     }
   }
 
-  const todayHistory = history.filter(h => {
-    const completionDate = h.updated_at ? new Date(h.updated_at) : new Date(h.created_at);
-    return completionDate.toDateString() === new Date().toDateString();
-  });
-
-  const todayEarnings = todayHistory.reduce((sum, h) => 
-    sum + parseFloat(h.order?.delivery_partner_earning || h.order?.delivery_charge || 0), 0
-  );
+  const todayDeliveries = earningsTotals?.today_deliveries ?? '—';
+  const todayEarnings = earningsTotals ? `₹${Number(earningsTotals.today_earnings).toLocaleString('en-IN')}` : '—';
 
   return (
     <ScrollView 
@@ -423,11 +417,11 @@ export default function DeliveryDashboardScreen({ navigation }) {
         <Text style={styles.sectionTitle}>Today's Summary</Text>
         <View style={styles.summaryCards}>
           <View style={styles.summaryCard}>
-            <Text style={styles.summaryValue}>{todayHistory.length}</Text>
+            <Text style={styles.summaryValue}>{todayDeliveries}</Text>
             <Text style={styles.summaryLabel}>Deliveries</Text>
           </View>
           <View style={styles.summaryCard}>
-            <Text style={styles.summaryValue}>₹{todayEarnings.toLocaleString('en-IN')}</Text>
+            <Text style={styles.summaryValue}>{todayEarnings}</Text>
             <Text style={styles.summaryLabel}>Earnings</Text>
           </View>
         </View>

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { View, Text, SectionList, TouchableOpacity, StyleSheet, ActivityIndicator, RefreshControl, Platform } from 'react-native';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { showAlert } from '../../lib/alert';
@@ -19,6 +19,8 @@ const SERVICE_STATUS = {
   completed: 'Completed', cancelled: 'Cancelled',
 };
 
+const orderTotal = (order) => Number(order.total || 0) + Number(order.delivery_charge || 0) + Number(order.platform_fee || 0);
+
 const STATUS_COLORS = {
   pending: '#f59e0b', confirmed: '#3b82f6', processing: '#8b5cf6',
   ready: '#06b6d4', out_for_delivery: '#f97316', delivered: '#22c55e', cancelled: '#ef4444',
@@ -28,13 +30,17 @@ export default function OrdersScreen({ navigation, route }) {
   const { profile } = useSelector((state) => state.auth);
   const activeColor = useSelector(selectActiveColor);
   const dispatch = useDispatch();
-  const [orders, setOrders] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [productOrders, setProductOrders] = useState([]);
+  const [serviceOrders, setServiceOrders] = useState([]);
+  const request = useRef(0);
+  const [tabLoading, setTabLoading] = useState({ store: true, service: true });
   const [refreshing, setRefreshing] = useState(false);
   const [activeTab, setActiveTab] = useState('store');
   const [stage, setStage] = useState('active');
   const [selectedId, setSelectedId] = useState(null);
-  const [loadError, setLoadError] = useState(null);
+  const [cancellingService, setCancellingService] = useState(null);
+  const [loadErrors, setLoadErrors] = useState({});
+  const customerId = profile?.id;
 
   useEffect(() => {
     if (route.params?.serviceRequests) {
@@ -43,72 +49,73 @@ export default function OrdersScreen({ navigation, route }) {
     }
   }, [navigation, route.params?.serviceRequests]);
 
+  useEffect(() => {
+    setProductOrders([]);
+    setServiceOrders([]);
+    setLoadErrors({});
+    setTabLoading({ store: Boolean(customerId), service: Boolean(customerId) });
+    return () => { request.current += 1; };
+  }, [customerId]);
+
   const fetchOrders = useCallback(async () => {
-    if (!profile) { setLoading(false); return; }
-    
-    try {
-      const [ordersRes, servicesRes] = await Promise.all([
-        supabase
-          .from('orders')
-          .select('*, section:sections(name, theme_color), order_items(*), payments(status, method)')
-          .eq('customer_id', profile.id)
-          .order('created_at', { ascending: false })
-          .limit(50),
-        supabase
-          .from('service_requests')
-          .select('*, service:categories(name, image_url)')
-          .eq('customer_id', profile.id)
-          .order('created_at', { ascending: false })
-          .limit(50)
-      ]);
+    if (!customerId) return;
+    const requestId = ++request.current;
+    setTabLoading({ store: true, service: true });
+    setLoadErrors({});
 
-      if (ordersRes.error) throw ordersRes.error;
-      if (servicesRes.error) throw servicesRes.error;
-      setLoadError(null);
-      const productOrders = ordersRes.data || [];
-      const serviceRequests = servicesRes.data || [];
+    async function loadTab(tab, query, onLoad) {
+      try {
+        const { data, error } = await query;
+        if (error) throw error;
+        if (requestId === request.current) onLoad(data || []);
+      } catch {
+        if (requestId === request.current) {
+          setLoadErrors((current) => ({ ...current,
+            [tab]: tab === 'store' ? 'Could not load product orders.' : 'Could not load service requests.',
+          }));
+        }
+      } finally {
+        if (requestId === request.current) setTabLoading((current) => ({ ...current, [tab]: false }));
+      }
+    }
 
-      const mappedServices = serviceRequests.map(sr => ({
-        id: sr.id,
-        created_at: sr.created_at,
-        status: sr.status,
-        providerResponse: sr.provider_response,
-        scheduledAt: sr.scheduled_at,
-        total: 0,
-        section: { name: 'Services', theme_color: null },
+    await Promise.all([
+      loadTab('store', supabase.from('orders')
+        .select('*, section:sections(name, theme_color), order_items(*), payments(status, method)')
+        .eq('customer_id', customerId).order('created_at', { ascending: false }).limit(50), setProductOrders),
+      loadTab('service', supabase.from('service_requests')
+        .select('*, service:categories(name, image_url)')
+        .eq('customer_id', customerId).order('created_at', { ascending: false }).limit(50),
+      (rows) => setServiceOrders(rows.map((row) => ({
+        id: row.id,
+        created_at: row.created_at,
+        status: row.status,
+        providerResponse: row.provider_response,
+        scheduledAt: row.scheduled_at,
+        section: { name: 'Services' },
         order_items: [{
-          product_id: sr.category_id || sr.service_id,
-          product_name: sr.service?.name || 'Service Request',
-          images: sr.service?.image_url ? [sr.service.image_url] : [],
-          product_image: sr.service?.image_url ? [sr.service.image_url] : [],
+          id: row.id,
+          product_id: row.category_id || row.service_id,
+          product_name: row.service?.name || 'Service Request',
+          images: row.service?.image_url ? [row.service.image_url] : [],
           quantity: 1,
         }],
-        isServiceRequest: true
-      }));
-
-      const allOrders = [...productOrders, ...mappedServices].sort(
-        (a, b) => new Date(b.created_at) - new Date(a.created_at)
-      );
-
-      setOrders(allOrders);
-    } catch (err) {
-      setLoadError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  }, [profile]);
+        isServiceRequest: true,
+      })))),
+    ]);
+  }, [customerId]);
 
   useFocusEffect(useCallback(() => { fetchOrders(); }, [fetchOrders]));
 
   useEffect(() => {
-    if (!profile) return;
+    if (!customerId) return;
     const channel = supabase
       .channel('customer-orders-changes')
       .on('postgres_changes', {
         event: '*',
         schema: 'public',
         table: 'orders',
-        filter: `customer_id=eq.${profile.id}`
+        filter: `customer_id=eq.${customerId}`
       }, () => {
         fetchOrders();
       })
@@ -116,7 +123,7 @@ export default function OrdersScreen({ navigation, route }) {
         event: '*',
         schema: 'public',
         table: 'service_requests',
-        filter: `customer_id=eq.${profile.id}`
+        filter: `customer_id=eq.${customerId}`
       }, () => {
         fetchOrders();
       })
@@ -125,12 +132,37 @@ export default function OrdersScreen({ navigation, route }) {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [profile, fetchOrders]);
+  }, [customerId, fetchOrders]);
 
   async function onRefresh() {
     setRefreshing(true);
     await fetchOrders();
     setRefreshing(false);
+  }
+
+  function cancelService(requestId) {
+    if (cancellingService) return;
+    showAlert('Cancel service request?', 'This will cancel the request and any scheduled appointment.', [
+      { text: 'Keep request', style: 'cancel' },
+      {
+        text: 'Cancel request', style: 'destructive', onPress: async () => {
+          setCancellingService(requestId);
+          try {
+            const { error } = await supabase.rpc('change_service_appointment', {
+              p_request_id: requestId, p_action: 'cancel',
+            });
+            if (error) throw error;
+            setServiceOrders((current) => current.map((request) => request.id === requestId
+              ? { ...request, status: 'cancelled', providerResponse: null, scheduledAt: null } : request));
+            await fetchOrders();
+          } catch (error) {
+            showAlert('Could not cancel the request', error.message || 'Try again.');
+          } finally {
+            setCancellingService(null);
+          }
+        },
+      },
+    ]);
   }
 
   async function handleReorder(order) {
@@ -196,16 +228,9 @@ export default function OrdersScreen({ navigation, route }) {
     );
   }
 
-  if (loading) {
-    return (
-      <View style={styles.container}>
-        <ActivityIndicator style={{ marginTop: 100 }} color={activeColor} />
-      </View>
-    );
-  }
-
   // Top toggle: Product orders | Service requests; second toggle: Active | Past
-  const tabFiltered = orders.filter(o => activeTab === 'service' ? !!o.isServiceRequest : !o.isServiceRequest);
+  const tabFiltered = activeTab === 'service' ? serviceOrders : productOrders;
+  const loadError = loadErrors[activeTab];
   const isDone = (o) => o.status === 'delivered' || o.status === 'cancelled' || o.status === 'completed' || o.status === 'rejected';
   const activeOrders = tabFiltered.filter(o => !isDone(o));
   const pastOrders = tabFiltered.filter(isDone);
@@ -236,7 +261,7 @@ export default function OrdersScreen({ navigation, route }) {
     const payment = item.payments && item.payments.length > 0 ? item.payments[0] : null;
 
     if (item.isServiceRequest) {
-      displayStatus = item.providerResponse === 'pending' ? 'PROVIDER ASSIGNED' : (SERVICE_STATUS[item.status] || item.status).toUpperCase();
+      displayStatus = item.status === 'contacted' && item.providerResponse === 'pending' ? 'PROVIDER ASSIGNED' : (SERVICE_STATUS[item.status] || item.status).toUpperCase();
     } else if (item.status === 'pending' && item.payment_method === 'razorpay') {
       displayStatus = 'AWAITING PAYMENT';
       pillColor = STATUS_COLORS.pending;
@@ -247,6 +272,10 @@ export default function OrdersScreen({ navigation, route }) {
       pillColor = STATUS_COLORS.delivered; // using green for confirmed
       pillBg = STATUS_COLORS.delivered + '20';
       Icon = CheckCircle;
+    } else if (item.status === 'cancelled' && payment?.status === 'refunded') {
+      displayStatus = 'REFUNDED';
+    } else if (item.status === 'cancelled' && payment?.method === 'razorpay' && payment.status === 'captured') {
+      displayStatus = 'REFUND REVIEW';
     } else if (item.status === 'cancelled' && payment?.status === 'failed') {
       displayStatus = 'PAYMENT FAILED';
       pillColor = STATUS_COLORS.cancelled;
@@ -304,12 +333,20 @@ export default function OrdersScreen({ navigation, route }) {
           </View>
           {!item.isServiceRequest && (
             <Text style={[styles.totalPrice, isActive && { color: activeColor }]}>
-              ₹{parseFloat(item.total).toLocaleString('en-IN')}
+              ₹{orderTotal(item).toLocaleString('en-IN')}
             </Text>
           )}
         </View>
 
         {/* Footer Actions */}
+        {item.isServiceRequest && isActive && (
+          <View style={styles.cardFooter}>
+            <TouchableOpacity accessibilityRole="button" onPress={() => cancelService(item.id)}
+              disabled={Boolean(cancellingService)} style={styles.actionBtnSecondary}>
+              <Text style={styles.actionBtnTextSecondary}>Cancel Request</Text>
+            </TouchableOpacity>
+          </View>
+        )}
         {!item.isServiceRequest && (
           <View style={styles.cardFooter}>
             {isActive ? (
@@ -369,7 +406,7 @@ export default function OrdersScreen({ navigation, route }) {
           </View>
         )}
         {isSvc && <Text style={styles.panelDate}>
-          {sel.providerResponse === 'pending' ? 'Provider assigned' : SERVICE_STATUS[sel.status]}
+          {sel.status === 'contacted' && sel.providerResponse === 'pending' ? 'Provider assigned' : SERVICE_STATUS[sel.status]}
           {sel.scheduledAt ? ` · ${new Date(sel.scheduledAt).toLocaleString('en-IN')}` : ''}
         </Text>}
         <View style={styles.panelDivider} />
@@ -382,13 +419,17 @@ export default function OrdersScreen({ navigation, route }) {
         {!isSvc && (
           <View style={[styles.panelItem, { marginTop: 8 }]}>
             <Text style={styles.panelTotalLabel}>Total</Text>
-            <Text style={[styles.panelTotal, { color: accent }]}>₹{parseFloat(sel.total).toLocaleString('en-IN')}</Text>
+            <Text style={[styles.panelTotal, { color: accent }]}>₹{orderTotal(sel).toLocaleString('en-IN')}</Text>
           </View>
         )}
         {!isSvc && (
           <View style={styles.panelActions}>
-            <TouchableOpacity style={[styles.panelBtn, { backgroundColor: accent }]} onPress={() => navigation.navigate(isDone(sel) ? 'OrderDetail' : 'OrderTracking', { orderId: sel.id })}>
-              <Text style={styles.panelBtnText}>{isDone(sel) ? 'View details' : 'Track order'}</Text>
+            <TouchableOpacity style={[styles.panelBtn, { backgroundColor: accent }]}
+              onPress={() => sel.status === 'pending' && sel.payment_method === 'razorpay'
+                ? navigation.navigate('CartTab', { screen: 'Payment', params: { orderId: sel.id } })
+                : navigation.navigate(isDone(sel) ? 'OrderDetail' : 'OrderTracking', { orderId: sel.id })}>
+              <Text style={styles.panelBtnText}>{isDone(sel) ? 'View details'
+                : sel.status === 'pending' && sel.payment_method === 'razorpay' ? 'Continue Payment' : 'Track order'}</Text>
             </TouchableOpacity>
             {isDone(sel) && (
               <TouchableOpacity style={[styles.panelBtn, styles.panelBtnGhost]} onPress={() => handleReorder(sel)}>
@@ -403,7 +444,6 @@ export default function OrdersScreen({ navigation, route }) {
 
   return (
     <RequireLogin>
-      {loadError && <Text accessibilityRole="alert" style={{ color: COLORS.danger, padding: SPACING.md }} onPress={fetchOrders}>{loadError} Tap to retry.</Text>}
       <View style={styles.container}>
       <View style={isDesktop ? styles.deskWrap : { flex: 1 }}>
       <SectionList
@@ -430,13 +470,19 @@ export default function OrdersScreen({ navigation, route }) {
                 </TouchableOpacity>
               ))}
             </View>
+            {loadError && (
+              <TouchableOpacity accessibilityRole="button" onPress={onRefresh}>
+                <Text accessibilityRole="alert" style={{ color: COLORS.danger, padding: SPACING.md }}>{loadError} Tap to retry.</Text>
+              </TouchableOpacity>
+            )}
           </View>
         }
         ListEmptyComponent={
-          orders.length === 0 ? (
+          tabLoading[activeTab] ? <ActivityIndicator accessibilityLabel="Loading orders" color={accent} /> :
+          loadError ? null : tabFiltered.length === 0 ? (
             <View style={styles.empty}>
               <ClipboardList size={48} color={COLORS.textMuted} />
-              <Text style={styles.emptyTitle}>No orders yet</Text>
+              <Text style={styles.emptyTitle}>{activeTab === 'service' ? 'No service requests yet' : 'No orders yet'}</Text>
             </View>
           ) : (
             <View style={styles.empty}>

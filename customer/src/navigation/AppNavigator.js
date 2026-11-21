@@ -63,12 +63,13 @@ const webLinkingConfig = {
               Search: 'search',
               Wishlist: 'wishlist',
               ServiceCategories: 'services',
-              ServiceRequest: 'services/request',
+              ServiceRequest: 'services/request/:serviceId?',
             }
           },
           CategoriesTab: {
             screens: {
               AllCategories: 'categories',
+              ServiceRequest: 'categories/services/request/:serviceId',
             }
           },
           CartTab: {
