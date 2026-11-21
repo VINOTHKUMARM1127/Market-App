@@ -25,43 +25,34 @@ export function AuthProvider({ children }) {
     return data;
   }
 
-  // Initialize auth state
   useEffect(() => {
-    // Get initial session
-    supabase.auth.getSession().then(({ data: { session: currentSession } }) => {
-      setSession(currentSession);
-      setUser(currentSession?.user ?? null);
-
-      if (currentSession?.user) {
-        fetchProfile(currentSession.user.id).then((p) => {
-          setProfile(p);
-          setRole(p?.role ?? null);
-          setLoading(false);
-        });
-      } else {
+    let revision = 0;
+    let timer;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      const current = ++revision;
+      clearTimeout(timer);
+      setSession(nextSession);
+      setUser(nextSession?.user ?? null);
+      if (!nextSession?.user) {
+        setProfile(null);
+        setRole(null);
         setLoading(false);
+        return;
       }
+      // Start the profile request after Supabase releases the auth callback.
+      timer = setTimeout(async () => {
+        const nextProfile = await fetchProfile(nextSession.user.id);
+        if (current !== revision) return;
+        setProfile(nextProfile);
+        setRole(nextProfile?.role ?? null);
+        setLoading(false);
+      }, 0);
     });
-
-    // Listen for auth changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      async (event, newSession) => {
-        setSession(newSession);
-        setUser(newSession?.user ?? null);
-
-        if (newSession?.user) {
-          const p = await fetchProfile(newSession.user.id);
-          setProfile(p);
-          setRole(p?.role ?? null);
-        } else {
-          setProfile(null);
-          setRole(null);
-        }
-        setLoading(false);
-      }
-    );
-
-    return () => subscription.unsubscribe();
+    return () => {
+      revision += 1;
+      clearTimeout(timer);
+      subscription.unsubscribe();
+    };
   }, []);
 
   // Sign in with email/password
@@ -104,7 +95,7 @@ export function AuthProvider({ children }) {
     signOut,
     isSuperAdmin: role === 'super_admin',
     isTelecalling: role === 'telecalling',
-    isAuthenticated: !!session,
+    isAuthenticated: Boolean(session && (role === 'super_admin' || role === 'telecalling')),
   };
 
   return (

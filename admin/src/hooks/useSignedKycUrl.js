@@ -3,7 +3,6 @@ import supabase from '../lib/supabase';
 
 /**
  * Hook to resolve a KYC document URL.
- * If the input is a full URL (legacy public URL, starts with http), it returns it directly.
  * If the input is an R2 key (e.g., "kyc-docs/uuid.jpg"), it fetches a short-lived presigned URL.
  * 
  * @param {string} source - The url or key from the database
@@ -25,20 +24,22 @@ export function useSignedKycUrl(source) {
         return;
       }
 
-      // Legacy public URLs are already full URLs
-      if (source.startsWith('http')) {
-        setUrl(source);
+      const key = source.startsWith('http') ? source.match(/\/((?:kyc-docs)\/[A-Za-z0-9_-]+\.[A-Za-z0-9]+)(?:[?#]|$)/)?.[1] : source;
+      if (!key) {
+        setUrl(null);
+        setError('This document needs to be moved to private KYC storage.');
         setLoading(false);
         return;
       }
 
       // It's a key path, fetch a signed URL
+      setUrl(null);
       setLoading(true);
       setError(null);
       
       try {
         const { data, error: fnError } = await supabase.functions.invoke('kyc-doc-url', {
-          body: { key: source },
+          body: { key },
         });
 
         if (fnError) throw fnError;

@@ -10,9 +10,14 @@ import { selectSections, selectGroups } from '../store/slices/themeSlice';
 import { showAlert } from '../lib/alert';
 import { thumbnailUrl } from '../lib/imageUtils';
 import useRequireAuth from '../hooks/useRequireAuth';
+import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
+import { productCardLayout } from './productCardLayout';
 
 const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = false, onToggleWishlist, skipEntrance = false, unavailableLabel }) => {
   const isUnavailable = Boolean(unavailableLabel);
+  const { isDesktop, isTablet } = useResponsiveLayout();
+  const roomy = isDesktop || isTablet;
+  const accent = themeColor || COLORS.brand;
   const handlePress = React.useCallback(() => {
     if (isUnavailable) return;
     if (onPress) onPress(product);
@@ -61,7 +66,7 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
     price = validPrice && currentPriceNum > 0 ? `From ₹${currentPriceNum.toLocaleString('en-IN')}` : 'Price on request';
   } else if (isWeighted) {
     const effPrice = product.min_price || currentPriceNum;
-    price = effPrice > 0 ? `From ₹${effPrice.toLocaleString('en-IN')} / ${product.unit || 'kg'}` : 'Price unavailable';
+    price = effPrice > 0 ? `From ₹${effPrice.toLocaleString('en-IN')}` : 'Price unavailable';
   } else if (hasMultipleVariants) {
     price = `From ₹${minPrice.toLocaleString('en-IN')}`;
   } else if (validPrice) {
@@ -87,14 +92,18 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
         style={{ flex: 1 }}
         accessibilityLabel={`View details for ${product.name}`}
       >
-        <CardInner style={[styles.card, !isWeb ? animatedStyle : undefined, isUnavailable && { opacity: 0.55 }]}>
+        <CardInner style={[productCardLayout.card, styles.card, !isWeb ? animatedStyle : undefined, isUnavailable && { opacity: 0.55 }]}>
           
           {/* Top Badges & Actions */}
-          {Boolean(product.is_bestseller) && (
+          {hasDiscount && discountPercent > 0 ? (
+            <View style={styles.dealRibbonBadge}>
+              <Text style={styles.dealRibbonText}>{discountPercent}% OFF</Text>
+            </View>
+          ) : Boolean(product.is_bestseller) ? (
             <View style={styles.bestsellerBadge}>
               <Text style={styles.bestsellerText}>BESTSELLER</Text>
             </View>
-          )}
+          ) : null}
           
           <TouchableOpacity 
             style={styles.favoriteBtn} 
@@ -110,7 +119,7 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
             </View>
           )}
 
-          <View style={styles.imageContainer}>
+          <View style={[productCardLayout.image, styles.imageContainer]}>
             <ImageWithFallback
               uri={imageUri}
               style={styles.image}
@@ -118,132 +127,143 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
             />
           </View>
           
-          <View style={styles.info}>
-            {product.brand ? <Text style={styles.brand}>{product.brand}</Text> : null}
-            <Text style={styles.name} numberOfLines={2}>{product.name}</Text>
-            
-            <View style={styles.priceRow}>
-              {hasDiscount && (
-                <View style={styles.discountBadge}>
-                  <Text style={styles.discountText}>↓{discountPercent}%</Text>
-                </View>
-              )}
-              {hasDiscount && <Text style={styles.originalPrice}>{originalPrice}</Text>}
-              <Text style={[styles.currentPrice, !validPrice && { fontSize: 12, color: COLORS.textMuted }]}>{price}</Text>
-            </View>
+          <View style={productCardLayout.info}>
+            <Text style={[styles.brand, productCardLayout.brand]} numberOfLines={1}>
+              {product.brand || '\u00a0'}
+            </Text>
+            <Text style={[styles.name, productCardLayout.name, roomy && productCardLayout.nameRoomy]} numberOfLines={2}>
+              {product.name}
+            </Text>
+            <Text style={[styles.unitText, productCardLayout.unit]} numberOfLines={1}>
+              {(hasVariants ? defaultVariant.label : product.unit) || (isWeighted ? product.unit || 'kg' : '\u00a0')}
+            </Text>
+            <Text
+              style={[styles.currentPrice, productCardLayout.price, roomy && productCardLayout.priceRoomy, !validPrice && styles.mutedPrice]}
+              accessibilityLabel={price}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.8}
+            >
+              {price}
+            </Text>
+            <Text style={[styles.originalPrice, productCardLayout.originalPrice]} numberOfLines={1}>
+              {originalPrice || '\u00a0'}
+            </Text>
           </View>
 
-          {/* Action / Add Button */}
-          {!isUnavailable && (
-            isService || isVehicle ? (
-              <TouchableOpacity 
-                style={[
-                  styles.serviceBtn, 
-                  themeColor ? { backgroundColor: themeColor } : { backgroundColor: COLORS.brand }
-                ]}
-                onPress={handlePress}
-                accessibilityLabel={`${isService ? 'Book service' : 'Inquire for'} ${product.name}`}
-              >
-                <Text style={styles.serviceBtnText}>{isService ? 'Book' : 'Inquire'}</Text>
-              </TouchableOpacity>
-            ) : isWeighted ? (
-              <TouchableOpacity 
-                style={[
-                  styles.addBtn, 
-                  themeColor ? { backgroundColor: themeColor } : {},
-                  !validPrice && { backgroundColor: COLORS.border }
-                ]}
-                disabled={!validPrice}
-                accessibilityLabel={`Select pack size for ${product.name}`}
-                onPress={handlePress}
-              >
-                <Plus size={16} color={COLORS.white} />
-              </TouchableOpacity>
-            ) : (
-              <TouchableOpacity 
-                style={[
-                  styles.addBtn, 
-                  themeColor ? { backgroundColor: themeColor } : {},
-                  !validPrice && { backgroundColor: COLORS.border }
-                ]}
-                disabled={!validPrice}
-                accessibilityLabel={`Add ${product.name} to cart`}
-                onPress={() => {
-                  if (!validPrice || isService || isVehicle) return;
+          <View style={productCardLayout.actionSlot}>
+            {!isUnavailable && (
+              isService || isVehicle ? (
+                <TouchableOpacity
+                  style={[
+                    styles.serviceBtn,
+                    themeColor ? { backgroundColor: themeColor } : { backgroundColor: COLORS.brand }
+                  ]}
+                  onPress={handlePress}
+                  accessibilityLabel={`${isService ? 'Book service' : 'Inquire for'} ${product.name}`}
+                >
+                  <Text style={styles.serviceBtnText}>{isService ? 'Book' : 'Inquire'}</Text>
+                </TouchableOpacity>
+              ) : isWeighted ? (
+                <TouchableOpacity
+                  style={[
+                    styles.addBtn,
+                    { borderColor: accent },
+                    !validPrice && { borderColor: COLORS.border, backgroundColor: COLORS.surfaceLight }
+                  ]}
+                  disabled={!validPrice}
+                  accessibilityLabel={`Select pack size for ${product.name}`}
+                  onPress={handlePress}
+                >
+                  <Plus size={16} color={validPrice ? accent : COLORS.textMuted} strokeWidth={2.4} />
+                  <Text style={[styles.addBtnText, { color: validPrice ? accent : COLORS.textMuted }]}>Add</Text>
+                </TouchableOpacity>
+              ) : (
+                <TouchableOpacity
+                  style={[
+                    styles.addBtn,
+                    { borderColor: accent },
+                    !validPrice && { borderColor: COLORS.border, backgroundColor: COLORS.surfaceLight }
+                  ]}
+                  disabled={!validPrice}
+                  accessibilityLabel={`Add ${product.name} to cart`}
+                  onPress={() => {
+                    if (!validPrice || isService || isVehicle) return;
 
-                  const doAdd = () => {
-                    const cartItem = {
-                      productId: product.id,
-                      productName: product.name,
-                      unitPrice: currentPriceNum,
-                      images: product.images,
-                      storeId: product.store_id || null,
-                      storeName: product.store?.name || null,
-                      sectionId: product.section_id || null,
-                      groupId: itemGroup?.id || null,
-                      groupName: itemGroup?.name || null,
-                      variantId: hasVariants ? defaultVariant.id : null,
-                      unit: hasVariants ? defaultVariant.label : product.unit,
-                      itemType,
+                    const doAdd = () => {
+                      const cartItem = {
+                        productId: product.id,
+                        productName: product.name,
+                        unitPrice: currentPriceNum,
+                        images: product.images,
+                        storeId: product.store_id || null,
+                        storeName: product.store?.name || null,
+                        sectionId: product.section_id || null,
+                        groupId: itemGroup?.id || null,
+                        groupName: itemGroup?.name || null,
+                        variantId: hasVariants ? defaultVariant.id : null,
+                        unit: hasVariants ? defaultVariant.label : product.unit,
+                        itemType,
+                      };
+                      requireAuth('Sign in to add products to your cart.', { type: 'cart', item: cartItem }, () => {
+                        dispatch(
+                          addToCartWithSync({
+                            userId: profile?.id,
+                            item: cartItem,
+                          })
+                        );
+                      });
                     };
-                    requireAuth('Sign in to add products to your cart.', { type: 'cart', item: cartItem }, () => {
-                      dispatch(
-                        addToCartWithSync({
-                          userId: profile?.id,
-                          item: cartItem,
-                        })
+
+                    if (cartItemsCount > 0 && cartGroupId && itemGroup?.id && cartGroupId !== itemGroup.id) {
+                      showAlert(
+                        'Replace Cart Items?',
+                        `Your cart already contains items from ${cartGroupName || 'another category group'}. Clear your cart to add items from ${itemGroup.name}?`,
+                        [
+                          { text: 'Cancel', style: 'cancel' },
+                          {
+                            text: 'Clear & Add',
+                            style: 'destructive',
+                            onPress: () => {
+                              dispatch(clearCartWithSync(profile?.id)).then(() => {
+                                doAdd();
+                              });
+                            },
+                          },
+                        ]
                       );
-                    });
-                  };
+                      return;
+                    }
 
-                  if (cartItemsCount > 0 && cartGroupId && itemGroup?.id && cartGroupId !== itemGroup.id) {
-                    showAlert(
-                      'Replace Cart Items?',
-                      `Your cart already contains items from ${cartGroupName || 'another category group'}. Clear your cart to add items from ${itemGroup.name}?`,
-                      [
-                        { text: 'Cancel', style: 'cancel' },
-                        {
-                          text: 'Clear & Add',
-                          style: 'destructive',
-                          onPress: () => {
-                            dispatch(clearCartWithSync(profile?.id)).then(() => {
-                              doAdd();
-                            });
+                    if (cartItemsCount > 0 && (cartStoreId || null) !== (product.store_id || null)) {
+                      showAlert(
+                        'Replace Cart Items?',
+                        `Your cart already contains items from ${cartStoreName || 'another store'}. Clear your cart to add items from this store?`,
+                        [
+                          { text: 'Cancel', style: 'cancel' },
+                          {
+                            text: 'Clear & Add',
+                            style: 'destructive',
+                            onPress: () => {
+                              dispatch(clearCartWithSync(profile?.id)).then(() => {
+                                doAdd();
+                              });
+                            },
                           },
-                        },
-                      ]
-                    );
-                    return;
-                  }
+                        ]
+                      );
+                      return;
+                    }
 
-                  if (cartItemsCount > 0 && (cartStoreId || null) !== (product.store_id || null)) {
-                    showAlert(
-                      'Replace Cart Items?',
-                      `Your cart already contains items from ${cartStoreName || 'another store'}. Clear your cart to add items from this store?`,
-                      [
-                        { text: 'Cancel', style: 'cancel' },
-                        {
-                          text: 'Clear & Add',
-                          style: 'destructive',
-                          onPress: () => {
-                            dispatch(clearCartWithSync(profile?.id)).then(() => {
-                              doAdd();
-                            });
-                          },
-                        },
-                      ]
-                    );
-                    return;
-                  }
-
-                  doAdd();
-                }}
-              >
-                <Plus size={16} color={COLORS.white} />
-              </TouchableOpacity>
-            )
-          )}
-
+                    doAdd();
+                  }}
+                >
+                  <Plus size={16} color={validPrice ? accent : COLORS.textMuted} strokeWidth={2.4} />
+                  <Text style={[styles.addBtnText, { color: validPrice ? accent : COLORS.textMuted }]}>Add</Text>
+                </TouchableOpacity>
+              )
+            )}
+          </View>
         </CardInner>
       </Pressable>
     </CardWrapper>
@@ -257,12 +277,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   card: {
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.lg,
-    overflow: 'hidden',
     flex: 1,
-    borderWidth: 1,
-    borderColor: COLORS.borderLight,
     elevation: 2,
     ...Platform.select({
       web: {
@@ -275,6 +290,26 @@ const styles = StyleSheet.create({
         shadowRadius: 4,
       }
     }),
+  },
+  dealRibbonBadge: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    backgroundColor: '#E03E2D',
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderBottomRightRadius: 10,
+    zIndex: 10,
+  },
+  dealRibbonText: {
+    fontFamily: 'PlusJakartaSans_700Bold',
+    fontSize: 9,
+    color: COLORS.white,
+    letterSpacing: 0.2,
+  },
+  unitText: {
+    ...FONTS.medium,
+    color: COLORS.textMuted,
   },
   bestsellerBadge: {
     position: 'absolute',
@@ -317,8 +352,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   imageContainer: {
-    width: '100%',
-    aspectRatio: 1,
     backgroundColor: COLORS.white,
     justifyContent: 'center',
     alignItems: 'center',
@@ -330,131 +363,35 @@ const styles = StyleSheet.create({
     height: '100%',
     resizeMode: 'contain',
   },
-  info: {
-    padding: SPACING.sm,
-    flex: 1,
-  },
-  brand: {
-    ...FONTS.bold,
-    fontSize: 9,
-    color: COLORS.textMuted,
-    marginBottom: 4,
-  },
-  name: {
-    ...FONTS.medium,
-    fontSize: 12,
-    lineHeight: 16,
-    minHeight: 32,
-    color: COLORS.textPrimary,
-    marginBottom: SPACING.sm,
-  },
-  priceRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginBottom: 6,
-  },
-  discountBadge: {
-    backgroundColor: COLORS.brandLight + '20',
-    paddingHorizontal: 4,
-    paddingVertical: 2,
-    borderRadius: 4,
-  },
-  discountText: {
-    ...FONTS.bold,
-    fontSize: 9,
-    color: COLORS.brand,
-  },
-  originalPrice: {
-    ...FONTS.medium,
-    fontSize: 10,
-    color: COLORS.textMuted,
-    textDecorationLine: 'line-through',
-  },
-  currentPrice: {
-    ...FONTS.bold,
-    fontSize: 14,
-    color: COLORS.textPrimary,
-    marginLeft: 'auto',
-  },
-  tagsRow: {
-    flexDirection: 'row',
-    marginBottom: 6,
-  },
-  dealBadge: {
-    backgroundColor: COLORS.danger + '10',
-    paddingHorizontal: 4,
-    paddingVertical: 2,
-    borderRadius: 4,
-  },
-  dealText: {
-    ...FONTS.bold,
-    fontSize: 9,
-    color: COLORS.danger,
-  },
-  ratingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-    marginBottom: 6,
-  },
-  reviewCount: {
-    ...FONTS.medium,
-    fontSize: 9,
-    color: COLORS.textSecondary,
-    marginLeft: 2,
-  },
-  deliveryRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginTop: 'auto',
-    paddingTop: 6,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.borderLight,
-  },
-  deliveryText: {
-    ...FONTS.medium,
-    fontSize: 9,
-    color: COLORS.textSecondary,
-  },
+  brand: { ...FONTS.bold, color: COLORS.textMuted },
+  name: { ...FONTS.medium, color: COLORS.textPrimary },
+  currentPrice: { ...FONTS.bold, color: COLORS.textPrimary },
+  mutedPrice: { fontSize: 12, color: COLORS.textMuted },
+  originalPrice: { ...FONTS.medium, color: COLORS.textMuted, textDecorationLine: 'line-through' },
   addBtn: {
-    position: 'absolute',
-    bottom: SPACING.sm,
-    right: SPACING.sm,
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: COLORS.brand,
+    flexDirection: 'row',
+    gap: 6,
+    flex: 1,
+    paddingVertical: SPACING.sm,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    backgroundColor: COLORS.white,
     justifyContent: 'center',
     alignItems: 'center',
-    elevation: 2,
-    ...Platform.select({
-      web: {
-        boxShadow: '0px 2px 2px rgba(0, 0, 0, 0.1)',
-      },
-      default: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.1,
-        shadowRadius: 2,
-      }
-    }),
+    ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
   },
+  addBtnText: { fontFamily: 'PlusJakartaSans_700Bold', fontSize: 14, lineHeight: 18 },
   serviceBtn: {
-    position: 'absolute',
-    bottom: SPACING.sm,
-    right: SPACING.sm,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: RADIUS.full,
+    flex: 1,
+    paddingVertical: SPACING.sm,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    elevation: 2,
+    ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
   },
   serviceBtnText: {
     ...FONTS.bold,
-    fontSize: 10,
+    fontSize: 14,
     color: COLORS.white,
   },
 });

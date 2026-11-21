@@ -3,7 +3,9 @@
 -- Add location_updated_at to available_delivery_partners()
 -- ============================================================
 
-CREATE OR REPLACE FUNCTION public.available_delivery_partners()
+DROP FUNCTION IF EXISTS public.available_delivery_partners();
+
+CREATE FUNCTION public.available_delivery_partners()
 RETURNS TABLE (
   id UUID,
   name TEXT,

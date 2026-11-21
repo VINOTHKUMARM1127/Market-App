@@ -37,9 +37,9 @@ Deno.serve(async (req) => {
     });
   }
 
-  const { order_id, reason } = body;
-  if (!order_id) {
-    return new Response(JSON.stringify({ error: "order_id is required" }), {
+  const { order_id, payment_id } = body;
+  if (!order_id || !payment_id) {
+    return new Response(JSON.stringify({ error: "order_id and payment_id are required" }), {
       status: 400,
       headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
     });
@@ -65,7 +65,8 @@ Deno.serve(async (req) => {
 
   const { data: payment } = await adminClient
     .from("payments")
-    .select("gateway_ref, amount")
+    .select("id, gateway_ref, amount")
+    .eq("id", payment_id)
     .eq("order_id", order_id)
     .eq("method", "razorpay")
     .eq("status", "captured")
@@ -79,27 +80,48 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const rzpResponse = await fetch(`https://api.razorpay.com/v1/payments/${payment.gateway_ref}/refund`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: "Basic " + btoa(`${RAZORPAY_KEY_ID}:${RAZORPAY_KEY_SECRET}`),
-      },
-      body: JSON.stringify({ amount: Math.round(Number(payment.amount) * 100), receipt: order_id }),
-    });
+    const refundUrl = `https://api.razorpay.com/v1/payments/${payment.gateway_ref}/refund`;
+    const headers = {
+      "Content-Type": "application/json",
+      "X-Refund-Idempotency": payment.id,
+      Authorization: "Basic " + btoa(`${RAZORPAY_KEY_ID}:${RAZORPAY_KEY_SECRET}`),
+    };
+    const amount = Math.round(Number(payment.amount) * 100);
 
-    if (!rzpResponse.ok) {
-      const errorText = await rzpResponse.text();
-      console.error("Razorpay refund failed:", errorText);
-      return new Response(JSON.stringify({ error: "Failed to process Razorpay refund" }), {
-        status: 502,
+    const existing = await fetch(`${refundUrl}s?count=100`, { headers });
+    if (!existing.ok) return new Response("Could not check previous refunds", { status: 502, headers: CORS_HEADERS });
+    const { items = [] } = await existing.json();
+    let refund = items.find((item: { amount: number; receipt: string; status: string }) =>
+      item.amount === amount && item.receipt === order_id && item.status !== "failed"
+    );
+
+    if (!refund) {
+      const response = await fetch(refundUrl, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ amount, receipt: order_id }),
+      });
+      if (!response.ok) {
+        console.error("Razorpay refund request failed:", response.status);
+        return new Response(JSON.stringify({ error: "Failed to process Razorpay refund" }), {
+          status: 502, headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+        });
+      }
+      refund = await response.json();
+    }
+
+    if (!refund.id || !["processed", "pending"].includes(refund.status)) {
+      return new Response("Razorpay did not accept the refund", { status: 502, headers: CORS_HEADERS });
+    }
+    if (refund.status === "pending") {
+      return new Response(JSON.stringify({ success: true, pending: true }), {
         headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
       });
     }
-
-    const { error: refundErr } = await adminClient.rpc("admin_mark_refunded", {
-      p_order_id: order_id,
-      p_note: reason || "Processed via Razorpay",
+    const { error: refundErr } = await adminClient.rpc("record_razorpay_refund", {
+      p_payment_id: payment.id,
+      p_gateway_refund_id: refund.id,
+      p_actor: user.id,
     });
 
     if (refundErr) {

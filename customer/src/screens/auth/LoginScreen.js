@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
-  KeyboardAvoidingView, Platform, ActivityIndicator, ScrollView,
+  KeyboardAvoidingView, Platform, ActivityIndicator, ScrollView, Image,
 } from 'react-native';
 import { showAlert } from '../../lib/alert';
 import supabase from '../../lib/supabase';
@@ -11,6 +11,7 @@ import { ShoppingCart, X } from 'lucide-react-native';
 
 WebBrowser.maybeCompleteAuthSession();
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
+import AuthLayout from '../../components/AuthLayout';
 
 export default function LoginScreen({ navigation }) {
   const [email, setEmail] = useState('');
@@ -115,6 +116,7 @@ export default function LoginScreen({ navigation }) {
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
+      <AuthLayout>
       <TouchableOpacity
         style={styles.closeBtn}
         onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate('Main'))}
@@ -126,7 +128,7 @@ export default function LoginScreen({ navigation }) {
 
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <View style={styles.header}>
-          <ShoppingCart size={56} color={COLORS.brand} style={styles.logo} />
+          <Image source={require('../../../assets/icon.png')} style={styles.logoImg} />
           <Text style={styles.title}>Welcome to Door2Life</Text>
           <Text style={styles.subtitle}>Sign in to continue</Text>
         </View>
@@ -174,6 +176,7 @@ export default function LoginScreen({ navigation }) {
           </TouchableOpacity>
         </View>
       </ScrollView>
+      </AuthLayout>
     </KeyboardAvoidingView>
   );
 }
@@ -205,6 +208,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 40,
   },
+  logoImg: { width: 64, height: 64, borderRadius: 18, marginBottom: 16 },
   logo: {
     fontSize: 50,
     marginBottom: 16,
@@ -227,10 +231,10 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   input: {
-    backgroundColor: COLORS.surfaceLight,
-    borderRadius: RADIUS.md,
+    backgroundColor: '#fff',
+    borderRadius: 16,
     paddingHorizontal: SPACING.lg,
-    paddingVertical: 14,
+    paddingVertical: 16,
     color: COLORS.textPrimary,
     fontSize: 15,
     borderWidth: 1,
@@ -238,8 +242,8 @@ const styles = StyleSheet.create({
   },
   button: {
     backgroundColor: COLORS.brand,
-    borderRadius: RADIUS.md,
-    paddingVertical: 14,
+    borderRadius: 16,
+    paddingVertical: 16,
     alignItems: 'center',
     marginTop: SPACING.sm,
   },

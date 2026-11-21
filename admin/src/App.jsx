@@ -28,9 +28,12 @@ const Banners = lazy(() => import('./pages/marketing/Banners'));
 const Reviews = lazy(() => import('./pages/marketing/Reviews'));
 
 // Catalog
-const Categories = lazy(() => import('./pages/catalog/Categories'));
+const CatalogStructure = lazy(() => import('./pages/catalog/CatalogStructure'));
 const Products = lazy(() => import('./pages/catalog/Products'));
 const ProviderProductRequests = lazy(() => import('./pages/catalog/ProviderProductRequests'));
+const ServiceCategories = lazy(() => import('./pages/catalog/ServiceCategories'));
+const CatalogPreview = lazy(() => import('./pages/catalog/CatalogPreview'));
+const ImportExport = lazy(() => import('./pages/catalog/ImportExport'));
 const CommissionList = lazy(() => import('./pages/finance/CommissionList'));
 const CommissionDetail = lazy(() => import('./pages/finance/CommissionDetail'));
 const Settlements = lazy(() => import('./pages/finance/Settlements'));
@@ -109,8 +112,11 @@ function AppRoutes() {
         <Route path="delivery/:id" element={<ProtectedRoute requiredRole="super_admin"><Suspense fallback={<PageLoading />}><DeliveryPartnerDetail /></Suspense></ProtectedRoute>} />
 
         {/* Catalog */}
-        <Route path="catalog/categories" element={<ProtectedRoute requiredRole="super_admin"><Suspense fallback={<PageLoading />}><Categories /></Suspense></ProtectedRoute>} />
+        <Route path="catalog/categories" element={<ProtectedRoute requiredRole="super_admin"><Suspense fallback={<PageLoading />}><CatalogStructure /></Suspense></ProtectedRoute>} />
+        <Route path="catalog/services" element={<ProtectedRoute requiredRole="super_admin"><Suspense fallback={<PageLoading />}><ServiceCategories /></Suspense></ProtectedRoute>} />
         <Route path="catalog/products" element={<ProtectedRoute requiredRole="super_admin"><Suspense fallback={<PageLoading />}><Products /></Suspense></ProtectedRoute>} />
+        <Route path="catalog/preview" element={<ProtectedRoute requiredRole="super_admin"><Suspense fallback={<PageLoading />}><CatalogPreview /></Suspense></ProtectedRoute>} />
+        <Route path="catalog/import-export" element={<ProtectedRoute requiredRole="super_admin"><Suspense fallback={<PageLoading />}><ImportExport /></Suspense></ProtectedRoute>} />
         <Route path="catalog/provider-requests" element={<ProtectedRoute requiredRole="super_admin"><Suspense fallback={<PageLoading />}><ProviderProductRequests /></Suspense></ProtectedRoute>} />
 
         {/* Marketing */}
@@ -140,7 +146,7 @@ function AppRoutes() {
         <Route path="settings/admin-store-location" element={<ProtectedRoute requiredRole="super_admin"><Suspense fallback={<PageLoading />}><AdminStoreRedirect /></Suspense></ProtectedRoute>} />
         <Route path="settings/warehouse" element={<ProtectedRoute requiredRole="super_admin"><Suspense fallback={<PageLoading />}><WarehouseSettings /></Suspense></ProtectedRoute>} />
         <Route path="settings/form-fields" element={<ProtectedRoute requiredRole="super_admin"><Suspense fallback={<PageLoading />}><FormFieldConfig /></Suspense></ProtectedRoute>} />
-        <Route path="settings/themes" element={<ProtectedRoute requiredRole="super_admin"><Suspense fallback={<PageLoading />}><ThemeSettings /></Suspense></ProtectedRoute>} />
+        <Route path="settings/themes" element={<Navigate to="/catalog/categories" replace />} />
 
         {/* Reports */}
         <Route path="reports/revenue" element={<ProtectedRoute requiredRole="super_admin"><Suspense fallback={<PageLoading />}><RevenueReport /></Suspense></ProtectedRoute>} />

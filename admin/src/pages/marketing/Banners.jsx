@@ -10,6 +10,7 @@ export default function Banners() {
   const toast = useToast();
   const [banners, setBanners] = useState([]);
   const [sections, setSections] = useState([]);
+  const [sectionGroups, setSectionGroups] = useState([]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingBanner, setEditingBanner] = useState(null);
@@ -20,6 +21,10 @@ export default function Banners() {
   const [sectionId, setSectionId] = useState('');
   const [linkType, setLinkType] = useState('none');
   const [linkTarget, setLinkTarget] = useState('');
+  const [targetLabel, setTargetLabel] = useState('');
+  const [targetSearchQuery, setTargetSearchQuery] = useState('');
+  const [targetResults, setTargetResults] = useState([]);
+  const [searchingTargets, setSearchingTargets] = useState(false);
   const [sortOrder, setSortOrder] = useState('0');
   const [isActive, setIsActive] = useState(true);
   const [imageFile, setImageFile] = useState(null);
@@ -31,17 +36,56 @@ export default function Banners() {
 
   async function fetchData() {
     setLoading(true);
-    const [bannersRes, sectionsRes] = await Promise.all([
-      supabase.from('banners').select('*, section:sections(name)').order('sort_order'),
-      supabase.from('sections').select('id, name').order('name')
+    const [bannersRes, groupsRes] = await Promise.all([
+      supabase.from('banners').select('*, section:sections(id, name, theme_color)').order('sort_order'),
+      supabase.from('section_groups').select('id, name, sections(id, name, theme_color, sort_order)').order('sort_order')
     ]);
     if (bannersRes.error) toast.error(bannersRes.error.message);
     else setBanners(bannersRes.data || []);
     
-    if (sectionsRes.error) toast.error(sectionsRes.error.message);
-    else setSections(sectionsRes.data || []);
+    if (groupsRes.error) {
+      toast.error(groupsRes.error.message);
+    } else {
+      setSectionGroups(groupsRes.data || []);
+      const allSecs = (groupsRes.data || []).flatMap(g => g.sections || []);
+      setSections(allSecs);
+    }
     setLoading(false);
   }
+
+  // Live target search for categories, products, stores
+  useEffect(() => {
+    if (!['product', 'category', 'store'].includes(linkType)) {
+      setTargetResults([]);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      setSearchingTargets(true);
+      try {
+        if (linkType === 'category') {
+          let q = supabase.from('categories').select('id, name, section:sections(name)').eq('is_active', true).limit(8);
+          if (targetSearchQuery.trim()) q = q.ilike('name', `%${targetSearchQuery.trim()}%`);
+          const { data } = await q;
+          setTargetResults((data || []).map(c => ({ id: c.id, label: `${c.name} (${c.section?.name || 'Category'})` })));
+        } else if (linkType === 'product') {
+          let q = supabase.from('products').select('id, name, default_price, category:categories(name)').eq('is_active', true).limit(8);
+          if (targetSearchQuery.trim()) q = q.ilike('name', `%${targetSearchQuery.trim()}%`);
+          const { data } = await q;
+          setTargetResults((data || []).map(p => ({ id: p.id, label: `${p.name} (₹${p.default_price || 0} · ${p.category?.name || ''})` })));
+        } else if (linkType === 'store') {
+          let q = supabase.from('stores').select('id, name, section:sections(name)').eq('status', 'approved').limit(8);
+          if (targetSearchQuery.trim()) q = q.ilike('name', `%${targetSearchQuery.trim()}%`);
+          const { data } = await q;
+          setTargetResults((data || []).map(s => ({ id: s.id, label: `${s.name} (${s.section?.name || 'Store'})` })));
+        }
+      } catch (err) {
+        console.error('Target search failed:', err);
+      } finally {
+        setSearchingTargets(false);
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [linkType, targetSearchQuery]);
 
   function openModal(banner = null) {
     if (banner) {
@@ -51,6 +95,7 @@ export default function Banners() {
       setSectionId(banner.section_id || '');
       setLinkType(banner.link_type || 'none');
       setLinkTarget(banner.link_target || '');
+      setTargetLabel(banner.link_target ? `Selected ID: ${banner.link_target.substring(0, 8)}...` : '');
       setSortOrder(banner.sort_order.toString());
       setIsActive(banner.is_active);
     } else {
@@ -60,9 +105,12 @@ export default function Banners() {
       setSectionId('');
       setLinkType('none');
       setLinkTarget('');
+      setTargetLabel('');
       setSortOrder('0');
       setIsActive(true);
     }
+    setTargetSearchQuery('');
+    setTargetResults([]);
     setImageFile(null);
     setIsModalOpen(true);
   }
@@ -251,7 +299,13 @@ export default function Banners() {
                   <label className="block text-sm font-medium text-slate-700 mb-1">Section Assignment</label>
                   <select value={sectionId} onChange={e => setSectionId(e.target.value)} className="input">
                     <option value="">All Sections (Global)</option>
-                    {sections.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                    {sectionGroups.map(g => (
+                      <optgroup key={g.id} label={g.name}>
+                        {(g.sections || []).map(s => (
+                          <option key={s.id} value={s.id}>{s.name}</option>
+                        ))}
+                      </optgroup>
+                    ))}
                   </select>
                 </div>
                 <div>
@@ -260,24 +314,102 @@ export default function Banners() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-1">Link Type</label>
-                  <select value={linkType} onChange={e => setLinkType(e.target.value)} className="input">
-                    <option value="none">None</option>
-                    <option value="product">Product</option>
-                    <option value="category">Category</option>
-                    <option value="store">Store</option>
-                    <option value="external">External URL</option>
-                  </select>
-                </div>
-                {linkType !== 'none' && (
-                  <div>
-                    <label className="block text-sm font-medium text-slate-700 mb-1">Target ID / URL</label>
-                    <input type="text" value={linkTarget} onChange={e => setLinkTarget(e.target.value)} className="input" placeholder="UUID or https://..." required />
-                  </div>
-                )}
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Link Type</label>
+                <select
+                  value={linkType}
+                  onChange={e => {
+                    setLinkType(e.target.value);
+                    setLinkTarget('');
+                    setTargetLabel('');
+                    setTargetSearchQuery('');
+                  }}
+                  className="input"
+                >
+                  <option value="none">None (Display Only)</option>
+                  <option value="category">Category</option>
+                  <option value="product">Product</option>
+                  <option value="store">Store</option>
+                  <option value="external">External URL</option>
+                </select>
               </div>
+
+              {linkType === 'external' && (
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">External URL *</label>
+                  <input
+                    type="url"
+                    value={linkTarget}
+                    onChange={e => setLinkTarget(e.target.value)}
+                    className="input"
+                    placeholder="https://example.com"
+                    required
+                  />
+                </div>
+              )}
+
+              {['category', 'product', 'store'].includes(linkType) && (
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">
+                    Select Target {linkType.charAt(0).toUpperCase() + linkType.slice(1)} *
+                  </label>
+                  {linkTarget ? (
+                    <div className="flex items-center justify-between p-3 bg-brand-50 border border-brand-200 rounded-xl">
+                      <div>
+                        <p className="text-xs font-semibold text-brand-900">{targetLabel || 'Selected Target'}</p>
+                        <p className="text-[10px] font-mono text-brand-700">{linkTarget}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLinkTarget('');
+                          setTargetLabel('');
+                          setTargetSearchQuery('');
+                        }}
+                        className="btn-ghost btn-sm text-brand-700 hover:text-danger-600 text-xs"
+                      >
+                        Change
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <input
+                        type="text"
+                        value={targetSearchQuery}
+                        onChange={e => setTargetSearchQuery(e.target.value)}
+                        className="input"
+                        placeholder={`Search ${linkType} by name...`}
+                      />
+                      <div className="border border-slate-200 rounded-xl max-h-44 overflow-y-auto divide-y divide-slate-100 bg-white shadow-sm">
+                        {searchingTargets ? (
+                          <p className="p-3 text-xs text-slate-400 text-center">Searching...</p>
+                        ) : targetResults.length === 0 ? (
+                          <p className="p-3 text-xs text-slate-400 text-center">
+                            {targetSearchQuery ? 'No matches found' : `Type to search active ${linkType}s`}
+                          </p>
+                        ) : (
+                          targetResults.map(item => (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => {
+                                setLinkTarget(item.id);
+                                setTargetLabel(item.label);
+                              }}
+                              className="w-full text-left p-2.5 hover:bg-slate-50 transition-colors flex items-center justify-between text-xs"
+                            >
+                              <span className="font-medium text-slate-700">{item.label}</span>
+                              <span className="text-[10px] text-brand-600 font-semibold bg-brand-50 px-2 py-0.5 rounded">Select</span>
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  {/* Hidden field to enforce required validation */}
+                  <input type="text" className="sr-only" required value={linkTarget} onChange={() => {}} />
+                </div>
+              )}
 
               <div className="flex items-center gap-2 pt-2">
                 <input type="checkbox" id="isActive" checked={isActive} onChange={e => setIsActive(e.target.checked)} className="w-4 h-4 text-brand-600 rounded border-slate-300 focus:ring-brand-500" />

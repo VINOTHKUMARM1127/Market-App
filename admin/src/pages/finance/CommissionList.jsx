@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import supabase from '../../lib/supabase';
 import { StatusBadge } from '../../components/shared/StatusBadge';
-import { SkeletonTable, EmptyState } from '../../components/ui/States';
+import { SkeletonTable, EmptyState, ErrorState } from '../../components/ui/States';
 import Modal from '../../components/ui/Modal';
 import { useToast } from '../../components/ui/Toast';
 import { DollarSign, Eye, Plus, Loader2 } from 'lucide-react';
@@ -16,6 +16,9 @@ export default function CommissionList() {
 
   const [showModal, setShowModal] = useState(false);
   const [allStores, setAllStores] = useState([]);
+  const [storesLoading, setStoresLoading] = useState(false);
+  const [storesError, setStoresError] = useState(null);
+  const [loadError, setLoadError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [form, setForm] = useState({
     store_id: '',
@@ -28,10 +31,12 @@ export default function CommissionList() {
 
   async function fetch() {
     setLoading(true);
+    setLoadError(null);
     let query = supabase.from('commission_agreements').select('*, store:stores(name, fulfillment_mode, section:sections(name))').order('created_at', { ascending: false });
     if (statusFilter) query = query.eq('status', statusFilter);
-    const { data } = await query;
-    setStores(data || []);
+    const { data, error } = await query;
+    if (error) setLoadError(error.message || 'Could not load commission agreements.');
+    else setStores(data || []);
     setLoading(false);
   }
 
@@ -43,9 +48,17 @@ export default function CommissionList() {
       effective_from: format(new Date(), 'yyyy-MM-dd')
     });
     setShowModal(true);
-    // Fetch all active stores for the dropdown
-    const { data } = await supabase.from('stores').select('id, name').eq('status', 'active').order('name');
-    setAllStores(data || []);
+    await loadApprovedStores();
+  }
+
+  async function loadApprovedStores() {
+    setStoresError(null);
+    setStoresLoading(true);
+    setAllStores([]);
+    const { data, error } = await supabase.from('stores').select('id, name').eq('status', 'approved').order('name');
+    if (error) setStoresError(error.message || 'Could not load approved stores.');
+    else setAllStores(data || []);
+    setStoresLoading(false);
   }
 
   async function handleCreateAgreement() {
@@ -90,7 +103,7 @@ export default function CommissionList() {
         </select>
       </div>
       <div className="glass-card overflow-hidden">
-        {loading ? <SkeletonTable columns={8} rows={5} /> : stores.length === 0 ? <EmptyState icon={DollarSign} title="No commission agreements" /> : (
+        {loading ? <SkeletonTable columns={8} rows={5} /> : loadError ? <ErrorState message={loadError} onRetry={fetch} /> : stores.length === 0 ? <EmptyState icon={DollarSign} title="No commission agreements" /> : (
           <table className="data-table">
             <thead><tr><th>Store</th><th>Section</th><th>Mode</th><th>Rate</th><th>Structure</th><th>Status</th><th></th></tr></thead>
             <tbody>
@@ -119,11 +132,16 @@ export default function CommissionList() {
               value={form.store_id}
               onChange={(e) => setForm({ ...form, store_id: e.target.value })}
             >
-              <option value="">Select a store...</option>
+              <option value="">{storesLoading ? 'Loading stores…' : 'Select a store...'}</option>
               {allStores.map(s => (
                 <option key={s.id} value={s.id}>{s.name}</option>
               ))}
             </select>
+            {storesError && <p role="alert" className="text-sm text-red-700">
+              {storesError} <button type="button" className="btn-ghost btn-sm" onClick={loadApprovedStores}>Retry</button>
+            </p>}
+            {!storesLoading && !storesError && allStores.length === 0 && <p className="text-sm text-slate-500">No approved stores.</p>}
+
           </div>
           
           <div className="grid grid-cols-2 gap-4">
@@ -165,7 +183,7 @@ export default function CommissionList() {
             <button onClick={() => setShowModal(false)} className="btn-secondary" disabled={submitting}>
               Cancel
             </button>
-            <button onClick={handleCreateAgreement} className="btn-primary" disabled={submitting}>
+            <button onClick={handleCreateAgreement} className="btn-primary" disabled={submitting || storesLoading || !allStores.length}>
               {submitting ? <Loader2 size={16} className="animate-spin" /> : 'Create Agreement'}
             </button>
           </div>

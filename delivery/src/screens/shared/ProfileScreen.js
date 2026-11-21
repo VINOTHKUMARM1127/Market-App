@@ -1,61 +1,50 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Switch, Alert, ActivityIndicator } from 'react-native';
-import { useSelector, useDispatch } from 'react-redux';
+import { useSelector } from 'react-redux';
 import supabase from '../../lib/supabase';
-import { clearAuth } from '../../store/slices/authSlice';
-import { clearDeliveryState } from '../../store/slices/deliverySlice';
 import { ChevronRight } from '../../constants/icons';
 import AnimatedPressable from '../../components/AnimatedPressable';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 // Removed expo-notifications as it causes crashes in Expo Go >= SDK 53
 
 export default function ProfileScreen({ navigation }) {
-  const dispatch = useDispatch();
-  const { profile, store, deliveryPartner } = useSelector((state) => state.auth);
+  const { profile } = useSelector((state) => state.auth);
   
   const [pushEnabled, setPushEnabled] = useState(false);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     checkPushStatus();
-  }, []);
+  }, [profile?.id]);
 
   async function checkPushStatus() {
     if (!profile?.id) return;
     try {
-      const { data } = await supabase
-        .from('push_tokens')
-        .select('token')
-        .eq('user_id', profile.id)
-        .limit(1);
-      
-      setPushEnabled(data && data.length > 0);
-    } catch (err) {
-      console.warn('Error checking push status:', err);
+      const { loadPushSubscription } = await import('../../lib/pushNotifications');
+      setPushEnabled(Boolean(await loadPushSubscription(profile.id)));
+    } catch {
+      setPushEnabled(false);
     }
   }
 
   async function togglePush() {
+    if (!profile?.id || loading) return;
     setLoading(true);
     try {
-      if (!pushEnabled) {
-        Alert.alert('Notice', 'Push notifications require a custom development build. This feature is simulated in Expo Go.');
-        
-        await supabase.from('push_tokens').upsert({
-          user_id: profile.id,
-          token: 'simulated_token_for_expo_go',
-          platform: 'expo'
-        });
-        setPushEnabled(true);
-      } else {
-        await supabase
-          .from('push_tokens')
-          .delete()
-          .eq('user_id', profile.id);
+      const { registerForPushNotificationsAsync, disablePushSubscription } = await import('../../lib/pushNotifications');
+      if (pushEnabled) {
+        await disablePushSubscription(profile.id);
         setPushEnabled(false);
+      } else {
+        const token = await registerForPushNotificationsAsync(profile.id);
+        if (!token) {
+          Alert.alert('Notifications Unavailable', 'Enable notification permission on a supported device build.');
+          return;
+        }
+        setPushEnabled(true);
       }
     } catch (err) {
-      Alert.alert('Error', err.message);
+      Alert.alert('Notification Settings Could Not Save', err.message);
     } finally {
       setLoading(false);
     }
@@ -71,9 +60,8 @@ export default function ProfileScreen({ navigation }) {
           text: 'Sign Out', 
           style: 'destructive',
           onPress: async () => {
-            await supabase.auth.signOut();
-            dispatch(clearAuth());
-            dispatch(clearDeliveryState());
+            const { error } = await supabase.auth.signOut();
+            if (error) Alert.alert('Could not sign out', error.message);
           }
         }
       ]
@@ -102,16 +90,6 @@ export default function ProfileScreen({ navigation }) {
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Account Settings</Text>
         
-        {profile.role === 'store_owner' && store && (
-          <TouchableOpacity 
-            style={styles.menuItem}
-            onPress={() => navigation.navigate('BusinessProfile')}
-            activeOpacity={0.7}
-          >
-            <Text style={styles.menuText}>Business Profile</Text>
-            <ChevronRight color={COLORS.textSecondary} size={20} />
-          </TouchableOpacity>
-        )}
 
         <View style={styles.menuItem}>
           <Text style={styles.menuText}>Push Notifications</Text>

@@ -6,6 +6,7 @@ import {
 import { showAlert } from '../../lib/alert';
 import supabase from '../../lib/supabase';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
+import AuthLayout from '../../components/AuthLayout';
 
 export default function OtpScreen({ route, navigation }) {
   const { email } = route.params;
@@ -97,6 +98,7 @@ export default function OtpScreen({ route, navigation }) {
 
   return (
     <View style={styles.container}>
+      <AuthLayout>
       <View style={styles.header}>
         <Text style={styles.title}>Verify Email</Text>
         <Text style={styles.subtitle}>Enter the 6-digit code sent to</Text>
@@ -136,6 +138,7 @@ export default function OtpScreen({ route, navigation }) {
       <TouchableOpacity onPress={handleResend} style={styles.resend}>
         <Text style={styles.resendText}>Didn't receive the code? <Text style={styles.resendLink}>Resend</Text></Text>
       </TouchableOpacity>
+      </AuthLayout>
     </View>
   );
 }

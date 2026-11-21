@@ -18,12 +18,13 @@ export async function validateCartItems(items, storeId) {
   if (storeId) {
     // Batch: single query for all items in this store
     const productIds = items.map(i => i.productId);
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('store_products')
       .select('product_id, is_available, price, products!inner(is_active)')
       .eq('store_id', storeId)
       .in('product_id', productIds)
       .eq('products.is_active', true);
+    if (error) throw error;
 
     const availableMap = new Map((data || []).map(d => [d.product_id, d]));
     for (const item of items) {
@@ -36,13 +37,14 @@ export async function validateCartItems(items, storeId) {
   } else {
     // Batch: fetch all variants for all product IDs in one query
     const productIds = items.map(i => i.productId);
-    const { data: allVariants } = await supabase
+    const { data: allVariants, error } = await supabase
       .from('product_variants')
       .select('id, product_id, is_active, price, is_default, products!inner(is_active)')
       .in('product_id', productIds)
       .eq('is_active', true)
       .eq('products.is_active', true)
       .not('price', 'is', null);
+    if (error) throw error;
 
     const variantsByProduct = new Map();
     for (const v of (allVariants || [])) {

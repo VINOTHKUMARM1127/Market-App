@@ -81,8 +81,9 @@ Deno.serve(async (req) => {
 
   const { data: order, error: orderErr } = await userClient
     .from("orders")
-    .select("id")
+    .select("id, total, delivery_charge, platform_fee")
     .eq("id", order_id)
+    .eq("customer_id", user.id)
     .single();
   if (orderErr || !order) {
     return new Response(JSON.stringify({ error: "Order not found or not yours" }), {
@@ -121,7 +122,8 @@ Deno.serve(async (req) => {
     }
 
     const rzpPayment = await rzpResponse.json();
-    if (rzpPayment.status !== "captured") {
+    if (rzpPayment.status !== "captured" || rzpPayment.order_id !== razorpay_order_id ||
+      rzpPayment.currency !== "INR" || rzpPayment.amount !== Math.round(100 * (Number(order.total) + Number(order.delivery_charge) + Number(order.platform_fee)))) {
        console.warn(`Payment ${razorpay_payment_id} is not captured, status: ${rzpPayment.status}`);
        return new Response(JSON.stringify({ error: "Payment is not captured" }), {
           status: 400,
@@ -151,8 +153,18 @@ Deno.serve(async (req) => {
     });
   }
 
+  const { data: recordedOrder, error: recordedOrderError } = await adminClient.from("orders")
+    .select("status").eq("id", order_id).single();
+  if (recordedOrderError || !recordedOrder) {
+    return new Response(JSON.stringify({ success: false, status: "checking" }), {
+      headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+    });
+  }
+  const confirmed = ["confirmed", "processing", "ready", "out_for_delivery", "delivered"].includes(recordedOrder.status);
+  const status = recordedOrder.status === "cancelled" ? "refund_review" : recordedOrder.status;
+
   return new Response(
-    JSON.stringify({ success: true }),
+    JSON.stringify({ success: confirmed, status }),
     { headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
   );
 });

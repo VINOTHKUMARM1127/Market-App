@@ -6,6 +6,7 @@
 
 BEGIN;
 
+DROP POLICY IF EXISTS "Customers can update their own wishlist" ON public.wishlists;
 CREATE POLICY "Customers can update their own wishlist"
   ON public.wishlists FOR UPDATE
   USING (customer_id = auth.uid())

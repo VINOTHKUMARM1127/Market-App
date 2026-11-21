@@ -20,7 +20,6 @@ import NotFoundScreen from '../screens/auth/NotFoundScreen';
 import LoginPromptModal from '../components/LoginPromptModal';
 import { COLORS } from '../constants/theme';
 import DesktopHeader from '../components/DesktopHeader';
-import DesktopSidebar from '../components/DesktopSidebar';
 import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 
 const navTheme = {
@@ -64,12 +63,13 @@ const webLinkingConfig = {
               Search: 'search',
               Wishlist: 'wishlist',
               ServiceCategories: 'services',
-              ServiceRequest: 'services/request',
+              ServiceRequest: 'services/request/:serviceId?',
             }
           },
           CategoriesTab: {
             screens: {
               AllCategories: 'categories',
+              ServiceRequest: 'categories/services/request/:serviceId',
             }
           },
           CartTab: {
@@ -119,7 +119,7 @@ export default function AppNavigator() {
   const dispatch = useDispatch();
   const store = useStore();
   const { session, profile, loading } = useSelector((state) => state.auth);
-  const { showDesktopHeader, showDesktopSidebar, maxContentWidth, isWeb, isDesktop } = useResponsiveLayout();
+  const { showDesktopHeader, maxContentWidth } = useResponsiveLayout();
   const navigationRef = useNavigationContainerRef();
   const [currentRouteName, setCurrentRouteName] = useState('HomeTab');
   const [currentCategoryId, setCurrentCategoryId] = useState(null);
@@ -236,16 +236,12 @@ export default function AppNavigator() {
       }}
     >
       <View style={{ flex: 1, backgroundColor: COLORS.bg }}>
-        {showDesktopHeader && <DesktopHeader currentRouteName={currentRouteName} navigation={navigationRef} />}
+        {showDesktopHeader && !['Login', 'Otp', 'ProfileSetup', 'LocationPermission'].includes(currentRouteName) && <DesktopHeader currentRouteName={currentRouteName} navigation={navigationRef} />}
         
         <View style={{ flex: 1, alignItems: 'center' }}>
-          <View style={{ flex: 1, width: '100%', flexDirection: 'row', maxWidth: isDesktop ? maxContentWidth : maxContentWidth, justifyContent: 'center' }}>
-            
-            {showDesktopSidebar && !needsProfileSetup && (
-              <DesktopSidebar navigation={navigationRef} currentCategoryId={currentCategoryId} />
-            )}
+          <View style={{ flex: 1, width: '100%', maxWidth: maxContentWidth }}>
 
-            <View style={{ flex: 1, maxWidth: '100%' }}>
+            <View style={{ flex: 1, width: '100%' }}>
               <RootStack.Navigator screenOptions={{ headerShown: false }}>
                 {session && needsProfileSetup ? (
                   <RootStack.Screen name="ProfileSetup" component={ProfileSetupScreen} />

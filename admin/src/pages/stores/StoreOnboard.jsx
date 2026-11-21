@@ -18,8 +18,15 @@ export default function StoreOnboard() {
     address: '', is_client_owned: false,
   });
 
+  const [sectionGroups, setSectionGroups] = useState([]);
+
   useEffect(() => {
-    supabase.from('sections').select('id, name').then(({ data }) => setSections(data || []));
+    supabase
+      .from('section_groups')
+      .select('id, name, sections(id, name, is_active)')
+      .eq('is_active', true)
+      .order('sort_order')
+      .then(({ data }) => setSectionGroups(data || []));
   }, []);
 
   function updateForm(key, value) {
@@ -94,7 +101,13 @@ export default function StoreOnboard() {
               <div><label className="input-label">Section *</label>
                 <select className="select" required value={form.section_id} onChange={(e) => updateForm('section_id', e.target.value)}>
                   <option value="">Select section</option>
-                  {sections.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  {sectionGroups.map((g) => (
+                    <optgroup key={g.id} label={g.name}>
+                      {(g.sections || []).filter((s) => s.is_active).map((s) => (
+                        <option key={s.id} value={s.id}>{s.name}</option>
+                      ))}
+                    </optgroup>
+                  ))}
                 </select>
               </div>
               <div><label className="input-label">Address *</label><textarea className="input min-h-[80px]" required value={form.address} onChange={(e) => updateForm('address', e.target.value)} /></div>

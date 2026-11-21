@@ -36,23 +36,17 @@ export default function PendingApprovalScreen({ status, rejectionReason, rejecti
     && rejectionReasonType === 'location_issue';
 
   async function handleLogout() {
-    await supabase.auth.signOut();
-  }
-
-  async function refreshDeliveryPartner() {
-    if (profile?.id) {
-      await dispatch(fetchDeliveryPartner(profile.id));
-    }
+    const { error } = await supabase.auth.signOut();
+    if (error) Alert.alert('Could not sign out', error.message);
   }
 
   async function onRefresh() {
+    if (refreshing || !profile?.id) return;
     setRefreshing(true);
     try {
-      if (profile?.id) {
-        if (entityType === 'delivery_partner') {
-          await dispatch(fetchDeliveryPartner(profile.id));
-        }
-      }
+      await dispatch(fetchDeliveryPartner(profile.id)).unwrap();
+    } catch (error) {
+      Alert.alert('Could not check approval', error.message);
     } finally {
       setRefreshing(false);
     }
@@ -75,12 +69,12 @@ export default function PendingApprovalScreen({ status, rejectionReason, rejecti
               });
               if (error) throw error;
 
-              // Refetch everything to trigger AppNavigator fallback to RoleSelect
               if (profile?.id) {
-                dispatch(fetchDeliveryPartner(profile.id));
+                await dispatch(fetchDeliveryPartner(profile.id)).unwrap();
               }
             } catch (err) {
               Alert.alert('Error', err.message);
+            } finally {
               setRefreshing(false);
             }
           }
@@ -98,7 +92,7 @@ export default function PendingApprovalScreen({ status, rejectionReason, rejecti
         onCancel={() => setShowReattach(false)}
         onSuccess={async () => {
           setShowReattach(false);
-          await refreshDeliveryPartner();
+          await onRefresh();
         }}
       />
     );
@@ -111,7 +105,7 @@ export default function PendingApprovalScreen({ status, rejectionReason, rejecti
         onCancel={() => setShowResendLocation(false)}
         onSuccess={async () => {
           setShowResendLocation(false);
-          await refreshDeliveryPartner();
+          await onRefresh();
         }}
       />
     );
@@ -132,7 +126,7 @@ export default function PendingApprovalScreen({ status, rejectionReason, rejecti
       </Text>
       <Text style={styles.subtitle}>
         {isPending
-          ? 'Your registration is being reviewed by our team. Pull down to refresh and check status, or you will be notified once approved.'
+          ? 'Your registration is being reviewed. Check its status here.'
           : 'Unfortunately your registration was not approved.'}
       </Text>
 
@@ -160,6 +154,11 @@ export default function PendingApprovalScreen({ status, rejectionReason, rejecti
           <Text style={styles.reattachText}>Resend Location</Text>
         </AnimatedPressable>
       )}
+
+      <AnimatedPressable accessibilityRole="button" style={styles.logoutButton}
+        onPress={onRefresh} disabled={refreshing}>
+        <Text style={styles.logoutText}>{refreshing ? 'Checking…' : 'Check approval status'}</Text>
+      </AnimatedPressable>
 
       <AnimatedPressable
         style={styles.logoutButton}

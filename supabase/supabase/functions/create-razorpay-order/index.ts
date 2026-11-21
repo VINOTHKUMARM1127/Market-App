@@ -61,6 +61,7 @@ Deno.serve(async (req) => {
     .from("orders")
     .select("id, total, delivery_charge, platform_fee, status, payment_method")
     .eq("id", order_id)
+    .eq("customer_id", user.id)
     .single();
 
   if (orderErr || !order) {
@@ -87,14 +88,17 @@ Deno.serve(async (req) => {
 
   const adminClient = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
-  const { data: existing } = await adminClient
+  const { data: existing, error: lookupError } = await adminClient
     .from("payments")
     .select("gateway_order_id, amount")
     .eq("order_id", order_id)
     .eq("method", "razorpay")
     .eq("status", "pending")
+    .order("created_at", { ascending: false })
+    .limit(1)
     .maybeSingle();
 
+  if (lookupError) return new Response("Could not look up payment", { status: 503, headers: CORS_HEADERS });
   if (existing?.gateway_order_id) {
     return new Response(
       JSON.stringify({
@@ -107,9 +111,14 @@ Deno.serve(async (req) => {
     );
   }
 
+  const { data: lease, error: claimError } = await adminClient.rpc("claim_gateway_order", { p_order_id: order_id });
+  if (claimError) return new Response("Could not reserve payment", { status: 503, headers: CORS_HEADERS });
+  if (!lease) return new Response("Payment is being prepared. Please retry.", { status: 409, headers: CORS_HEADERS });
+
   try {
     const rzpResponse = await fetch("https://api.razorpay.com/v1/orders", {
       method: "POST",
+      signal: AbortSignal.timeout(20000),
       headers: {
         "Content-Type": "application/json",
         Authorization: "Basic " + btoa(`${RAZORPAY_KEY_ID}:${RAZORPAY_KEY_SECRET}`),
@@ -128,16 +137,12 @@ Deno.serve(async (req) => {
 
     const rzpOrder = await rzpResponse.json();
 
-    const { error: insertErr } = await adminClient.from("payments").insert({
-      order_id,
-      method: "razorpay",
-      status: "pending",
-      amount: grandTotal,
-      gateway_order_id: rzpOrder.id,
+    const { data: saved, error: insertErr } = await adminClient.rpc("finish_gateway_order", {
+      p_order_id: order_id, p_token: lease, p_gateway_order_id: rzpOrder.id,
     });
 
-    if (insertErr) {
-      console.error("Failed to record pending payment:", insertErr);
+    if (insertErr || !saved) {
+      console.error("Failed to record pending payment:", insertErr?.message);
       return new Response(JSON.stringify({ error: "Failed to record payment" }), {
         status: 500,
         headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
@@ -159,5 +164,7 @@ Deno.serve(async (req) => {
       status: 500,
       headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
     });
+  } finally {
+    await adminClient.rpc("finish_gateway_order", { p_order_id: order_id, p_token: lease, p_gateway_order_id: null });
   }
 });

@@ -44,7 +44,7 @@ export default function OtpConfirmScreen({ route, navigation }) {
       // Client-side timeout: if the RPC doesn't resolve within 15s,
       // surface an error instead of spinning forever.
       const CONFIRM_TIMEOUT_MS = 15000;
-      const rpcPromise = supabase.rpc('confirm_delivery', {
+      const rpcPromise = supabase.rpc('complete_delivery_handoff', {
         p_assignment_id: assignmentId,
         p_otp: code,
       });
@@ -52,17 +52,18 @@ export default function OtpConfirmScreen({ route, navigation }) {
         setTimeout(() => reject(new Error('REQUEST_TIMEOUT')), CONFIRM_TIMEOUT_MS)
       );
 
-      const { error } = await Promise.race([rpcPromise, timeoutPromise]);
-
-      if (error) {
-        if (error.message.includes('Invalid OTP')) {
-          Alert.alert('Invalid OTP', 'The code you entered is incorrect. Please ask the customer to check their order tracking screen.');
-          setOtp(['', '', '', '', '', '']);
-          inputs.current[0]?.focus();
-          setLoading(false);
-          return;
-        }
-        throw error;
+      const { data, error } = await Promise.race([rpcPromise, timeoutPromise]);
+      if (error) throw error;
+      if (data !== 'delivered') {
+        const message = data === 'locked'
+          ? 'Too many attempts. Try again in 15 minutes.'
+          : data === 'invalid'
+            ? 'Ask the customer for the current code shown in Order Tracking.'
+            : 'The delivery code is unavailable. Refresh the assignment and try again.';
+        Alert.alert('Delivery Code', message);
+        setOtp(['', '', '', '', '', '']);
+        inputs.current[0]?.focus();
+        return;
       }
 
       // Success!
@@ -96,6 +97,7 @@ export default function OtpConfirmScreen({ route, navigation }) {
       } else {
         Alert.alert('Error', errMsg);
       }
+    } finally {
       setLoading(false);
     }
   }

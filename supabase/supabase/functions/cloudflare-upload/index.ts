@@ -7,6 +7,7 @@ const R2_ACCOUNT_ID = Deno.env.get("R2_ACCOUNT_ID")!;
 const R2_ACCESS_KEY_ID = Deno.env.get("R2_ACCESS_KEY_ID")!;
 const R2_SECRET_ACCESS_KEY = Deno.env.get("R2_SECRET_ACCESS_KEY")!;
 const R2_BUCKET_NAME = Deno.env.get("R2_BUCKET_NAME")!;
+const R2_KYC_BUCKET_NAME = Deno.env.get("R2_KYC_BUCKET_NAME");
 const R2_PUBLIC_URL = Deno.env.get("R2_PUBLIC_URL")!; // e.g. https://pub-xxxx.r2.dev (no trailing slash)
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
@@ -21,7 +22,7 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-function json(body, status = 200) {
+function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -62,28 +63,36 @@ Deno.serve(async (req) => {
   // Optional metadata from the client: original file name (for extension)
   // and a logical folder to keep the bucket organised
   // (e.g. "categories", "products", "service-tiles", "delivery-docs").
-  let body = {};
+  let body: { fileName?: string; folder?: string } = {};
   try {
     body = await req.json();
   } catch {
     // no body sent — fall back to defaults below
   }
   const fileName = typeof body.fileName === "string" ? body.fileName : "file";
-  const folderRaw = typeof body.folder === "string" ? body.folder : "uploads";
-  const folder = folderRaw.replace(/[^a-zA-Z0-9/_-]/g, "") || "uploads";
-  const providedKey = typeof body.key === "string" ? body.key : null;
-
-  const extMatch = fileName.match(/\.([a-zA-Z0-9]+)$/);
-  const ext = (extMatch ? extMatch[1] : "bin").toLowerCase();
-  
-  let key = `${folder}/${crypto.randomUUID()}.${ext}`;
-  if (providedKey && !providedKey.includes("..") && providedKey.startsWith(`${folder}/`)) {
-    key = providedKey;
+  const folder = body.folder || "uploads";
+  if (!["uploads", "banners", "kyc-docs"].includes(folder)) {
+    return json({ error: "Unsupported upload folder" }, 400);
   }
+  const privateUpload = folder === "kyc-docs";
+  const bucket = privateUpload ? R2_KYC_BUCKET_NAME : R2_BUCKET_NAME;
+  if (!bucket) return json({ error: "Upload storage is not configured" }, 503);
+
+  if (!privateUpload) {
+    const { data: profile } = await supabase.from("users").select("role").eq("id", user.id).single();
+    if (!profile || (profile.role !== "super_admin" && !(profile.role === "store_owner" && folder === "uploads"))) {
+      return json({ error: "Upload permission denied" }, 403);
+    }
+  }
+  const ext = fileName.split(".").pop()?.toLowerCase() || "";
+  if (!["jpg", "jpeg", "png", "webp", "heic"].includes(ext)) {
+    return json({ error: "Choose an image file" }, 400);
+  }
+  const key = `${folder}/${crypto.randomUUID()}.${ext}`;
 
   try {
     const objectUrl = new URL(
-      `https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com/${R2_BUCKET_NAME}/${key}`
+      `https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com/${bucket}/${key}`
     );
     // Presigned PUT URL, valid for 5 minutes — plenty of time for a
     // client to immediately upload the selected file.
@@ -96,7 +105,7 @@ Deno.serve(async (req) => {
 
     return json({
       uploadURL: signed.url,
-      publicURL: folder === "kyc-docs" ? null : `${R2_PUBLIC_URL}/${key}`,
+      publicURL: privateUpload ? null : `${R2_PUBLIC_URL}/${key}`,
       key,
     });
   } catch (err) {

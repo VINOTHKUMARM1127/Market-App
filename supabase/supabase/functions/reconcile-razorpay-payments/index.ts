@@ -5,6 +5,8 @@ const RAZORPAY_KEY_SECRET = Deno.env.get("RAZORPAY_KEY_SECRET")!;
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
+const WORKER_TOKEN = Deno.env.get("MARKET_WORKER_TOKEN");
+
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -15,13 +17,9 @@ Deno.serve(async (req) => {
     return new Response(null, { headers: CORS_HEADERS });
   }
 
-  // NOTE: This endpoint is usually called via pg_cron -> pg_net. 
-  // Authentication can be implemented depending on your setup, but typically pg_net
-  // calls it without an external authorization header.
-  // Alternatively, you can secure it with a secret token. For simplicity, we just process it.
-
-  if (req.method !== "POST" && req.method !== "GET") {
-    return new Response("Method not allowed", { status: 405, headers: CORS_HEADERS });
+  if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
+  if (!WORKER_TOKEN || req.headers.get("Authorization") !== `Bearer ${WORKER_TOKEN}`) {
+    return new Response("Unauthorized", { status: 401 });
   }
 
   const adminClient = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
@@ -30,9 +28,12 @@ Deno.serve(async (req) => {
     // Find pending Razorpay payments older than 10 minutes
     const { data: pendingPayments, error: fetchErr } = await adminClient
       .from("payments")
-      .select("id, order_id, gateway_order_id, created_at")
+      .select("id, order_id, gateway_order_id, created_at, amount")
       .eq("method", "razorpay")
       .eq("status", "pending")
+      .not("gateway_order_id", "is", null)
+      .order("created_at")
+      .limit(100)
       .lt("created_at", new Date(Date.now() - 10 * 60000).toISOString()); // Older than 10 minutes
 
     if (fetchErr) {
@@ -40,15 +41,13 @@ Deno.serve(async (req) => {
       return new Response(JSON.stringify({ error: "DB error" }), { status: 500, headers: CORS_HEADERS });
     }
 
-    if (!pendingPayments || pendingPayments.length === 0) {
-      return new Response(JSON.stringify({ success: true, message: "No pending payments found" }), { headers: CORS_HEADERS });
-    }
+
 
     let processedCount = 0;
     let failedCount = 0;
     
     // Process each one
-    for (const payment of pendingPayments) {
+    for (const payment of pendingPayments || []) {
       try {
         // Fetch order details from Razorpay
         const rzpResponse = await fetch(`https://api.razorpay.com/v1/orders/${payment.gateway_order_id}/payments`, {
@@ -70,6 +69,10 @@ Deno.serve(async (req) => {
         const capturedPayment = paymentsList.find((p: any) => p.status === 'captured');
 
         if (capturedPayment) {
+            if (capturedPayment.currency !== "INR" || capturedPayment.amount !== Math.round(Number(payment.amount) * 100)) {
+              failedCount++;
+              continue;
+            }
             // Confirm it
             const { error: confirmErr } = await adminClient.rpc("confirm_razorpay_payment", {
                 p_order_id: payment.order_id,
@@ -85,7 +88,7 @@ Deno.serve(async (req) => {
         } else {
             // If it's older than 30 minutes and still no captured payment, cancel it
             const paymentAgeMs = Date.now() - new Date(payment.created_at).getTime();
-            if (paymentAgeMs > 30 * 60000) {
+            if (paymentAgeMs > 30 * 60000 && !paymentsList.some((p: { status: string }) => p.status === 'authorized')) {
                const { error: cancelErr } = await adminClient.rpc("cancel_stale_order", {
                    p_order_id: payment.order_id
                });
@@ -101,6 +104,21 @@ Deno.serve(async (req) => {
          console.error(`Error processing payment ${payment.id}:`, innerErr);
          failedCount++;
       }
+    }
+
+    const { data: staleOrders, error: staleError } = await adminClient
+      .from("orders")
+      .select("id, payments(id)")
+      .eq("payment_method", "razorpay")
+      .eq("status", "pending")
+      .lt("created_at", new Date(Date.now() - 30 * 60000).toISOString())
+      .is("payments", null)
+      .limit(100);
+    if (staleError) throw staleError;
+    for (const order of staleOrders || []) {
+      const { error } = await adminClient.rpc("cancel_stale_order", { p_order_id: order.id });
+      if (error) failedCount++;
+      else processedCount++;
     }
 
     return new Response(

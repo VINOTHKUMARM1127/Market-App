@@ -6,10 +6,7 @@ import { Platform } from 'react-native';
 
 const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL;
 const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
-
-if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
-  console.warn('Missing EXPO_PUBLIC_SUPABASE_URL or EXPO_PUBLIC_SUPABASE_ANON_KEY');
-}
+export const supabaseConfigured = /^https?:\/\//.test(SUPABASE_URL || '') && Boolean(SUPABASE_ANON_KEY);
 
 // expo-secure-store keeps the refresh token in the OS keychain/keystore
 // instead of plain AsyncStorage. SecureStore has a ~2048 byte limit per key,
@@ -18,7 +15,7 @@ if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
 const CHUNK_SIZE = 1800;
 const countKey = (key) => `${key}_chunks`;
 
-const SecureStoreAdapter = {
+export const SecureStoreAdapter = {
   async getItem(key) {
     if (Platform.OS === 'web') {
       try { return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null; } catch (e) { return null; }
@@ -67,14 +64,18 @@ const SecureStoreAdapter = {
   },
 };
 
-export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-  auth: {
-    storage: SecureStoreAdapter,
-    autoRefreshToken: true,
-    persistSession: true,
-    detectSessionInUrl: Platform.OS === 'web',
-    flowType: 'pkce',
-  },
-});
+export const supabase = createClient(
+  supabaseConfigured ? SUPABASE_URL : 'https://configuration-required.invalid',
+  supabaseConfigured ? SUPABASE_ANON_KEY : 'configuration-required',
+  {
+    auth: {
+      storage: SecureStoreAdapter,
+      autoRefreshToken: true,
+      persistSession: true,
+      detectSessionInUrl: Platform.OS === 'web',
+      flowType: 'pkce',
+    },
+  }
+);
 
 export default supabase;

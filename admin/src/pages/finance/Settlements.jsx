@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import supabase from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { StatusBadge } from '../../components/shared/StatusBadge';
-import { SkeletonTable, EmptyState } from '../../components/ui/States';
+import { SkeletonTable, EmptyState, ErrorState } from '../../components/ui/States';
 import Modal from '../../components/ui/Modal';
 import { useToast } from '../../components/ui/Toast';
 import { DollarSign, CheckCircle2, Loader2, Plus } from 'lucide-react';
@@ -17,11 +17,15 @@ export default function Settlements() {
   const toast = useToast();
   const [settlements, setSettlements] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [markingPaid, setMarkingPaid] = useState(null);
   const [statusFilter, setStatusFilter] = useState('');
 
   // Generate settlement modal state
   const [showModal, setShowModal] = useState(false);
   const [allStores, setAllStores] = useState([]);
+  const [storesLoading, setStoresLoading] = useState(false);
+  const [storesError, setStoresError] = useState(null);
+  const [loadError, setLoadError] = useState(null);
   const [generating, setGenerating] = useState(false);
   const [genForm, setGenForm] = useState({
     store_id: '',
@@ -33,17 +37,30 @@ export default function Settlements() {
 
   async function fetchSettlements() {
     setLoading(true);
+    setLoadError(null);
     let query = supabase.from('settlements').select('*, store:stores(name)').order('created_at', { ascending: false });
     if (statusFilter) query = query.eq('status', statusFilter);
-    const { data } = await query;
-    setSettlements(data || []);
+    const { data, error } = await query;
+    if (error) setLoadError(error.message || 'Could not load settlements.');
+    else setSettlements(data || []);
     setLoading(false);
   }
 
   async function markAsPaid(id) {
-    await supabase.from('settlements').update({ status: 'paid', paid_at: new Date().toISOString(), paid_by: profile.id }).eq('id', id);
-    toast.success('Settlement marked as paid.');
-    fetchSettlements();
+    if (markingPaid) return;
+    setMarkingPaid(id);
+    try {
+      const { error } = await supabase.from('settlements')
+        .update({ status: 'paid', paid_at: new Date().toISOString(), paid_by: profile.id })
+        .eq('id', id).eq('status', 'pending').select('id').single();
+      if (error) throw error;
+      toast.success('Settlement marked as paid.');
+      await fetchSettlements();
+    } catch (error) {
+      toast.error(error.message || 'Could not mark the settlement as paid.');
+    } finally {
+      setMarkingPaid(null);
+    }
   }
 
   async function openGenerateModal() {
@@ -56,9 +73,17 @@ export default function Settlements() {
       period_end: format(now, 'yyyy-MM-dd')
     });
     setShowModal(true);
-    // Fetch active stores for the dropdown
-    const { data } = await supabase.from('stores').select('id, name').eq('status', 'active').order('name');
-    setAllStores(data || []);
+    await loadApprovedStores();
+  }
+
+  async function loadApprovedStores() {
+    setStoresError(null);
+    setStoresLoading(true);
+    setAllStores([]);
+    const { data, error } = await supabase.from('stores').select('id, name').eq('status', 'approved').order('name');
+    if (error) setStoresError(error.message || 'Could not load approved stores.');
+    else setAllStores(data || []);
+    setStoresLoading(false);
   }
 
   async function handleGenerateSettlement() {
@@ -67,6 +92,10 @@ export default function Settlements() {
       return;
     }
 
+    if (genForm.period_start > genForm.period_end) {
+      toast.error('The period end must be on or after the start.');
+      return;
+    }
     setGenerating(true);
     try {
       const { error } = await supabase.rpc('generate_settlement', {
@@ -102,7 +131,7 @@ export default function Settlements() {
         </select>
       </div>
       <div className="glass-card overflow-hidden">
-        {loading ? <SkeletonTable columns={9} rows={5} /> : settlements.length === 0 ? <EmptyState icon={DollarSign} title="No settlements" /> : (
+        {loading ? <SkeletonTable columns={9} rows={5} /> : loadError ? <ErrorState message={loadError} onRetry={fetchSettlements} /> : settlements.length === 0 ? <EmptyState icon={DollarSign} title="No settlements" /> : (
           <table className="data-table">
             <thead><tr><th>Store</th><th>Period</th><th>Platform Owed</th><th>Store Owed</th><th>Net</th><th>Orders</th><th>Status</th><th></th></tr></thead>
             <tbody>
@@ -117,7 +146,7 @@ export default function Settlements() {
                   <td><StatusBadge status={s.status} /></td>
                   <td>
                     {s.status === 'pending' && (
-                      <button onClick={() => markAsPaid(s.id)} className="btn-success btn-sm"><CheckCircle2 size={14} /> Mark Paid</button>
+                      <button onClick={() => markAsPaid(s.id)} disabled={Boolean(markingPaid)} className="btn-success btn-sm"><CheckCircle2 size={14} /> Mark Paid</button>
                     )}
                   </td>
                 </tr>
@@ -143,11 +172,16 @@ export default function Settlements() {
               value={genForm.store_id}
               onChange={(e) => setGenForm({ ...genForm, store_id: e.target.value })}
             >
-              <option value="">Select a store...</option>
+              <option value="">{storesLoading ? 'Loading stores…' : 'Select a store...'}</option>
               {allStores.map(s => (
                 <option key={s.id} value={s.id}>{s.name}</option>
               ))}
             </select>
+            {storesError && <p role="alert" className="text-sm text-red-700">
+              {storesError} <button type="button" className="btn-ghost btn-sm" onClick={loadApprovedStores}>Retry</button>
+            </p>}
+            {!storesLoading && !storesError && allStores.length === 0 && <p className="text-sm text-slate-500">No approved stores.</p>}
+
           </div>
 
           <div className="grid grid-cols-2 gap-4">
@@ -175,7 +209,7 @@ export default function Settlements() {
             <button onClick={() => setShowModal(false)} className="btn-secondary" disabled={generating}>
               Cancel
             </button>
-            <button onClick={handleGenerateSettlement} className="btn-primary" disabled={generating}>
+            <button onClick={handleGenerateSettlement} className="btn-primary" disabled={generating || storesLoading || !allStores.length}>
               {generating ? <Loader2 size={16} className="animate-spin" /> : 'Generate'}
             </button>
           </div>

@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
-import { View, Text, FlatList, StyleSheet, ActivityIndicator, TouchableOpacity, ScrollView, Platform } from 'react-native';
+import { View, Text, FlatList, StyleSheet, ActivityIndicator, TouchableOpacity, ScrollView, Platform, RefreshControl } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
 import supabase from '../../lib/supabase';
 import {
@@ -14,14 +14,18 @@ import ProductCard from '../../components/ProductCard';
 import ProductGridSkeleton from '../../components/ProductGridSkeleton';
 import SortFilterBar from '../../components/SortFilterBar';
 import ActiveStoreBanner from '../../components/ActiveStoreBanner';
-import { ChevronRight } from 'lucide-react-native';
+import { ChevronLeft, ChevronRight, LayoutGrid } from 'lucide-react-native';
+import ImageWithFallback from '../../components/ImageWithFallback';
+import { thumbnailUrl } from '../../lib/imageUtils';
+import { getCategoryIcon } from '../../lib/categoryIcons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import { fetchCatalogProducts, sortByIdOrder } from '../../lib/productHelpers';
+import { withTimeout } from '../../lib/fetchWithTimeout';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import useRequireAuth from '../../hooks/useRequireAuth';
 
-const GRID_PADDING = SPACING.lg;
-const CARD_GAP = SPACING.sm;
+const PAGE_SIZE = 20;
 
 export default function ProductListScreen({ route, navigation }) {
   const {
@@ -39,21 +43,70 @@ export default function ProductListScreen({ route, navigation }) {
   const groups = useSelector(selectGroups);
   const sections = useSelector(selectSections);
 
+  // Hierarchy lookup
+  const currentSection = sections.find((s) => s.id === sectionId);
+  const currentGroup = groups.find((g) => g.id === currentSection?.group_id);
+
   const { profile, user } = useSelector((state) => state.auth);
   const userId = user?.id || profile?.id;
   const requireAuth = useRequireAuth();
   const wishlistIdSet = useSelector(selectWishlistIdSet);
 
-  const { numColumns, actualContainerWidth, desktopCardWidth, isWeb, isDesktop, isTablet } = useResponsiveLayout();
-  const CARD_WIDTH = (isWeb && (isDesktop || isTablet))
-    ? desktopCardWidth
-    : (actualContainerWidth - GRID_PADDING * 2 - CARD_GAP * (numColumns - 1)) / numColumns;
+  const { actualContainerWidth, isDesktop, isTablet, showDesktopHeader, pagePadding, cardGap } = useResponsiveLayout();
 
-  // Active Category & Sibling state
-  const [currentCategoryId, setCurrentCategoryId] = useState(initialCategoryId || null);
-  const [categoryInfo, setCategoryInfo] = useState(null);
-  const [parentCategory, setParentCategory] = useState(null);
-  const [siblingCategories, setSiblingCategories] = useState([]);
+  // Hierarchy: L2 (categories.parent_id null) -> L3 (sidebar) -> L4 (products). Listing fetches L3 if selected, else all of L2.
+  const [l2Id, setL2Id] = useState(initialCategoryId || null);
+  const [l3Id, setL3Id] = useState(null);
+  const [l3List, setL3List] = useState([]);
+  const currentCategoryId = l3Id || l2Id;
+  const [currentTitle, setCurrentTitle] = useState(initialTitle);
+  const [l2Title, setL2Title] = useState(initialTitle);
+
+  // Resolve the incoming category (a legacy/deep-link L3 resolves up to its L2)
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      if (!initialCategoryId) return;
+      try {
+        const { data: cat } = await supabase.from('categories').select('id, name, parent_id').eq('id', initialCategoryId).maybeSingle();
+        if (!cat || !alive) return;
+        if (cat.parent_id) {
+          const { data: par } = await supabase.from('categories').select('id, name').eq('id', cat.parent_id).maybeSingle();
+          if (!alive) return;
+          setL2Id(cat.parent_id); setL3Id(cat.id); setL2Title(par?.name || cat.name); setCurrentTitle(cat.name);
+        } else {
+          setL2Id(cat.id); setL2Title(cat.name); setCurrentTitle(cat.name);
+        }
+      } catch { /* listing still works with the id as given */ }
+    })();
+    return () => { alive = false; };
+  }, [initialCategoryId]);
+
+  // L3 sidebar for the L2
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      if (!l2Id) { setL3List([]); return; }
+      try {
+        // First check if currentSection has L2 with subcategories and product counts
+        const l2Cat = (currentSection?.categories || []).find((c) => c.id === l2Id);
+        if (l2Cat?.subcategories && l2Cat.subcategories.length > 0) {
+          const nonEmpty = l2Cat.subcategories.filter((sub) => sub.product_count === undefined || sub.product_count > 0);
+          if (alive) setL3List(nonEmpty);
+          return;
+        }
+
+        const { data } = await supabase.from('categories').select('id, name, image_url').eq('parent_id', l2Id).eq('is_active', true).order('sort_order');
+        if (alive) setL3List(data || []);
+      } catch { if (alive) setL3List([]); }
+    })();
+    return () => { alive = false; };
+  }, [l2Id, currentSection]);
+
+  const handleSelectL3 = (cat) => {
+    setL3Id(cat ? cat.id : null);
+    setCurrentTitle(cat ? cat.name : l2Title);
+  };
 
   // Product listing state
   const [products, setProducts] = useState([]);
@@ -63,185 +116,131 @@ export default function ProductListScreen({ route, navigation }) {
   const [page, setPage] = useState(0);
   const [hasMore, setHasMore] = useState(true);
   const [sortBy, setSortBy] = useState(source === 'popular' ? 'popular' : 'relevance');
-  const PAGE_SIZE = 20;
+  const [filters, setFilters] = useState({ minPrice: null, maxPrice: null, inStockOnly: false });
 
   const recIdsRef = useRef([]);
   const requestIdRef = useRef(0);
+  const loadingPageRef = useRef(false);
   const [error, setError] = useState(null);
+  const insets = useSafeAreaInsets();
+  const wide = isDesktop || isTablet;
+  const hasSubcategories = l3List.length > 0;
+  const showSidebar = wide && hasSubcategories;
+  const sidebarWidth = isDesktop ? 240 : 200;
+  const gridWidth = actualContainerWidth - (showSidebar ? sidebarWidth : 0);
+  const cols = isDesktop ? Math.max(3, Math.floor((gridWidth - pagePadding * 2 + cardGap) / (220 + cardGap))) : isTablet ? 3 : 2;
+  const cardWidth = Math.max(0, Math.floor((gridWidth - pagePadding * 2 - cardGap * (cols - 1)) / cols));
 
-  // Hierarchy lookup
-  const currentSection = sections.find((s) => s.id === sectionId);
-  const currentGroup = groups.find((g) => g.id === currentSection?.group_id);
+  const fetchProducts = useCallback(async (pageIndex = 0, refreshRequested = false) => {
+    const isInitial = pageIndex === 0;
+    if (!isInitial && loadingPageRef.current) return;
 
-  // Fetch category hierarchy and sibling chips
-  useEffect(() => {
-    async function loadCategoryHierarchy() {
-      if (!currentCategoryId) {
-        setCategoryInfo(null);
-        setParentCategory(null);
-        setSiblingCategories([]);
-        return;
-      }
-      try {
-        const { data: cat } = await supabase
-          .from('categories')
-          .select('id, name, parent_id, section_id, item_type')
-          .eq('id', currentCategoryId)
-          .maybeSingle();
-
-        if (!cat) return;
-        setCategoryInfo(cat);
-
-        if (cat.parent_id) {
-          const [parentRes, sibsRes] = await Promise.all([
-            supabase.from('categories').select('id, name').eq('id', cat.parent_id).maybeSingle(),
-            supabase.from('categories').select('id, name').eq('parent_id', cat.parent_id).eq('is_active', true).order('sort_order'),
-          ]);
-          setParentCategory(parentRes.data || null);
-          setSiblingCategories(sibsRes.data || []);
-        } else {
-          setParentCategory(null);
-          // If parent is null, get child subcategories or sibling top categories
-          const [sibsRes, childrenRes] = await Promise.all([
-            supabase.from('categories').select('id, name').eq('section_id', cat.section_id).is('parent_id', null).eq('is_active', true).order('sort_order'),
-            supabase.from('categories').select('id, name').eq('parent_id', cat.id).eq('is_active', true).order('sort_order'),
-          ]);
-          const children = childrenRes.data || [];
-          setSiblingCategories(children.length > 0 ? children : (sibsRes.data || []));
-        }
-      } catch {
-        // Safe fallback
-      }
-    }
-    loadCategoryHierarchy();
-  }, [currentCategoryId]);
-
-  const handleSwitchCategory = (catId, catName) => {
-    setCurrentCategoryId(catId);
-    setCurrentTitle(catName);
-    setProducts([]);
-    setPage(0);
-    setHasMore(true);
-  };
-
-  useEffect(() => {
-    requestIdRef.current++;
-    fetchProducts(0, true);
-  }, [source, sectionId, currentCategoryId, userId, sortBy]);
-
-  const fetchProducts = async (pageIndex = 0, isInitial = false) => {
-    const currentRequestId = requestIdRef.current;
-    if (!hasMore && !isInitial) return;
-
+    const requestId = ++requestIdRef.current;
+    loadingPageRef.current = true;
     if (isInitial) {
       setLoading(true);
+      setLoadingMore(false);
+      if (!refreshRequested) setProducts([]);
       setError(null);
     } else {
+      setError(null);
       setLoadingMore(true);
     }
 
     const from = pageIndex * PAGE_SIZE;
     const to = from + PAGE_SIZE - 1;
 
-    try {
-      let data = [];
-      let serverHasMore = false;
-
-      // 1. First try list_products RPC for standard browsing
+    async function loadPage() {
       if (source === 'category' || source === 'latest' || source === 'popular') {
-        try {
-          const { data: rpcRes, error: rpcErr } = await supabase.rpc('list_products', {
-            p_section_ids: sectionId ? [sectionId] : null,
-            p_category_id: currentCategoryId || null,
-            p_include_children: true,
-            p_store_id: activeStore?.id && !activeStore.isAdminStore ? activeStore.id : null,
-            p_sort: source === 'popular' ? 'popular' : sortBy,
-            p_page: pageIndex + 1,
-            p_limit: PAGE_SIZE,
-          });
-
-          if (!rpcErr && rpcRes && Array.isArray(rpcRes.items)) {
-            data = rpcRes.items;
-            serverHasMore = rpcRes.has_more ?? (data.length === PAGE_SIZE);
-          }
-        } catch {
-          data = [];
-        }
-      }
-
-      // 2. Fallbacks if RPC not used or empty
-      if (data.length === 0 && (source === 'popular' || source === 'recommended')) {
-        if (source === 'popular') {
-          const { data: popData } = await supabase
-            .from('popular_products')
-            .select('product_id')
-            .eq('section_id', sectionId)
-            .range(from, to);
-
-          const popIds = (popData || []).map((r) => r.product_id);
-          if (popIds.length > 0) {
-            data = await fetchCatalogProducts({ storeContext: activeStore, productIds: popIds }).then((p) =>
-              sortByIdOrder(p, popIds)
-            );
-          }
-        } else if (source === 'recommended' && userId) {
-          if (pageIndex === 0) {
-            const { data: recData } = await supabase
-              .rpc('get_recommendations', { p_customer_id: userId, p_section_id: sectionId });
-            recIdsRef.current = (recData || []).map((r) => r.product_id);
-          }
-          const recIds = recIdsRef.current.slice(from, from + PAGE_SIZE);
-          if (recIds.length > 0) {
-            data = await fetchCatalogProducts({ storeContext: activeStore, productIds: recIds }).then((p) =>
-              sortByIdOrder(p, recIds)
-            );
-          }
-        }
-        serverHasMore = data.length === PAGE_SIZE;
-      } else if (data.length === 0 && (source === 'category' || source === 'latest')) {
-        // Fallback to fetchCatalogProducts
-        data = await fetchCatalogProducts({
-          storeContext: activeStore,
-          categoryId: currentCategoryId,
-          sectionId,
-          from,
-          to,
-          sortBy,
+        const { data, error: rpcError } = await supabase.rpc('list_products', {
+          p_section_ids: sectionId ? [sectionId] : null,
+          p_category_id: currentCategoryId || null,
+          p_include_children: true,
+          p_store_id: activeStore?.id && !activeStore.isAdminStore ? activeStore.id : null,
+          p_sort: source === 'popular' ? 'popular' : sortBy,
+          p_page: pageIndex + 1,
+          p_limit: PAGE_SIZE,
+          p_min_price: filters.minPrice,
+          p_max_price: filters.maxPrice,
+          p_in_stock_only: filters.inStockOnly,
         });
-        serverHasMore = data.length === PAGE_SIZE;
+
+        if (!rpcError && Array.isArray(data?.items)) {
+          return { items: data.items, hasMore: data.has_more ?? (data.items.length === PAGE_SIZE) };
+        }
+        // Older catalog deployments can still serve unfiltered product lists.
+        if (rpcError?.code !== 'PGRST202' || filters.minPrice != null || filters.maxPrice != null || filters.inStockOnly) {
+          throw rpcError || new Error('Invalid catalog response');
+        }
       }
 
-      if (currentRequestId !== requestIdRef.current) return;
-
-      if (isInitial) {
-        setProducts(data);
-      } else {
-        setProducts((prev) => [...prev, ...data]);
+      if (source === 'category' || source === 'latest') {
+        const items = await fetchCatalogProducts({
+          storeContext: activeStore, categoryId: currentCategoryId, sectionId, from, to, sortBy,
+        });
+        return { items, hasMore: items.length === PAGE_SIZE };
       }
 
-      setHasMore(serverHasMore);
+      let ids = [];
+      let hasMore = false;
+      if (source === 'popular') {
+        let query = supabase.from('popular_products').select('product_id').range(from, to);
+        if (sectionId) query = query.eq('section_id', sectionId);
+        const { data, error } = await query;
+        if (error) throw error;
+        ids = (data || []).map((row) => row.product_id);
+        hasMore = ids.length === PAGE_SIZE;
+      } else if (source === 'recommended' && userId) {
+        let recommendationIds = recIdsRef.current;
+        if (isInitial) {
+          const { data, error } = await supabase.rpc('get_recommendations', {
+            p_customer_id: userId, p_section_id: sectionId,
+          });
+          if (error) throw error;
+          recommendationIds = (data || []).map((row) => row.product_id);
+          if (requestId === requestIdRef.current) recIdsRef.current = recommendationIds;
+        }
+        ids = recommendationIds.slice(from, to + 1);
+        hasMore = to + 1 < recommendationIds.length;
+      }
+
+      const items = ids.length ? await fetchCatalogProducts({ storeContext: activeStore, productIds: ids }) : [];
+      return { items: sortByIdOrder(items, ids), hasMore };
+    }
+
+    try {
+      const result = await withTimeout(loadPage());
+      if (requestId !== requestIdRef.current) return;
+      setProducts((previous) => isInitial ? result.items : [...previous, ...result.items]);
+      setHasMore(result.hasMore);
       setPage(pageIndex);
     } catch (err) {
-      console.error('Fetch products error:', err);
-      if (currentRequestId === requestIdRef.current && isInitial) {
-        setError('Unable to load products.');
-      }
+      if (requestId !== requestIdRef.current) return;
+      console.warn('Fetch products failed:', err);
+      setError({ pageIndex, message: isInitial ? 'Unable to load products.' : 'Unable to load more products.' });
     } finally {
-      setLoading(false);
-      setLoadingMore(false);
-      setRefreshing(false);
+      if (requestId === requestIdRef.current) {
+        loadingPageRef.current = false;
+        setLoading(false);
+        setLoadingMore(false);
+        setRefreshing(false);
+      }
     }
-  };
+  }, [source, sectionId, currentCategoryId, activeStore, userId, sortBy, filters]);
+
+  useEffect(() => {
+    fetchProducts();
+    return () => { requestIdRef.current++; };
+  }, [fetchProducts]);
 
   const onRefresh = () => {
     setRefreshing(true);
-    setHasMore(true);
     fetchProducts(0, true);
   };
 
   const onLoadMore = () => {
-    if (!loadingMore && hasMore && !error) {
-      fetchProducts(page + 1, false);
+    if (!loadingPageRef.current && !loading && hasMore && !error) {
+      fetchProducts(page + 1);
     }
   };
 
@@ -270,152 +269,229 @@ export default function ProductListScreen({ route, navigation }) {
     [navigation, sectionId]
   );
 
-  if (loading && !refreshing) {
-    return (
-      <View style={styles.container}>
-        <View style={{ paddingTop: SPACING.xl }}>
-          <ProductGridSkeleton count={8} />
-        </View>
-      </View>
-    );
-  }
+  const accent = COLORS.brand;
 
-  if (error) {
-    return (
-      <View style={styles.center}>
-        <Text style={[styles.empty, { color: COLORS.danger, marginBottom: SPACING.md }]}>{error}</Text>
-        <TouchableOpacity
-          style={{ backgroundColor: activeColor, paddingHorizontal: SPACING.xl, paddingVertical: SPACING.sm, borderRadius: RADIUS.md }}
-          onPress={() => fetchProducts(0, true)}
-        >
-          <Text style={{ color: COLORS.white, ...FONTS.medium }}>Retry</Text>
-        </TouchableOpacity>
-      </View>
-    );
-  }
+  // L3 section grouping when viewing full L2 (l3Id is null and we have L3 subcategories)
+  const isL2Overview = source === 'category' && !l3Id && hasSubcategories;
+  const l3Sections = isL2Overview
+    ? l3List.map((l3) => {
+        const matchingProds = products.filter((p) => p.category_id === l3.id);
+        return { ...l3, items: matchingProds };
+      }).filter((sec) => sec.items.length > 0)
+    : [];
+
+  // Remaining products not assigned to any specific L3 in the list
+  const unassignedProds = isL2Overview
+    ? products.filter((p) => !l3List.some((l3) => l3.id === p.category_id))
+    : [];
 
   return (
     <View style={styles.container}>
       <ActiveStoreBanner />
 
-      {/* ─── Breadcrumb Navigation ─── */}
-      <View style={styles.breadcrumbBar}>
-        {currentGroup && (
-          <>
-            <TouchableOpacity onPress={() => navigation.navigate('Home')}>
-              <Text style={styles.breadcrumbItem}>{currentGroup.name}</Text>
-            </TouchableOpacity>
-            <ChevronRight size={12} color={COLORS.textMuted} />
-          </>
-        )}
-        {currentSection && (
-          <>
-            <Text style={styles.breadcrumbItem}>{currentSection.name}</Text>
-            {(parentCategory || categoryInfo) && <ChevronRight size={12} color={COLORS.textMuted} />}
-          </>
-        )}
-        {parentCategory && (
-          <>
-            <TouchableOpacity onPress={() => handleSwitchCategory(parentCategory.id, parentCategory.name)}>
-              <Text style={styles.breadcrumbItem}>{parentCategory.name}</Text>
-            </TouchableOpacity>
-            <ChevronRight size={12} color={COLORS.textMuted} />
-          </>
-        )}
-        {categoryInfo ? (
-          <Text style={[styles.breadcrumbItem, styles.breadcrumbActive, { color: activeColor }]}>
-            {categoryInfo.name}
-          </Text>
-        ) : (
-          <Text style={[styles.breadcrumbItem, styles.breadcrumbActive, { color: activeColor }]}>
-            {initialTitle}
-          </Text>
-        )}
+      {/* Sticky header: back + title + breadcrumbs */}
+      <View style={[styles.topBar, { paddingTop: showDesktopHeader ? 12 : insets.top + 8 }]}>
+        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn} accessibilityLabel="Back">
+          <ChevronLeft size={22} color={COLORS.textPrimary} />
+        </TouchableOpacity>
+        <View style={styles.gridBody}>
+          <Text style={styles.topTitle} numberOfLines={1}>{currentTitle}</Text>
+          {(currentGroup || currentSection) && (
+            <Text style={styles.topSub} numberOfLines={1}>
+              {[currentSection?.name, l2Title !== currentTitle ? l2Title : null, l3Id ? currentTitle : null].filter(Boolean).join(' › ')}
+            </Text>
+          )}
+        </View>
       </View>
 
-      {/* ─── Sibling Subcategory Chips Row ─── */}
-      {siblingCategories.length > 1 && (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.siblingRow}
-        >
-          {siblingCategories.map((sib) => {
-            const isCurrent = sib.id === currentCategoryId;
-            return (
-              <TouchableOpacity
-                key={sib.id}
-                onPress={() => handleSwitchCategory(sib.id, sib.name)}
-                style={[
-                  styles.siblingChip,
-                  isCurrent && { backgroundColor: activeColor, borderColor: activeColor },
-                ]}
-                activeOpacity={0.7}
-              >
-                <Text
-                  style={[
-                    styles.siblingChipText,
-                    isCurrent && { color: COLORS.white, ...FONTS.bold },
-                  ]}
+      {/* Mobile Horizontal L3 Selector Bar */}
+      {!wide && hasSubcategories && (
+        <View style={styles.mobileL3Container}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.mobileL3Scroll}>
+            {[{ id: null, name: 'All' }, ...l3List].map((c) => {
+              const on = (c.id || null) === (l3Id || null);
+              return (
+                <TouchableOpacity
+                  key={c.id || 'all'}
+                  onPress={() => handleSelectL3(c.id ? c : null)}
+                  activeOpacity={0.75}
+                  style={[styles.mobileL3Chip, on && { backgroundColor: accent, borderColor: accent }]}
                 >
-                  {sib.name}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
+                  <Text style={[styles.mobileL3ChipText, on && { color: '#fff', ...FONTS.bold }]}>
+                    {c.name}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        </View>
       )}
 
-      {/* ─── Sort and Filter Bar ─── */}
-      <SortFilterBar sortBy={sortBy} onSortChange={setSortBy} themeColor={activeColor} />
-
-      <FlatList
-        data={products}
-        key={`grid-${numColumns}`}
-        numColumns={numColumns}
-        contentContainerStyle={{ paddingHorizontal: GRID_PADDING, paddingVertical: SPACING.md }}
-        columnWrapperStyle={{ gap: CARD_GAP, marginBottom: CARD_GAP, justifyContent: 'flex-start' }}
-        keyExtractor={(item) => item.id}
-        initialNumToRender={8}
-        maxToRenderPerBatch={6}
-        windowSize={5}
-        removeClippedSubviews={true}
-        getItemLayout={(data, index) => ({
-          length: CARD_WIDTH + 140,
-          offset: (CARD_WIDTH + 140) * Math.floor(index / 2),
-          index,
-        })}
-        ListEmptyComponent={<Text style={styles.empty}>No products found in this category</Text>}
-        refreshing={refreshing}
-        onRefresh={onRefresh}
-        onEndReached={onLoadMore}
-        onEndReachedThreshold={0.5}
-        ListFooterComponent={
-          loadingMore ? (
-            <ActivityIndicator size="small" color={activeColor} style={{ margin: SPACING.md }} />
-          ) : null
-        }
-        renderItem={({ item, index }) => (
-          <View style={{ width: CARD_WIDTH }}>
-            <ProductCard
-              product={item}
-              themeColor={activeColor}
-              index={index}
-              isWishlisted={wishlistIdSet.has(item.id)}
-              onToggleWishlist={handleToggleWishlist}
-              onPress={handleProductPress}
-            />
-          </View>
-        )}
+      <SortFilterBar
+        sortBy={sortBy}
+        onSortChange={setSortBy}
+        themeColor={accent}
+        filters={filters}
+        onFilterChange={setFilters}
       />
+
+      <View style={{ flex: 1, flexDirection: 'row' }}>
+        {showSidebar && (
+          <ScrollView style={[styles.sidebar, { width: sidebarWidth }]} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingVertical: 8 }}>
+            {[{ id: null, name: 'All', image_url: null }, ...l3List].map((c) => {
+              const on = (c.id || null) === (l3Id || null);
+              const Icon = c.id ? getCategoryIcon(c.name) : LayoutGrid;
+              return (
+                <TouchableOpacity key={c.id || 'all'} onPress={() => handleSelectL3(c.id ? c : null)} activeOpacity={0.75}
+                  accessibilityRole="button" accessibilityState={{ selected: on }}
+                  style={[styles.sideItem, styles.sideItemWide, on && { backgroundColor: '#E8F5EA', borderLeftColor: accent }]}>
+                  <View style={[styles.sideIcon, on && { backgroundColor: '#fff', borderColor: accent }]}>
+                    {c.image_url
+                      ? <ImageWithFallback uri={thumbnailUrl(c.image_url, 80, 80)} style={{ width: 26, height: 26 }} />
+                      : <Icon size={20} color={on ? accent : COLORS.textSecondary} strokeWidth={2} />}
+                  </View>
+                  <Text style={[styles.sideText, { textAlign: 'left', flex: 1 }, on && { color: accent, ...FONTS.bold }]} numberOfLines={3}>{c.name}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        )}
+
+        {loading && !refreshing ? (
+          <ScrollView style={styles.gridBody} showsVerticalScrollIndicator={false}>
+            <ProductGridSkeleton count={cols * 2} cardWidth={cardWidth} />
+          </ScrollView>
+        ) : error?.pageIndex === 0 ? (
+          <View style={styles.center}>
+            <Text style={[styles.empty, { color: COLORS.danger }]}>{error.message}</Text>
+            <TouchableOpacity style={[styles.retryButton, { backgroundColor: activeColor }]} onPress={() => fetchProducts()}>
+              <Text style={styles.retryText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        ) : isL2Overview && l3Sections.length > 0 ? (
+          // Requirement 5: Display products organized into clearly labelled L3 sections
+          <ScrollView
+            style={styles.gridBody}
+            contentContainerStyle={{ paddingHorizontal: pagePadding, paddingVertical: SPACING.md, paddingBottom: 140 }}
+            showsVerticalScrollIndicator={false}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={accent} />}
+          >
+            {l3Sections.map((sec) => (
+              <View key={sec.id} style={styles.l3SectionWrapper}>
+                <View style={styles.l3SectionHeader}>
+                  <View style={styles.l3HeaderTitleRow}>
+                    <Text style={styles.l3SectionTitle}>{sec.name}</Text>
+                    <Text style={styles.l3SectionCount}>({sec.items.length})</Text>
+                  </View>
+                  <TouchableOpacity
+                    onPress={() => handleSelectL3(sec)}
+                    style={styles.l3ViewAllBtn}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={[styles.l3ViewAllText, { color: accent }]}>View All</Text>
+                    <ChevronRight size={14} color={accent} strokeWidth={2.4} />
+                  </TouchableOpacity>
+                </View>
+
+                <View style={[styles.l3ProductGrid, { gap: cardGap }]}>
+                  {sec.items.slice(0, cols * 2).map((item, idx) => (
+                    <View key={item.id} style={{ width: cardWidth }}>
+                      <ProductCard
+                        product={item}
+                        themeColor={accent}
+                        index={idx}
+                        isWishlisted={wishlistIdSet.has(item.id)}
+                        onToggleWishlist={handleToggleWishlist}
+                        onPress={handleProductPress}
+                      />
+                    </View>
+                  ))}
+                </View>
+              </View>
+            ))}
+
+            {unassignedProds.length > 0 && (
+              <View style={styles.l3SectionWrapper}>
+                <View style={styles.l3SectionHeader}>
+                  <Text style={styles.l3SectionTitle}>More in {l2Title}</Text>
+                </View>
+                <View style={[styles.l3ProductGrid, { gap: cardGap }]}>
+                  {unassignedProds.map((item, idx) => (
+                    <View key={item.id} style={{ width: cardWidth }}>
+                      <ProductCard
+                        product={item}
+                        themeColor={accent}
+                        index={idx}
+                        isWishlisted={wishlistIdSet.has(item.id)}
+                        onToggleWishlist={handleToggleWishlist}
+                        onPress={handleProductPress}
+                      />
+                    </View>
+                  ))}
+                </View>
+              </View>
+            )}
+          </ScrollView>
+        ) : (
+          // Dedicated Single L3 / Standard Product Grid
+          <FlatList
+            style={styles.gridBody}
+            data={products}
+            key={`grid-${cols}-${showSidebar}`}
+            numColumns={cols}
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ paddingHorizontal: pagePadding, paddingVertical: SPACING.md, paddingBottom: 140 }}
+            columnWrapperStyle={{ gap: cardGap, marginBottom: cardGap, justifyContent: 'flex-start' }}
+            keyExtractor={(item) => item.id}
+            initialNumToRender={8}
+            maxToRenderPerBatch={6}
+            windowSize={5}
+            ListEmptyComponent={<Text style={styles.empty}>No products found in this category</Text>}
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            onEndReached={onLoadMore}
+            onEndReachedThreshold={0.5}
+            ListFooterComponent={loadingMore ? <ActivityIndicator size="small" color={accent} style={{ margin: SPACING.md }} /> : error ? (
+              <TouchableOpacity style={styles.pageRetry} onPress={() => fetchProducts(error.pageIndex)}>
+                <Text style={[styles.empty, { color: COLORS.danger }]}>{error.message} Tap to retry.</Text>
+              </TouchableOpacity>
+            ) : null}
+            renderItem={({ item, index }) => (
+              <View style={{ width: cardWidth }}>
+                <ProductCard
+                  product={item}
+                  themeColor={accent}
+                  index={index}
+                  isWishlisted={wishlistIdSet.has(item.id)}
+                  onToggleWishlist={handleToggleWishlist}
+                  onPress={handleProductPress}
+                />
+              </View>
+            )}
+          />
+        )}
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
+  gridBody: { flex: 1, minWidth: 0 },
+  retryButton: { paddingHorizontal: SPACING.xl, paddingVertical: SPACING.sm, borderRadius: RADIUS.md },
+  retryText: { color: COLORS.white, ...FONTS.medium },
+  pageRetry: { alignSelf: 'center' },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: COLORS.bg },
   empty: { ...FONTS.caption, textAlign: 'center', padding: SPACING.xxl },
+  topBar: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: SPACING.lg, paddingBottom: 8, backgroundColor: '#fff' },
+  backBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#fff', borderWidth: 1, borderColor: COLORS.borderLight, alignItems: 'center', justifyContent: 'center' },
+  topTitle: { ...FONTS.bold, fontSize: 18, color: COLORS.textPrimary },
+  topSub: { ...FONTS.medium, fontSize: 11, color: COLORS.textMuted, marginTop: 1 },
+  sidebar: { flexGrow: 0, flexShrink: 0, backgroundColor: '#F7FAF8', borderRightWidth: 1, borderRightColor: COLORS.borderLight },
+  sideItem: { paddingVertical: 12, paddingHorizontal: 6, borderLeftWidth: 3, borderLeftColor: 'transparent', alignItems: 'center', gap: 6 },
+  sideItemWide: { flexDirection: 'row', paddingHorizontal: 12, gap: 10 },
+  sideIcon: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#fff', borderWidth: 1, borderColor: COLORS.borderLight, alignItems: 'center', justifyContent: 'center' },
+  sideText: { ...FONTS.medium, fontSize: 11, color: COLORS.textSecondary, lineHeight: 14, textAlign: 'center' },
   breadcrumbBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -458,6 +534,71 @@ const styles = StyleSheet.create({
     ...FONTS.medium,
     fontSize: 12,
     color: COLORS.textPrimary,
+  },
+  mobileL3Container: {
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.borderLight,
+    paddingVertical: 8,
+  },
+  mobileL3Scroll: {
+    paddingHorizontal: SPACING.lg,
+    gap: 8,
+  },
+  mobileL3Chip: {
+    paddingHorizontal: 13,
+    paddingVertical: 6,
+    borderRadius: 16,
+    backgroundColor: '#F3F6F4',
+    borderWidth: 1,
+    borderColor: '#DFE5E1',
+    ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
+  },
+  mobileL3ChipText: {
+    ...FONTS.medium,
+    fontSize: 12,
+    color: COLORS.textPrimary,
+  },
+  l3SectionWrapper: {
+    marginBottom: 28,
+  },
+  l3SectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  l3HeaderTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  l3SectionTitle: {
+    fontFamily: 'PlusJakartaSans_800ExtraBold',
+    fontSize: 17,
+    letterSpacing: -0.3,
+    color: COLORS.textPrimary,
+  },
+  l3SectionCount: {
+    ...FONTS.regular,
+    fontSize: 13,
+    color: COLORS.textMuted,
+  },
+  l3ViewAllBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    paddingVertical: 4,
+    paddingHorizontal: 6,
+    ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
+  },
+  l3ViewAllText: {
+    fontFamily: 'PlusJakartaSans_700Bold',
+    fontSize: 13,
+  },
+  l3ProductGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
   },
 });
 

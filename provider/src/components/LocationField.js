@@ -32,7 +32,9 @@ export default function LocationField({ value, onChange, title, error }) {
             <Text style={styles.emptyText}>No location selected</Text>
           )}
         </View>
-        <TouchableOpacity 
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={value ? 'Change pickup location' : 'Select pickup location'}
           style={styles.actionBtn} 
           onPress={() => setModalVisible(true)}
         >
@@ -44,13 +46,13 @@ export default function LocationField({ value, onChange, title, error }) {
       
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
-      <LocationSelectScreen
+      {modalVisible && <LocationSelectScreen
         visible={modalVisible}
         initialLocation={value}
         title={title}
         onConfirm={handleConfirm}
         onCancel={() => setModalVisible(false)}
-      />
+      />}
     </View>
   );
 }

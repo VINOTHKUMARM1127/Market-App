@@ -4,7 +4,7 @@ import { AwsClient } from "npm:aws4fetch@1.0.20";
 const R2_ACCOUNT_ID = Deno.env.get("R2_ACCOUNT_ID")!;
 const R2_ACCESS_KEY_ID = Deno.env.get("R2_ACCESS_KEY_ID")!;
 const R2_SECRET_ACCESS_KEY = Deno.env.get("R2_SECRET_ACCESS_KEY")!;
-const R2_BUCKET_NAME = Deno.env.get("R2_BUCKET_NAME")!;
+const R2_KYC_BUCKET_NAME = Deno.env.get("R2_KYC_BUCKET_NAME");
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
@@ -72,13 +72,15 @@ Deno.serve(async (req) => {
   }
 
   const { key } = body;
-  if (!key || typeof key !== "string" || !key.startsWith("kyc-docs/")) {
+  if (!key || typeof key !== "string" || !/^kyc-docs\/[A-Za-z0-9_-]+\.[A-Za-z0-9]+$/.test(key)) {
     return json({ error: "Invalid or missing key. Key must start with kyc-docs/" }, 400);
   }
 
+  if (!R2_KYC_BUCKET_NAME) return json({ error: "KYC storage is not configured" }, 503);
+
   try {
     const objectUrl = new URL(
-      `https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com/${R2_BUCKET_NAME}/${key}`
+      `https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com/${R2_KYC_BUCKET_NAME}/${key}`
     );
     // Presigned GET URL, valid for 5 minutes
     objectUrl.searchParams.set("X-Amz-Expires", "300");

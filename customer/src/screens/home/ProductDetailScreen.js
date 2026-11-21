@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator, Platform } from 'react-native';
+import { useDispatch, useSelector } from 'react-redux';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { showAlert } from '../../lib/alert';
 import { addToCartWithSync, clearCartWithSync, selectCartStoreId, selectCartGroupId, selectCartGroupName } from '../../store/slices/cartSlice';
@@ -10,6 +11,7 @@ import ImageWithFallback from '../../components/ImageWithFallback';
 import supabase from '../../lib/supabase';
 import { MapPin, Package, AlertTriangle, Heart, Star, Info, ChevronDown, ChevronUp, Truck, Wrench, Car } from 'lucide-react-native';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
+import DesktopFooter from '../../components/DesktopFooter';
 import ProductCard from '../../components/ProductCard';
 import useRequireAuth from '../../hooks/useRequireAuth';
 
@@ -51,7 +53,7 @@ export default function ProductDetailScreen({ route, navigation }) {
   const wishlistSyncing = useSelector(selectWishlistSyncing);
   const isWishlisted = product ? wishlistIdSet.has(product.id) : false;
   
-  const { isDesktop, isTablet, isLargeDesktop } = useResponsiveLayout();
+  const { isDesktop, isTablet, isLargeDesktop, pagePadding, showFooter } = useResponsiveLayout();
 
   const [productLoading, setProductLoading] = useState(!initialProduct && !!id);
   const [productError, setProductError] = useState(false);
@@ -397,7 +399,7 @@ export default function ProductDetailScreen({ route, navigation }) {
               style={styles.heroImage}
             />
           </View>
-          <View style={styles.titlePriceSection}>
+          {!isDesktop && (<View style={styles.titlePriceSection}>
             <Text style={styles.title}>{product.name}</Text>
             {product.brand ? <Text style={styles.brand}>By {product.brand}</Text> : null}
 
@@ -413,7 +415,7 @@ export default function ProductDetailScreen({ route, navigation }) {
               )}
             </View>
             <Text style={styles.taxText}>(Inclusive of all taxes)</Text>
-          </View>
+          </View>)}
 
           <View style={styles.ratingRow}>
             <View style={styles.ratingBox}>
@@ -436,20 +438,23 @@ export default function ProductDetailScreen({ route, navigation }) {
           <View style={isDesktop ? styles.desktopColRight : undefined}>
             {/* Product Details Info */}
             <View style={styles.section}>
-          <Text style={styles.name}>{product.name}</Text>
-          {product.brand ? <Text style={styles.subtitle}>{product.brand}</Text> : null}
-          
-          {hasDiscount && (
-            <View style={styles.specialBadge}>
-              <Text style={styles.specialBadgeText}>Special Price</Text>
-            </View>
+          {isDesktop && (
+            <>
+              <Text style={[styles.name, styles.nameDesktop]}>{product.name}</Text>
+              {product.brand ? <Text style={styles.subtitle}>{product.brand}</Text> : null}
+              {hasDiscount && (
+                <View style={[styles.specialBadge, { backgroundColor: activeColor }]}>
+                  <Text style={styles.specialBadgeText}>Special Price</Text>
+                </View>
+              )}
+              <View style={styles.priceRow}>
+                <Text style={styles.price}>{price}</Text>
+                {hasDiscount && <Text style={styles.originalPrice}>{originalPrice}</Text>}
+                {hasDiscount && <Text style={[styles.discountText, { color: activeColor }]}>{discountPercent}% OFF</Text>}
+              </View>
+              <Text style={styles.taxText}>(Inclusive of all taxes)</Text>
+            </>
           )}
-          
-          <View style={styles.priceRow}>
-            {hasDiscount && <Text style={styles.originalPrice}>{originalPrice}</Text>}
-            <Text style={styles.price}>{price}</Text>
-            {hasDiscount && <Text style={[styles.discountText, { color: activeColor }]}>{discountPercent}% OFF</Text>}
-          </View>
 
           {/* Variants Selector */}
           {!variantsLoading && variants.length > 0 && product.item_type !== 'service' && product.item_type !== 'vehicle_inquiry' && (
@@ -606,20 +611,21 @@ export default function ProductDetailScreen({ route, navigation }) {
           </View>
         )}
 
+        {showFooter && <DesktopFooter />}
       </ScrollView>
 
       {/* Sticky Bottom bar */}
-      <View style={styles.bottomBar}>
-        <View style={styles.bottomPriceCol}>
+      <View style={[styles.bottomBar, isDesktop && { paddingHorizontal: pagePadding, justifyContent: 'flex-end', gap: 24 }]}>
+        <View style={[styles.bottomPriceCol, isDesktop && { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', minWidth: 140 }]}>
           {hasDiscount && <Text style={styles.bottomOriginalPrice}>{originalPrice}</Text>}
           <Text style={styles.bottomCurrentPrice}>{price}</Text>
         </View>
         {product.item_type === 'service' ? (
           <TouchableOpacity
-            style={[styles.addButton, { backgroundColor: activeColor }]}
+            style={[styles.addButton, isDesktop && { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', width: 340 }, { backgroundColor: activeColor }]}
             onPress={() =>
               navigation.navigate('ServiceRequest', {
-                service: { id: product.category_id || product.id, name: product.name },
+                serviceId: product.category_id || product.id,
               })
             }
             activeOpacity={0.7}
@@ -629,10 +635,10 @@ export default function ProductDetailScreen({ route, navigation }) {
           </TouchableOpacity>
         ) : product.item_type === 'vehicle_inquiry' ? (
           <TouchableOpacity
-            style={[styles.addButton, { backgroundColor: activeColor }]}
+            style={[styles.addButton, isDesktop && { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', width: 340 }, { backgroundColor: activeColor }]}
             onPress={() =>
               navigation.navigate('ServiceRequest', {
-                service: { id: product.category_id || product.id, name: product.name },
+                serviceId: product.category_id || product.id,
               })
             }
             activeOpacity={0.7}
@@ -641,7 +647,7 @@ export default function ProductDetailScreen({ route, navigation }) {
             <Text style={styles.addButtonText}>Check On-Road Price</Text>
           </TouchableOpacity>
         ) : (
-          <TouchableOpacity style={[styles.addButton, { backgroundColor: activeColor }]} onPress={handleAddToCart} activeOpacity={0.7}>
+          <TouchableOpacity style={[styles.addButton, isDesktop && { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', width: 340 }, { backgroundColor: activeColor }]} onPress={handleAddToCart} activeOpacity={0.7}>
             <Package size={20} color={COLORS.white} />
             <Text style={styles.addButtonText}>Add to Cart</Text>
           </TouchableOpacity>
@@ -699,8 +705,8 @@ const styles = StyleSheet.create({
   imageContainer: {
     width: '100%',
     aspectRatio: 1,
-    backgroundColor: COLORS.surfaceLight,
-    borderRadius: RADIUS.xl,
+    backgroundColor: '#F1F8F3',
+    borderRadius: 28,
     overflow: 'hidden',
     justifyContent: 'center',
     alignItems: 'center',
@@ -741,6 +747,7 @@ const styles = StyleSheet.create({
     marginTop: SPACING.sm,
   },
   name: { ...FONTS.h1, fontSize: 20, marginBottom: 4 },
+  nameDesktop: { fontSize: 38, lineHeight: 46, fontFamily: 'PlusJakartaSans_800ExtraBold', letterSpacing: -0.8, marginBottom: 8 },
   subtitle: { ...FONTS.medium, fontSize: 14, color: COLORS.textSecondary, marginBottom: SPACING.md },
   specialBadge: {
     alignSelf: 'flex-start',
@@ -757,7 +764,7 @@ const styles = StyleSheet.create({
     gap: SPACING.sm,
     marginBottom: SPACING.xl,
   },
-  price: { ...FONTS.bold, fontSize: 28, lineHeight: 32, color: COLORS.textPrimary },
+  price: { ...FONTS.bold, fontSize: 28, lineHeight: 34, color: COLORS.textPrimary, fontFamily: 'PlusJakartaSans_800ExtraBold' },
   originalPrice: { ...FONTS.medium, fontSize: 14, color: COLORS.textSecondary, textDecorationLine: 'line-through', marginBottom: 4 },
   discountText: { ...FONTS.bold, fontSize: 14, marginBottom: 4 },
   weightSection: {
@@ -978,6 +985,7 @@ const styles = StyleSheet.create({
   bottomCurrentPrice: { ...FONTS.bold, fontSize: 20, color: COLORS.textPrimary, lineHeight: 24 },
   addButton: { 
     flex: 2,
+    ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
@@ -991,28 +999,29 @@ const styles = StyleSheet.create({
   
   /* Desktop Layout Styles */
   desktopScrollContainer: {
-    padding: SPACING.xl,
+    paddingTop: 32,
+    paddingHorizontal: 48,
     alignItems: 'center',
     width: '100%',
   },
   desktopRow: {
     flexDirection: 'row',
     width: '100%',
-    maxWidth: 1600,
-    gap: SPACING.xxxl,
+    maxWidth: 1344,
+    gap: 64,
     alignItems: 'flex-start',
   },
   desktopColLeft: {
-    flex: 0.9,
+    flex: 1,
     position: 'sticky',
     top: SPACING.xl,
   },
   desktopColRight: {
-    flex: 1.1,
+    flex: 1,
   },
   fullWidthSection: {
     width: '100%',
-    maxWidth: 1600,
+    maxWidth: 1344,
     marginTop: SPACING.xl,
     alignSelf: 'center',
   },

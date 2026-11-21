@@ -7,6 +7,31 @@ export function sortByIdOrder(products, orderedIds) {
 }
 
 /**
+ * Resolves a category ID (L2 or L3) to an array of L3 category IDs.
+ * If the category is an L2, fetches its child L3 category IDs so product queries work.
+ */
+export async function resolveCategoryIds(categoryId) {
+  if (!categoryId) return null;
+  if (Array.isArray(categoryId)) {
+    if (categoryId.length === 0) return null;
+    return categoryId;
+  }
+  try {
+    const { data } = await supabase
+      .from('categories')
+      .select('id')
+      .or(`id.eq.${categoryId},parent_id.eq.${categoryId}`)
+      .eq('is_active', true);
+    if (data && data.length > 0) {
+      return data.map((c) => c.id);
+    }
+  } catch (err) {
+    console.warn('Error resolving category IDs:', err);
+  }
+  return [categoryId];
+}
+
+/**
  * Fetches house stock products (products that don't have a store_products row)
  * and maps them into the same shape as store_products.
  * 
@@ -32,6 +57,8 @@ export async function fetchHouseStockProducts({
   isSearchOrMode
 }) {
   try {
+    const resolvedCatIds = await resolveCategoryIds(categoryId);
+
     let query = supabase
       .from('products')
       .select('id, name, images, section_id, category_id, unit, is_active, created_at, variants:product_variants(id, price, mrp, label, is_default, is_active)')
@@ -43,23 +70,19 @@ export async function fetchHouseStockProducts({
     if (isSearchOrMode && searchQuery) {
       // Sanitize characters that break PostgREST .or() syntax (commas, parentheses, quotes)
       const safeQuery = searchQuery.replace(/[(),"\\]/g, ' ').replace(/\s+/g, ' ').trim();
-      const hasCategories = categoryId && Array.isArray(categoryId) && categoryId.length > 0;
+      const hasCategories = resolvedCatIds && resolvedCatIds.length > 0;
       
       if (safeQuery && hasCategories) {
-        const catList = categoryId.join(',');
+        const catList = resolvedCatIds.join(',');
         query = query.or(`name.ilike.%${safeQuery}%,category_id.in.(${catList})`);
       } else if (safeQuery) {
         query = query.ilike('name', `%${safeQuery}%`);
       } else if (hasCategories) {
-        query = query.in('category_id', categoryId);
+        query = query.in('category_id', resolvedCatIds);
       }
     } else {
-      if (categoryId) {
-        if (Array.isArray(categoryId)) {
-          query = query.in('category_id', categoryId);
-        } else {
-          query = query.eq('category_id', categoryId);
-        }
+      if (resolvedCatIds && resolvedCatIds.length > 0) {
+        query = query.in('category_id', resolvedCatIds);
       }
       if (searchQuery) query = query.ilike('name', `%${searchQuery}%`);
     }
@@ -146,6 +169,8 @@ export async function fetchCatalogProducts({
 
   // Specific store context: fetch from store_products
   try {
+    const resolvedCatIds = await resolveCategoryIds(categoryId);
+
     let query = supabase
       .from('store_products')
       .select('store_id, product_id, price, mrp, is_available, product:products!inner(id, name, images, section_id, category_id, unit, is_active, created_at, variants:product_variants(id, price, mrp, label, is_default, is_active))')
@@ -159,23 +184,19 @@ export async function fetchCatalogProducts({
     if (isSearchOrMode && searchQuery) {
       // Sanitize characters that break PostgREST .or() syntax (commas, parentheses, quotes)
       const safeQuery = searchQuery.replace(/[(),"\\]/g, ' ').replace(/\s+/g, ' ').trim();
-      const hasCategories = categoryId && Array.isArray(categoryId) && categoryId.length > 0;
+      const hasCategories = resolvedCatIds && resolvedCatIds.length > 0;
 
       if (safeQuery && hasCategories) {
-        const catList = categoryId.join(',');
+        const catList = resolvedCatIds.join(',');
         query = query.or(`name.ilike.%${safeQuery}%,category_id.in.(${catList})`, { referencedTable: 'products' });
       } else if (safeQuery) {
         query = query.ilike('product.name', `%${safeQuery}%`);
       } else if (hasCategories) {
-        query = query.in('product.category_id', categoryId);
+        query = query.in('product.category_id', resolvedCatIds);
       }
     } else {
-      if (categoryId) {
-        if (Array.isArray(categoryId)) {
-          query = query.in('product.category_id', categoryId);
-        } else {
-          query = query.eq('product.category_id', categoryId);
-        }
+      if (resolvedCatIds && resolvedCatIds.length > 0) {
+        query = query.in('product.category_id', resolvedCatIds);
       }
       if (searchQuery) query = query.ilike('product.name', `%${searchQuery}%`);
     }

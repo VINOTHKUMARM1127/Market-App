@@ -1,15 +1,16 @@
 import { createSlice, createAsyncThunk, createSelector } from '@reduxjs/toolkit';
 import supabase from '../../lib/supabase';
 import { clearAuth } from './authSlice';
+import { withTimeout } from '../../lib/fetchWithTimeout';
 
 export const fetchWishlist = createAsyncThunk(
   'wishlist/fetchWishlist',
   async (userId, { rejectWithValue }) => {
     try {
-      const { data, error } = await supabase
+      const { data, error } = await withTimeout(supabase
         .from('wishlists')
         .select('product_id, product:products(id, is_active)')
-        .eq('customer_id', userId);
+        .eq('customer_id', userId));
       
       if (error) throw error;
       

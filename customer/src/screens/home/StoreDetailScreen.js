@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, FlatList, StyleSheet, ActivityIndicator, TouchableOpacity } from 'react-native';
+import { View, Text, FlatList, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import { useDispatch, useSelector } from 'react-redux';
 import { Store, Package, LogOut } from 'lucide-react-native';
 import supabase from '../../lib/supabase';
@@ -7,6 +7,8 @@ import { selectActiveColor } from '../../store/slices/themeSlice';
 import { selectStore, resetToAdminStore } from '../../store/slices/storeContextSlice';
 import { fetchCatalogProducts } from '../../lib/productHelpers';
 import ProductCard from '../../components/ProductCard';
+import ProductGridSkeleton from '../../components/ProductGridSkeleton';
+import { withTimeout } from '../../lib/fetchWithTimeout';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 
@@ -22,45 +24,48 @@ export default function StoreDetailScreen({ route, navigation }) {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  const { numColumns, actualContainerWidth, desktopCardWidth, isWeb, isDesktop, isTablet } = useResponsiveLayout();
-  const CARD_GAP = SPACING.sm;
-  const GRID_PADDING = SPACING.md;
-  const CARD_WIDTH = (isWeb && (isDesktop || isTablet)) ? desktopCardWidth : (actualContainerWidth - GRID_PADDING * 2 - CARD_GAP * (numColumns - 1)) / numColumns;
+  const [loadError, setLoadError] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  const { numColumns, productGridCardWidth, pagePadding, cardGap } = useResponsiveLayout();
 
   useEffect(() => {
-    if (!storeId) {
-      setLoading(false);
-      return;
+    let active = true;
+    setLoading(Boolean(storeId));
+    setLoadError(null);
+    setStore(null);
+    setProducts([]);
+    if (!storeId) return;
+
+    async function fetchStore() {
+      const { data, error } = await supabase.from('stores').select('*').eq('id', storeId).single();
+      if (error) throw error;
+      const resolvedName = name || data?.name || 'Store';
+      const resolvedSectionId = sectionId || data?.section_id;
+      const storeContext = { id: storeId, name: resolvedName, sectionId: resolvedSectionId };
+      const items = await fetchCatalogProducts({
+        storeContext: { ...storeContext, isAdminStore: false },
+        sectionId: resolvedSectionId,
+      });
+      return { store: data, storeContext, items };
     }
 
-    async function fetch() {
-      const { data: storeData, error } = await supabase.from('stores').select('*').eq('id', storeId).single();
-      setStore(storeData);
-
-      const resolvedName = name || storeData?.name || 'Store';
-      const resolvedSectionId = sectionId || storeData?.section_id;
-
-      // Set the active store in Redux when viewing this store
-      dispatch(selectStore({ id: storeId, name: resolvedName, sectionId: resolvedSectionId }));
-
-      if (!error && storeData) {
-        const prods = await fetchCatalogProducts({
-          storeContext: { id: storeId, name: resolvedName, sectionId: resolvedSectionId, isAdminStore: false },
-          sectionId: resolvedSectionId
-        });
-        setProducts(prods);
-      }
-      setLoading(false);
-    }
-    fetch();
-  }, [storeId, name, sectionId, dispatch]);
+    withTimeout(fetchStore()).then((result) => {
+      if (!active) return;
+      setStore(result.store);
+      setProducts(result.items);
+      dispatch(selectStore(result.storeContext));
+    }).catch(() => {
+      if (active) setLoadError('Unable to load this store.');
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [storeId, name, sectionId, dispatch, attempt]);
 
   const handleExitStore = () => {
     dispatch(resetToAdminStore());
     navigation.navigate('Home');
   };
-
-  if (loading) return <View style={styles.center}><ActivityIndicator size="large" color={activeColor} /></View>;
 
   return (
     <View style={styles.container}>
@@ -85,27 +90,39 @@ export default function StoreDetailScreen({ route, navigation }) {
         </View>
       )}
 
-      <FlatList
-        data={products}
-        key={`grid-store-${numColumns}`}
-        numColumns={numColumns}
-        contentContainerStyle={{ padding: GRID_PADDING }}
-        columnWrapperStyle={{ gap: CARD_GAP, marginBottom: CARD_GAP, justifyContent: 'flex-start' }}
-        keyExtractor={(item) => item.id}
-        ListEmptyComponent={<Text style={styles.empty}>No products available at this store</Text>}
-        renderItem={({ item }) => (
-          <View style={{ width: CARD_WIDTH }}>
-            <ProductCard
-              product={item}
-              themeColor={activeColor}
-              onPress={() => navigation.navigate('ProductDetail', {
-                product: item,
-                sectionId,
-              })}
-            />
-          </View>
-        )}
-      />
+      {loading ? (
+        <ScrollView showsVerticalScrollIndicator={false}><ProductGridSkeleton /></ScrollView>
+      ) : loadError ? (
+        <View style={styles.center}>
+          <Text style={styles.empty}>{loadError}</Text>
+          <TouchableOpacity onPress={() => setAttempt(attempt + 1)} accessibilityRole="button">
+            <Text style={{ color: activeColor }}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      ) : (
+        <FlatList
+          data={products}
+          key={`grid-store-${numColumns}`}
+          numColumns={numColumns}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingHorizontal: pagePadding, paddingVertical: SPACING.md }}
+          columnWrapperStyle={{ gap: cardGap, marginBottom: cardGap, justifyContent: 'flex-start' }}
+          keyExtractor={(item) => item.id}
+          ListEmptyComponent={<Text style={styles.empty}>No products available at this store</Text>}
+          renderItem={({ item }) => (
+            <View style={{ width: productGridCardWidth }}>
+              <ProductCard
+                product={item}
+                themeColor={activeColor}
+                onPress={() => navigation.navigate('ProductDetail', {
+                  product: item,
+                  sectionId,
+                })}
+              />
+            </View>
+          )}
+        />
+      )}
     </View>
   );
 }

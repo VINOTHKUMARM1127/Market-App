@@ -51,17 +51,28 @@ export function StatusBadge({ status }) {
   return <span className={`badge ${className}`}>{label}</span>;
 }
 
-export function SectionBadge({ section }) {
-  const config = {
-    Groceries: 'bg-groceries/15 text-groceries',
-    Meat:      'bg-meat/15 text-meat',
-    Clothing:  'bg-clothing/15 text-clothing',
-    Services:  'bg-services/15 text-services',
-  };
+export function SectionBadge({ section, color }) {
+  const name = typeof section === 'object' && section !== null ? section.name : section;
+  const themeColor = (typeof section === 'object' && section !== null ? section.theme_color : null) || color;
+
+  if (themeColor) {
+    return (
+      <span
+        className="badge font-medium"
+        style={{
+          backgroundColor: `${themeColor}20`,
+          color: themeColor,
+          borderColor: `${themeColor}40`,
+        }}
+      >
+        {name}
+      </span>
+    );
+  }
 
   return (
-    <span className={`badge ${config[section] || 'badge-neutral'}`}>
-      {section}
+    <span className="badge badge-neutral">
+      {name}
     </span>
   );
 }

@@ -3,15 +3,11 @@ import { createClient } from '@supabase/supabase-js';
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
-if (!supabaseUrl || supabaseUrl === 'your_supabase_url_here') {
-  console.warn(
-    '⚠️ Supabase URL not configured. Set VITE_SUPABASE_URL in .env'
-  );
-}
+export const supabaseConfigured = /^https?:\/\//.test(supabaseUrl || '') && Boolean(supabaseAnonKey);
 
 export const supabase = createClient(
-  supabaseUrl || 'https://placeholder.supabase.co',
-  supabaseAnonKey || 'placeholder-key',
+  supabaseConfigured ? supabaseUrl : 'https://configuration-required.invalid',
+  supabaseConfigured ? supabaseAnonKey : 'configuration-required',
   {
     auth: {
       autoRefreshToken: true,

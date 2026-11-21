@@ -5,9 +5,10 @@ import ServiceProviderOnboardingScreen from '../screens/onboarding/ServiceProvid
 
 const Stack = createNativeStackNavigator();
 
-export default function OnboardingStack() {
+export default function OnboardingStack({ resumeServices }) {
   return (
     <Stack.Navigator
+      initialRouteName={resumeServices ? "ServiceProviderOnboarding" : "SellerOnboarding"}
       screenOptions={{
         headerShown: false,
         animation: 'slide_from_right',

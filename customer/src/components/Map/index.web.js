@@ -1,7 +1,7 @@
 import React, { useRef, useState, useMemo, useEffect } from 'react';
 import { View, StyleSheet, ActivityIndicator, Text } from 'react-native';
 import { COLORS } from '../../constants/theme';
-import { TILE_URL_TEMPLATE, TILE_ATTRIBUTION, TILE_MAX_ZOOM, MAP_KEY_MISSING } from '../../constants/mapConfig';
+import { TILE_URL_TEMPLATE, TILE_ATTRIBUTION, TILE_MAX_ZOOM } from '../../constants/mapConfig';
 
 export const Marker = () => null;
 
@@ -20,12 +20,6 @@ export const MapView = ({
   const [mapReady, setMapReady] = useState(false);
   const [mapError, setMapError] = useState(false);
   const pendingCommandsRef = useRef([]);
-
-  useEffect(() => {
-    if (MAP_KEY_MISSING) {
-      console.warn('Map API key missing');
-    }
-  }, []);
 
   const targetRegion = region || initialRegion;
 
@@ -292,9 +286,9 @@ export const MapView = ({
         title="Map"
         sandbox="allow-scripts allow-same-origin"
       />
-      {(MAP_KEY_MISSING || mapError) && (
+      {mapError && (
         <View style={styles.errorOverlay}>
-          <Text style={styles.errorText}>{MAP_KEY_MISSING ? 'Map key missing' : 'Map could not load.'}</Text>
+          <Text style={styles.errorText}>Map could not load.</Text>
         </View>
       )}
     </View>

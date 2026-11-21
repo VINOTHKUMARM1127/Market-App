@@ -1,69 +1,46 @@
 import React, { useState } from 'react';
 import {
-  View, Text, TextInput, TouchableOpacity, StyleSheet,
-  KeyboardAvoidingView, Platform, Alert, ActivityIndicator, ScrollView,
+  View, Text, TextInput, StyleSheet,
+  KeyboardAvoidingView, Platform, ActivityIndicator, ScrollView,
 } from 'react-native';
 import AnimatedPressable from '../../components/AnimatedPressable';
 import { Store } from '../../constants/icons';
 import supabase from '../../lib/supabase';
+import { withTimeout } from '../../lib/fetchWithTimeout';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
 export default function LoginScreen({ route, navigation }) {
-  const { role } = route.params;
+  const role = route.params?.role ?? 'store_owner';
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
-
-  const roleLabel = role === 'store_owner'
-    ? 'Seller / Service Provider'
-    : 'Delivery Partner';
+  const [errorMessage, setErrorMessage] = useState('');
 
   async function handleSendOtp() {
-    if (!email.trim()) {
-      Alert.alert('Error', 'Please enter your email');
+    if (loading) return;
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      setErrorMessage('Enter a valid email address.');
       return;
     }
-    setLoading(true);
-    try {
-      // 1. Check if email already exists in a conflicting role
-      const { data: conflictMsg, error: conflictErr } = await supabase.rpc('check_email_conflict', {
-        p_email: email.trim(),
-        p_attempted_role: role,
-      });
 
-      if (conflictErr) {
-        // If function doesn't exist on Supabase DB schema yet, log warning and proceed to send OTP
-        console.warn('check_email_conflict RPC skipped:', conflictErr.message);
-      } else if (conflictMsg) {
-        Alert.alert(
-          'Account Conflict',
-          conflictMsg,
-          [
-            { text: 'OK', onPress: () => setLoading(false) },
-          ]
-        );
-        return; // Do not proceed to send OTP
+    setLoading(true);
+    setErrorMessage('');
+    try {
+      const { data, error } = await withTimeout(supabase.rpc('check_email_conflict', {
+        p_email: normalizedEmail,
+        p_attempted_role: role,
+      }));
+      if (error && error.code !== 'PGRST202') throw error;
+      if (data) {
+        setErrorMessage(data);
+        return;
       }
 
-      await sendOtp();
-    } catch (err) {
-      Alert.alert('Error', err.message);
-      setLoading(false);
-    }
-  }
-
-  async function sendOtp() {
-    try {
-      // Pass the chosen role in metadata so handle_new_user() sets it correctly
-      const { error } = await supabase.auth.signInWithOtp({
-        email: email.trim(),
-        options: {
-          data: { role },
-        },
-      });
-      if (error) throw error;
-      navigation.navigate('Otp', { email: email.trim() });
-    } catch (err) {
-      Alert.alert('Error', err.message);
+      const { error: sendError } = await withTimeout(supabase.auth.signInWithOtp({ email: normalizedEmail }));
+      if (sendError) throw sendError;
+      navigation.navigate('Otp', { email: normalizedEmail });
+    } catch (error) {
+      setErrorMessage(error.message || 'Unable to send a verification code.');
     } finally {
       setLoading(false);
     }
@@ -72,15 +49,15 @@ export default function LoginScreen({ route, navigation }) {
   return (
     <KeyboardAvoidingView
       style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <View style={styles.header}>
           <View style={styles.iconContainer}>
             <Store color={COLORS.brand} size={50} strokeWidth={2.5} />
           </View>
-          <Text style={styles.title}>{roleLabel}</Text>
-          <Text style={styles.subtitle}>Enter your email to continue</Text>
+          <Text style={styles.title}>Seller / Service Provider</Text>
+          <Text style={styles.subtitle}>Sign in with your email</Text>
         </View>
 
         <View style={styles.form}>
@@ -88,7 +65,10 @@ export default function LoginScreen({ route, navigation }) {
           <TextInput
             style={styles.input}
             value={email}
-            onChangeText={setEmail}
+            onChangeText={(value) => { setEmail(value); setErrorMessage(''); }}
+            editable={!loading}
+            accessibilityLabel="Email address"
+            onSubmitEditing={handleSendOtp}
             placeholder="you@example.com"
             placeholderTextColor={COLORS.textMuted}
             keyboardType="email-address"
@@ -96,8 +76,10 @@ export default function LoginScreen({ route, navigation }) {
             autoComplete="email"
           />
 
+          {errorMessage && <Text accessibilityRole="alert" style={styles.error}>{errorMessage}</Text>}
           <AnimatedPressable
             style={[styles.button, loading && styles.buttonDisabled]}
+            accessibilityRole="button"
             onPress={handleSendOtp}
             disabled={loading}
           >
@@ -121,6 +103,9 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     justifyContent: 'center',
     padding: SPACING.xxl,
+    width: '100%',
+    maxWidth: 480,
+    alignSelf: 'center',
   },
   header: { alignItems: 'center', marginBottom: 40 },
   iconContainer: { 
@@ -134,6 +119,7 @@ const styles = StyleSheet.create({
   title: { ...FONTS.h1, fontSize: 24 },
   subtitle: { ...FONTS.caption, fontSize: 14, marginTop: 4 },
   form: { gap: SPACING.lg },
+  error: { ...FONTS.regular, color: COLORS.danger },
   label: { ...FONTS.medium, color: COLORS.textSecondary, fontSize: 13 },
   input: {
     backgroundColor: COLORS.surfaceLight,
