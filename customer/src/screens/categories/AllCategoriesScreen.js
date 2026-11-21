@@ -1,361 +1,155 @@
-import React, { useEffect, useState, useRef } from 'react';
-import { View, Text, FlatList, StyleSheet, ActivityIndicator, TouchableOpacity, Platform } from 'react-native';
-import { useSelector } from 'react-redux';
+import React, { useEffect, useRef, useState } from 'react';
+import { View, Text, ScrollView, StyleSheet, ActivityIndicator, TouchableOpacity } from 'react-native';
+import { useSelector, useDispatch } from 'react-redux';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Search } from 'lucide-react-native';
 import supabase from '../../lib/supabase';
-import { selectActiveSectionId, selectActiveColor, selectActiveSection } from '../../store/slices/themeSlice';
-import { selectActiveStore } from '../../store/slices/storeContextSlice';
-import { fetchCatalogProducts } from '../../lib/productHelpers';
-import SectionSwitcher from '../../components/SectionSwitcher';
-import CategorySidebarItem from '../../components/CategorySidebarItem';
-import SubcategoryTile from '../../components/SubcategoryTile';
-import ProductCard from '../../components/ProductCard';
-import { COLORS, SPACING, FONTS } from '../../constants/theme';
+import { fetchSections, selectSections, setActiveSection } from '../../store/slices/themeSlice';
+import DesktopFooter from '../../components/DesktopFooter';
+import CategoryTile from '../../components/CategoryTile';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
+import { COLORS, FONTS } from '../../constants/theme';
 
-export default function AllCategoriesScreen({ route, navigation }) {
-  const activeSectionId = useSelector(selectActiveSectionId);
-  const activeSection = useSelector(selectActiveSection);
-  const activeColor = useSelector(selectActiveColor);
-  const activeStore = useSelector(selectActiveStore);
-  const { showDesktopHeader, showDesktopSidebar, numColumns, actualContainerWidth, desktopCardWidth, isWeb, isDesktop, isTablet } = useResponsiveLayout();
-  const preselectCategoryId = route.params?.preselectCategoryId || null;
-
-  const [topCategories, setTopCategories] = useState([]);
-  const [subCategories, setSubCategories] = useState([]);
-  const [directProducts, setDirectProducts] = useState([]); // Fallback when 0 subcategories
-  
-  const [dataSectionId, setDataSectionId] = useState(null);
-  
-  const [selectedCategoryId, setSelectedCategoryId] = useState(null);
-  const [loading, setLoading] = useState(true);
-
-  // Explicit responsive sidebar widths: Web: 240px; Mobile: 85px
-  const sidebarWidth = (isWeb && (isDesktop || isTablet)) ? 240 : 85;
-  const leftSidebarWidth = showDesktopSidebar ? 0 : sidebarWidth;
-  const contentWidth = actualContainerWidth - leftSidebarWidth;
-  const CARD_WIDTH = (isWeb && (isDesktop || isTablet)) ? desktopCardWidth : (contentWidth - SPACING.sm * 2 - SPACING.md * (numColumns - 1)) / numColumns;
-  const [loadingRight, setLoadingRight] = useState(false);
-  
-  const requestIdRef = useRef(0);
-
-  const [error, setError] = useState(null);
+export default function AllCategoriesScreen({ navigation }) {
+  const dispatch = useDispatch();
+  const sections = useSelector(selectSections);
+  const catalogLoading = useSelector((state) => state.theme.loading);
+  const insets = useSafeAreaInsets();
+  const { actualContainerWidth, showDesktopHeader, width, pagePadding, showFooter } = useResponsiveLayout();
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState(null);
+  const scrollRef = useRef(null);
+  const anchors = useRef({});
+  const sectionStart = useRef(0);
 
   useEffect(() => {
-    if (activeSectionId) {
-      // Clear old data immediately
-      setDataSectionId(activeSectionId);
-      setTopCategories([]);
-      setSubCategories([]);
-      setDirectProducts([]);
-      setSelectedCategoryId(null);
-      setError(null);
-      fetchTopCategories();
-    }
-  }, [activeSectionId]);
-
-  useEffect(() => {
-    if (selectedCategoryId) {
-      fetchRightContent(selectedCategoryId);
-    }
-  }, [selectedCategoryId]);
-
-  useEffect(() => {
-    if (preselectCategoryId && topCategories.length > 0) {
-      const match = topCategories.find((c) => c.id === preselectCategoryId);
-      if (match && match.id !== selectedCategoryId) {
-        setSelectedCategoryId(match.id);
-      }
-    }
-  }, [preselectCategoryId, topCategories]);
-
-  async function fetchTopCategories() {
-    const currentRequestId = ++requestIdRef.current;
-    setLoading(true);
-    setError(null);
-    const { data, error: fetchErr } = await supabase
-      .from('categories')
-      .select('*')
-      .eq('section_id', activeSectionId)
-      .is('parent_id', null)
-      .eq('is_active', true)
-      .order('sort_order');
-      
-    if (currentRequestId !== requestIdRef.current) return;
-    
-    if (fetchErr) {
-      setError('Failed to load categories. Please try again.');
-      setLoading(false);
-      return;
-    }
-    
-    const categories = data || [];
-    setTopCategories(categories);
-    if (preselectCategoryId && categories.find(c => c.id === preselectCategoryId)) {
-      setSelectedCategoryId(preselectCategoryId);
-    } else if (categories.length > 0) {
-      setSelectedCategoryId(categories[0].id);
-    } else {
-      setSelectedCategoryId(null);
-      setSubCategories([]);
-      setDirectProducts([]);
-    }
-    setLoading(false);
-  }
-
-  async function fetchRightContent(categoryId) {
-    const currentRequestId = ++requestIdRef.current;
-    setLoadingRight(true);
-    setError(null);
-    
-    // Check for subcategories first
-    const { data: subs, error: subsErr } = await supabase
-      .from('categories')
-      .select('*')
-      .eq('parent_id', categoryId)
-      .eq('is_active', true)
-      .order('sort_order');
-      
-    if (currentRequestId !== requestIdRef.current) return;
-      
-    if (subsErr) {
-      setError('Failed to load subcategories. Please try again.');
-      setLoadingRight(false);
-      return;
-    }
-      
-    if (subs && subs.length > 0) {
-      setSubCategories(subs);
-      setDirectProducts([]);
-    } else {
-      // Fallback: fetch direct products
-      setSubCategories([]);
+    let active = true;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
+    async function load() {
       try {
-        const prods = await fetchCatalogProducts({
-          storeContext: activeStore,
-          categoryId,
-          limit: 20,
-        });
-        if (currentRequestId !== requestIdRef.current) return;
-        setDirectProducts(prods || []);
-      } catch (_err) {
-        console.error('Load products error:', _err);
-        if (currentRequestId !== requestIdRef.current) return;
-        setError('Failed to load products. Please try again.');
+        const { data, error } = await supabase.from('categories')
+          .select('id, name, image_url, section_id, item_type')
+          .is('parent_id', null).eq('is_active', true).order('sort_order')
+          .abortSignal(controller.signal);
+        if (error) throw error;
+        if (active) setResult({ attempt, categories: data || [] });
+      } catch {
+        if (active) setResult({ attempt, error: true });
+      } finally {
+        clearTimeout(timeout);
       }
     }
-    setLoadingRight(false);
+    load();
+    return () => {
+      active = false;
+      clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [attempt]);
+
+  function retry() {
+    if (!sections.length) dispatch(fetchSections());
+    setAttempt((value) => value + 1);
   }
 
-  const selectedCategory = topCategories.find((c) => c.id === selectedCategoryId);
+  const loading = catalogLoading || result?.attempt !== attempt;
+  const blocks = sections.map((section) => ({
+    section,
+    categories: (result?.categories || []).filter((category) => category.section_id === section.id),
+  })).filter((block) => block.categories.length > 0);
 
-  const handleSubcategoryPress = (subcategory) => {
-    if (subcategory.isAllTile) {
-      navigation.navigate('ProductList', {
-        title: `All ${selectedCategory?.name || 'Products'}`,
-        source: 'category',
-        categoryId: selectedCategory?.id,
-        sectionId: activeSectionId,
-      });
-      return;
+  const cols = width >= 1180 ? 7 : width >= 1024 ? 6 : width >= 768 ? 5 : width >= 360 ? 4 : 3;
+  const gap = width >= 768 ? 16 : 8;
+  const tileWidth = Math.floor((actualContainerWidth - pagePadding * 2 - gap * (cols - 1)) / cols);
+
+  function open(category, section) {
+    dispatch(setActiveSection(section.id));
+    if (category.item_type === 'service' || section.name === 'Services') {
+      navigation.navigate('ServiceSubcategories', { categoryId: category.id, title: category.name });
+    } else {
+      navigation.navigate('ProductList', { categoryId: category.id });
     }
-    navigation.navigate('ProductList', {
-      title: subcategory.name,
-      source: 'category',
-      categoryId: subcategory.id,
-      sectionId: activeSectionId,
-    });
-  };
-
-  const rightPaneItems = React.useMemo(() => {
-    if (!subCategories || subCategories.length === 0) return [];
-    if (!selectedCategory) return subCategories;
-    return [
-      {
-        id: `__all__${selectedCategory.id}`,
-        name: selectedCategory.name,
-        isAllTile: true,
-      },
-      ...subCategories,
-    ];
-  }, [subCategories, selectedCategory]);
-
-  if (loading || dataSectionId !== activeSectionId) {
-    return <View style={styles.center}><ActivityIndicator size="large" color={activeColor} /></View>;
-  }
-
-  if (error && topCategories.length === 0) {
-    return (
-      <View style={[styles.center, { padding: SPACING.xl }]}>
-        <Text style={[styles.fallbackTitle, { marginBottom: SPACING.md, textAlign: 'center' }]}>{error}</Text>
-        <TouchableOpacity 
-          style={{ backgroundColor: activeColor, paddingHorizontal: SPACING.lg, paddingVertical: SPACING.sm, borderRadius: 8 }}
-          onPress={fetchTopCategories}
-        >
-          <Text style={{ color: COLORS.white, ...FONTS.medium }}>Retry</Text>
-        </TouchableOpacity>
-      </View>
-    );
   }
 
   return (
     <View style={styles.container}>
-      {/* Header */}
-      {!showDesktopHeader && (
-        <View style={[styles.header, { backgroundColor: activeColor }]}>
-          <SectionSwitcher />
+      <ScrollView
+        ref={scrollRef}
+        contentContainerStyle={{
+          paddingTop: showDesktopHeader ? 22 : insets.top + 12,
+          paddingBottom: showFooter ? 0 : 24,
+          paddingHorizontal: pagePadding,
+        }}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.header}>
+          <Text accessibilityRole="header" style={[styles.title, showDesktopHeader && styles.titleWide]}>Categories</Text>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Search products" style={styles.search}
+            onPress={() => navigation.navigate('HomeTab', { screen: 'Search' })}>
+            <Search size={21} color={COLORS.brandDark} />
+          </TouchableOpacity>
         </View>
-      )}
 
-      <View style={styles.content}>
-        {/* Left Sidebar (Hidden on Desktop since global sidebar exists) */}
-        {!showDesktopSidebar && (
-          <View style={styles.sidebar}>
-          <FlatList
-            data={topCategories}
-            keyExtractor={(item) => item.id}
-            initialNumToRender={8}
-            maxToRenderPerBatch={6}
-            windowSize={5}
-            removeClippedSubviews={true}
-            showsVerticalScrollIndicator={false}
-            renderItem={({ item }) => (
-              <CategorySidebarItem
-                category={item}
-                isActive={selectedCategoryId === item.id}
-                onPress={(cat) => setSelectedCategoryId(cat.id)}
-                themeColor={activeColor}
-              />
-            )}
-          />
+        {loading ? (
+          <ActivityIndicator accessibilityLabel="Loading categories" style={styles.loading} color={COLORS.brand} />
+        ) : result?.error || !sections.length ? (
+          <View style={styles.loading}>
+            <Text accessibilityRole="alert" style={styles.message}>Could not load categories. Check your connection.</Text>
+            <TouchableOpacity accessibilityRole="button" style={styles.retry} onPress={retry}>
+              <Text style={styles.retryText}>Try again</Text>
+            </TouchableOpacity>
+          </View>
+        ) : !blocks.length ? (
+          <Text style={styles.message}>There are no categories to browse yet.</Text>
+        ) : (
+          <View onLayout={(event) => { sectionStart.current = event.nativeEvent.layout.y; }}>
+            <Text accessibilityRole="header" style={styles.departmentsTitle}>Explore departments</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.departments}>
+              {blocks.map(({ section, categories }, index) => (
+                <CategoryTile
+                  key={section.id} name={section.name} imageUrl={section.image_url || categories[0].image_url}
+                  index={index} width={112} featured
+                  onPress={() => scrollRef.current?.scrollTo({ y: sectionStart.current + (anchors.current[section.id] || 0), animated: true })}
+                />
+              ))}
+            </ScrollView>
+            {blocks.map(({ section, categories }) => (
+              <View key={section.id} style={styles.block}
+                onLayout={(event) => { anchors.current[section.id] = event.nativeEvent.layout.y; }}>
+                <View style={styles.blockHeader}>
+                  <Text accessibilityRole="header" style={styles.blockTitle}>{section.name}</Text>
+                </View>
+                <View style={[styles.grid, { gap, rowGap: gap + 8 }]}>
+                  {categories.map((category, index) => (
+                    <CategoryTile key={category.id} name={category.name} imageUrl={category.image_url}
+                      index={index} width={tileWidth} onPress={() => open(category, section)} />
+                  ))}
+                </View>
+              </View>
+            ))}
           </View>
         )}
-
-        {/* Right Content */}
-        <View style={styles.mainContent}>
-          {loadingRight ? (
-            <View style={styles.center}><ActivityIndicator size="large" color={activeColor} /></View>
-          ) : subCategories.length > 0 ? (
-            <FlatList
-              data={rightPaneItems}
-              keyExtractor={(item) => item.id}
-              initialNumToRender={10}
-              maxToRenderPerBatch={8}
-              windowSize={5}
-              removeClippedSubviews={true}
-              key={`grid-cat-${numColumns}`}
-              numColumns={numColumns}
-              contentContainerStyle={styles.rightPadding}
-              columnWrapperStyle={styles.rowWrapper}
-              renderItem={({ item }) => (
-                <View style={[styles.gridItem, { width: CARD_WIDTH }]}>
-                  <SubcategoryTile 
-                    category={item} 
-                    isAllTile={item.isAllTile}
-                    sectionIcon={activeSection?.icon}
-                    onPress={handleSubcategoryPress} 
-                    themeColor={activeColor}
-                  />
-                </View>
-              )}
-            />
-          ) : (
-            <FlatList
-              data={directProducts}
-              keyExtractor={(item) => item.id}
-              initialNumToRender={8}
-              maxToRenderPerBatch={6}
-              windowSize={5}
-              removeClippedSubviews={true}
-              getItemLayout={(data, index) => ({
-                length: 280,
-                offset: 280 * Math.floor(index / 2),
-                index,
-              })}
-              key={`grid-prod-${numColumns}`}
-              numColumns={numColumns}
-              contentContainerStyle={styles.rightPadding}
-              columnWrapperStyle={styles.rowWrapper}
-              ListHeaderComponent={
-                <View style={styles.fallbackHeader}>
-                  <Text style={styles.fallbackTitle}>Products</Text>
-                  <Text style={styles.fallbackDesc}>No subcategories yet</Text>
-                </View>
-              }
-              ListEmptyComponent={<Text style={styles.empty}>No products available</Text>}
-              renderItem={({ item }) => (
-                <View style={[styles.gridItem, { width: CARD_WIDTH }]}>
-                  <ProductCard
-                    product={item}
-                    themeColor={activeColor}
-                    onPress={() => navigation.navigate('ProductDetail', { product: item, sectionId: activeSectionId, storeId: item.store_id || null, storeName: item.store_name || null })}
-                  />
-                </View>
-              )}
-            />
-          )}
-        </View>
-      </View>
+        {showFooter && <View style={{ marginHorizontal: -pagePadding, marginTop: 32 }}><DesktopFooter /></View>}
+      </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.bg },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  header: {
-    paddingTop: 48,
-    paddingBottom: SPACING.md,
-    borderBottomLeftRadius: 24,
-    borderBottomRightRadius: 24,
-    elevation: 4,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.15,
-    shadowRadius: 12,
-    zIndex: 10,
-  },
-  content: {
-    flex: 1,
-    flexDirection: 'row',
-  },
-  sidebar: {
-    backgroundColor: COLORS.surface,
-    borderRightWidth: 1,
-    borderRightColor: COLORS.borderLight,
-    ...(Platform.OS === 'web' ? { width: 240 } : { width: 85 }),
-  },
-  mainContent: {
-    flex: 1,
-    backgroundColor: COLORS.bg,
-  },
-  rightPadding: {
-    padding: SPACING.sm,
-  },
-  rowWrapper: {
-    justifyContent: 'flex-start',
-    gap: SPACING.md,
-    marginBottom: SPACING.md,
-  },
-  gridItem: {
-    marginBottom: SPACING.sm,
-  },
-  fallbackHeader: {
-    marginBottom: SPACING.md,
-    paddingHorizontal: SPACING.xs,
-  },
-  fallbackTitle: {
-    ...FONTS.bold,
-    fontSize: 16,
-    color: COLORS.textPrimary,
-  },
-  fallbackDesc: {
-    ...FONTS.regular,
-    fontSize: 12,
-    color: COLORS.textMuted,
-  },
-  empty: {
-    ...FONTS.caption,
-    textAlign: 'center',
-    padding: SPACING.xl,
-  }
+  container: { flex: 1, backgroundColor: COLORS.surface },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 16, marginBottom: 18 },
+  title: { ...FONTS.h1, fontSize: 29, color: COLORS.textPrimary },
+  titleWide: { fontSize: 38, lineHeight: 46 },
+  search: { width: 44, height: 44, borderRadius: 15, backgroundColor: '#EDF5ED', alignItems: 'center', justifyContent: 'center' },
+  loading: { marginTop: 32, alignSelf: 'center', alignItems: 'center' },
+  message: { ...FONTS.medium, color: COLORS.textSecondary, textAlign: 'center', marginVertical: 16 },
+  retry: { paddingHorizontal: 20, paddingVertical: 10, borderRadius: 10, backgroundColor: COLORS.brandDark },
+  retryText: { ...FONTS.semibold, color: COLORS.white },
+  departmentsTitle: { ...FONTS.bold, fontSize: 17, color: COLORS.textPrimary, marginBottom: 12 },
+  departments: { gap: 10, paddingBottom: 12 },
+  block: { marginTop: 24 },
+  blockHeader: { borderTopWidth: 1, borderColor: COLORS.borderLight, paddingTop: 17, marginBottom: 14 },
+  blockTitle: { ...FONTS.bold, fontSize: 20, color: COLORS.textPrimary },
+  grid: { flexDirection: 'row', flexWrap: 'wrap' },
 });

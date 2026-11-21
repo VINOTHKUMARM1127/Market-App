@@ -11,6 +11,7 @@ import { MapPin, Check, AlertTriangle } from 'lucide-react-native';
 import Animated, { useSharedValue, useAnimatedStyle, withSpring } from 'react-native-reanimated';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import MapView, { Marker } from '../../components/Map';
+import RequireLogin from '../../components/RequireLogin';
 import { MAP_API_KEY } from '../../constants/mapConfig';
 
 export default function AddAddressScreen({ navigation }) {
@@ -29,9 +30,10 @@ export default function AddAddressScreen({ navigation }) {
   const [suggestions, setSuggestions] = useState([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const abortControllerRef = useRef(null);
+  const hasPin = Number.isFinite(lat) && Number.isFinite(lng);
 
   useEffect(() => {
-    if (address.length < 3) {
+    if (!MAP_API_KEY || address.length < 3) {
       setSuggestions([]);
       setShowSuggestions(false);
       return;
@@ -89,11 +91,9 @@ export default function AddAddressScreen({ navigation }) {
       setLowConfidenceWarning(lowConfidence);
       setLocationHint(null);
 
-      const location = { coords };
-
-      // Reverse geocode
+      if (!MAP_API_KEY) return;
       try {
-        const res = await fetch(`https://api.geoapify.com/v1/geocode/reverse?lat=${location.coords.latitude}&lon=${location.coords.longitude}&apiKey=${MAP_API_KEY}`);
+        const res = await fetch(`https://api.geoapify.com/v1/geocode/reverse?lat=${coords.latitude}&lon=${coords.longitude}&apiKey=${MAP_API_KEY}`);
         const data = await res.json();
         if (data && data.features && data.features.length > 0) {
           setAddress(data.features[0].properties.formatted);
@@ -146,11 +146,12 @@ export default function AddAddressScreen({ navigation }) {
   }
 
   async function handleSave() {
+    if (saving || !profile?.id) return;
     if (!address.trim()) {
       showAlert('Required', 'Please enter an address');
       return;
     }
-    if (!lat || !lng) {
+    if (!hasPin) {
       showAlert('Pin Required', 'Please use "Current Location" or "Locate on Map" to set a delivery pin before saving.');
       return;
     }
@@ -188,6 +189,7 @@ export default function AddAddressScreen({ navigation }) {
   const { isDesktop } = useResponsiveLayout();
 
   return (
+    <RequireLogin>
     <ScrollView style={styles.container} contentContainerStyle={[styles.scroll, isDesktop && styles.desktopScroll]}>
       <View style={isDesktop ? styles.desktopFormContainer : undefined}>
       {/* Label selector */}
@@ -222,13 +224,13 @@ export default function AddAddressScreen({ navigation }) {
       {/* Address */}
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: SPACING.lg, marginBottom: SPACING.sm }}>
         <Text style={[styles.fieldLabel, { marginTop: 0, marginBottom: 0 }]}>Address</Text>
-        <TouchableOpacity onPress={handleSearchAddress} disabled={searching}>
+        {MAP_API_KEY ? <TouchableOpacity onPress={handleSearchAddress} disabled={searching}>
           {searching ? (
             <ActivityIndicator size="small" color={activeColor} />
           ) : (
             <Text style={{ ...FONTS.medium, color: activeColor, fontSize: 13 }}>Locate on Map</Text>
           )}
-        </TouchableOpacity>
+        </TouchableOpacity> : null}
       </View>
       <View style={{ position: 'relative', zIndex: 10 }}>
         <TextInput
@@ -272,8 +274,8 @@ export default function AddAddressScreen({ navigation }) {
         <MapView
           style={styles.mapPreview}
           region={{
-            latitude: lat || 11.3323,
-            longitude: lng || 77.1264,
+            latitude: lat ?? 11.3323,
+            longitude: lng ?? 77.1264,
             latitudeDelta: 0.005,
             longitudeDelta: 0.005,
           }}
@@ -283,7 +285,7 @@ export default function AddAddressScreen({ navigation }) {
               const newLng = e.nativeEvent.coordinate.longitude;
               setLat(newLat);
               setLng(newLng);
-              // Reverse geocode when map is tapped
+              if (!MAP_API_KEY) return;
               try {
                 const res = await fetch(`https://api.geoapify.com/v1/geocode/reverse?lat=${newLat}&lon=${newLng}&apiKey=${MAP_API_KEY}`);
                 const data = await res.json();
@@ -296,12 +298,12 @@ export default function AddAddressScreen({ navigation }) {
             }
           }}
         >
-          {lat && lng && <Marker coordinate={{ latitude: lat, longitude: lng }} />}
+          {hasPin && <Marker coordinate={{ latitude: lat, longitude: lng }} />}
         </MapView>
         <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: SPACING.sm }}>
           <MapPin size={14} color={COLORS.textMuted} style={{ marginRight: 4 }} />
           <Text style={styles.coords}>
-            {lat ? `${lat.toFixed(4)}, ${lng.toFixed(4)}` : 'No pin set'} (Tap map to {lat ? 'move pin' : 'drop pin'})
+            {hasPin ? `${lat.toFixed(4)}, ${lng.toFixed(4)}` : 'No pin set'} (Tap map to {hasPin ? 'move pin' : 'drop pin'})
           </Text>
         </View>
         {lowConfidenceWarning && (
@@ -333,6 +335,7 @@ export default function AddAddressScreen({ navigation }) {
       </Animated.View>
       </View>
     </ScrollView>
+    </RequireLogin>
   );
 }
 

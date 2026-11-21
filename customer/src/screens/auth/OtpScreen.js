@@ -6,19 +6,19 @@ import {
 import { showAlert } from '../../lib/alert';
 import supabase from '../../lib/supabase';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
+import AuthLayout from '../../components/AuthLayout';
 
 export default function OtpScreen({ route, navigation }) {
-  const { email } = route.params;
+  const email = route.params?.email;
   const [otp, setOtp] = useState(['', '', '', '', '', '']);
   const [loading, setLoading] = useState(false);
   const inputs = useRef([]);
 
   useEffect(() => {
-    // Autofocus first input on mount
-    setTimeout(() => {
-      inputs.current[0]?.focus();
-    }, 100);
-  }, []);
+    if (!email) return;
+    const timer = setTimeout(() => inputs.current[0]?.focus(), 100);
+    return () => clearTimeout(timer);
+  }, [email]);
 
   function handleChange(text, index) {
     // Paste support: if pasting multiple digits
@@ -95,8 +95,25 @@ export default function OtpScreen({ route, navigation }) {
     }
   }
 
+  if (!email) {
+    return (
+      <View style={styles.container}>
+        <AuthLayout>
+          <View style={styles.header}>
+            <Text style={styles.title}>Start sign-in again</Text>
+            <Text style={styles.subtitle}>Enter your email to request a verification code.</Text>
+          </View>
+          <TouchableOpacity style={styles.button} accessibilityRole="button" onPress={() => navigation.replace('Login')}>
+            <Text style={styles.buttonText}>Go to sign-in</Text>
+          </TouchableOpacity>
+        </AuthLayout>
+      </View>
+    );
+  }
+
   return (
     <View style={styles.container}>
+      <AuthLayout>
       <View style={styles.header}>
         <Text style={styles.title}>Verify Email</Text>
         <Text style={styles.subtitle}>Enter the 6-digit code sent to</Text>
@@ -136,6 +153,7 @@ export default function OtpScreen({ route, navigation }) {
       <TouchableOpacity onPress={handleResend} style={styles.resend}>
         <Text style={styles.resendText}>Didn't receive the code? <Text style={styles.resendLink}>Resend</Text></Text>
       </TouchableOpacity>
+      </AuthLayout>
     </View>
   );
 }

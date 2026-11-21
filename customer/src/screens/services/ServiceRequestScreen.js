@@ -1,9 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
 import { showAlert } from '../../lib/alert';
 import { useSelector } from 'react-redux';
 import supabase from '../../lib/supabase';
-import { selectActiveColor } from '../../store/slices/themeSlice';
 import DynamicForm from '../../components/DynamicForm';
 import RequireLogin from '../../components/RequireLogin';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
@@ -14,11 +13,34 @@ import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
  * No cart, no checkout, no price display. Just writes to service_requests.
  */
 export default function ServiceRequestScreen({ route, navigation }) {
-  const { service } = route.params || {};
+  const serviceId = route.params?.serviceId || route.params?.service?.id;
+  const [service, setService] = useState(null);
+  const [serviceLookup, setServiceLookup] = useState('loading');
+  const [lookupAttempt, setLookupAttempt] = useState(0);
   const { profile } = useSelector((state) => state.auth);
-  const activeColor = useSelector(selectActiveColor);
+  const activeColor = COLORS.service;
   const [values, setValues] = useState({});
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setService(null);
+    if (!serviceId) {
+      setServiceLookup('missing');
+      return;
+    }
+    setServiceLookup('loading');
+    supabase.from('categories').select('id, name')
+      .eq('id', serviceId).eq('is_active', true).in('item_type', ['service', 'vehicle_inquiry'])
+      .maybeSingle().then(({ data, error }) => {
+        if (!active) return;
+        setService(data);
+        setServiceLookup(error ? 'error' : data ? 'ready' : 'missing');
+      }).catch(() => {
+        if (active) setServiceLookup('error');
+      });
+    return () => { active = false; };
+  }, [serviceId, lookupAttempt]);
 
   function handleChange(field, value) {
     setValues((prev) => ({ ...prev, [field]: value }));
@@ -29,21 +51,42 @@ export default function ServiceRequestScreen({ route, navigation }) {
       showAlert('Sign In Required', 'Please sign in to submit a service request.');
       return;
     }
-    if (!service?.id) {
+    if (!service || service.id !== serviceId) {
       showAlert('Error', 'Service details are missing.');
+      return;
+    }
+
+    const phone = (values.phone || profile.phone || '').trim();
+    const address = (values.address || '').trim();
+    if (!phone || !address) {
+      showAlert('Required Details', 'Enter a phone number and service address.');
       return;
     }
 
     setSubmitting(true);
     try {
+      let preferredTime = null;
+      if (values.preferred_date) {
+        const date = values.preferred_date.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+        const time = (values.preferred_time?.trim() || '09:00').match(/^(\d{2}):(\d{2})$/);
+        if (!date || !time || Number(time[1]) > 23 || Number(time[2]) > 59) {
+          throw new Error('Use DD/MM/YYYY for the date and HH:mm for the time.');
+        }
+        const [, day, month, year] = date.map(Number);
+        const slot = new Date(year, month - 1, day, Number(time[1]), Number(time[2]));
+        if (slot.getDate() !== day || slot.getMonth() !== month - 1 || slot <= new Date()) {
+          throw new Error('Choose a valid future appointment date.');
+        }
+        preferredTime = slot.toISOString();
+      }
       const { data, error } = await supabase
         .from('service_requests')
         .insert({
           customer_id: profile.id,
           category_id: service.id,
-          phone: values.phone || profile.phone,
-          address: values.address || '',
-          preferred_time: values.preferred_date ? new Date(values.preferred_date).toISOString() : null,
+          phone,
+          address,
+          preferred_time: preferredTime,
           notes: values.description || '',
         })
         .select()
@@ -61,13 +104,20 @@ export default function ServiceRequestScreen({ route, navigation }) {
   if (!service) {
     return (
       <View style={styles.center}>
-        <Text style={[styles.serviceName, { marginBottom: SPACING.md }]}>Service Not Found</Text>
-        <TouchableOpacity
-          style={[styles.submitBtn, { backgroundColor: activeColor, paddingHorizontal: SPACING.xl }]}
-          onPress={() => navigation.goBack()}
-        >
-          <Text style={styles.submitText}>Go Back</Text>
-        </TouchableOpacity>
+        {serviceLookup === 'loading' ? <ActivityIndicator accessibilityLabel="Loading service" color={activeColor} /> : (
+          <>
+            <Text style={[styles.serviceName, { marginBottom: SPACING.md }]}>
+              {serviceLookup === 'error' ? 'Could not load the service' : 'Service not found'}
+            </Text>
+            <TouchableOpacity accessibilityRole="button"
+              style={[styles.submitBtn, { backgroundColor: activeColor, paddingHorizontal: SPACING.xl }]}
+              onPress={() => serviceLookup === 'error' ? setLookupAttempt((value) => value + 1)
+                : navigation.getState().index > 0 ? navigation.goBack() : navigation.navigate('HomeTab', { screen: 'ServiceCategories' })}
+            >
+              <Text style={styles.submitText}>{serviceLookup === 'error' ? 'Retry' : 'Browse services'}</Text>
+            </TouchableOpacity>
+          </>
+        )}
       </View>
     );
   }
@@ -77,11 +127,12 @@ export default function ServiceRequestScreen({ route, navigation }) {
       <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
         <View style={[styles.serviceInfo, { borderLeftColor: activeColor }]}>
           <Text style={styles.serviceName}>{service.name}</Text>
-          <Text style={styles.serviceNote}>Fill in the details below and we'll connect you with a provider.</Text>
+          <Text style={styles.serviceNote}>Enter your contact details. Use DD/MM/YYYY and 24-hour time if you have a preferred appointment.</Text>
         </View>
 
         <DynamicForm
           formName="service_request"
+          hiddenFields={['service_type', 'name']}
           values={values}
           onChange={handleChange}
           themeColor={activeColor}

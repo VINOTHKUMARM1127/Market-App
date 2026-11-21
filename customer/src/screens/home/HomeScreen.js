@@ -1,173 +1,193 @@
-import React, { useEffect, useState, useRef, useCallback, useReducer } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, StyleSheet, RefreshControl, Platform, Linking } from 'react-native';
+import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
+import {
+  View,
+  Text,
+  ScrollView,
+  TouchableOpacity,
+  StyleSheet,
+  RefreshControl,
+  Platform,
+  Linking,
+  Image,
+} from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
+import { LinearGradient } from 'expo-linear-gradient';
+import { StatusBar } from 'expo-status-bar';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  Bell,
+  ShoppingCart,
+  Search,
+  ArrowRight,
+  ChevronRight,
+  ChevronLeft,
+  Truck,
+  ShieldCheck,
+  BadgeCheck,
+  Headphones,
+  Wrench,
+  Sparkles,
+  Tag,
+  Flame,
+  LayoutGrid,
+  Clock,
+  Scan,
+} from 'lucide-react-native';
+
 import supabase from '../../lib/supabase';
 import {
   selectSections,
-  selectActiveSectionId,
-  selectActiveColor,
-  selectActiveGroupId,
-  selectActiveGroup,
+  selectGroups,
+  setActiveSection,
 } from '../../store/slices/themeSlice';
 import { selectCartCount } from '../../store/slices/cartSlice';
 import { selectWishlistIdSet, toggleWishlist } from '../../store/slices/wishlistSlice';
 import { selectActiveStore, fetchAdminStoreInfo } from '../../store/slices/storeContextSlice';
 import ActiveStoreBanner from '../../components/ActiveStoreBanner';
-import SectionSwitcher from '../../components/SectionSwitcher';
+import ProductsServicesToggle, { useCatalogMode } from '../../components/ProductsServicesToggle';
+import LocationSelector from '../../components/LocationSelector';
+import HomeBanner from '../../components/HomeBanner';
+import DesktopFooter from '../../components/DesktopFooter';
 import ProductCard from '../../components/ProductCard';
 import ServiceTile from '../../components/ServiceTile';
 import ImageWithFallback from '../../components/ImageWithFallback';
-import ProductGridSkeleton, { ProductRailSkeleton, CategoryRailSkeleton, BannerSkeleton, ServiceListSkeleton } from '../../components/ProductGridSkeleton';
-import { Bell, ShoppingCart, Search, ArrowRight, Heart, Store, AlertCircle, PackageOpen, ChevronRight } from 'lucide-react-native';
-import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
-import { fetchCatalogProducts, sortByIdOrder } from '../../lib/productHelpers';
+import { ProductRailSkeleton, CategoryRailSkeleton, BannerSkeleton } from '../../components/ProductGridSkeleton';
+import { COLORS, SPACING, FONTS } from '../../constants/theme';
+import { getCategoryIcon } from '../../lib/categoryIcons';
 import { thumbnailUrl } from '../../lib/imageUtils';
 import { withTimeout } from '../../lib/fetchWithTimeout';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import useRequireAuth from '../../hooks/useRequireAuth';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { StatusBar } from 'expo-status-bar';
 
-/* ─── Grid layout constants ─── */
-const GRID_PADDING = SPACING.lg;
-const CARD_GAP = SPACING.sm;
+const isWeb = Platform.OS === 'web';
+const webCursor = isWeb ? { cursor: 'pointer' } : {};
 
-const initialSectionState = {
-  sectionId: null,
-  categories: [],
-  products: [],
-  banners: [],
-  popularProducts: [],
-  recommendedProducts: [],
-  categoriesReady: false,
-  bannersReady: false,
-  productsReady: false,
-  popularReady: false,
-  recommendedReady: false,
-  errors: {
-    categories: null,
-    banners: null,
-    products: null,
-    popular: null,
-    recommended: null,
+// Canonical ordering of 7 L1 product categories
+const CANONICAL_L1_ORDER = [
+  'Grocery & Essentials',
+  'Fashion & Lifestyle',
+  'Electronics & Appliances',
+  'Home & Living',
+  'Food & Dining',
+  'Baby & Kids',
+  'Automotive',
+];
+
+// Rich curated visual metadata for all 7 L1 categories (real R2 images)
+const L1_CATEGORY_METADATA = {
+  'Grocery & Essentials': {
+    image: 'https://pub-eae42182ccb74220ba2b622136062855.r2.dev/categories/demo/fresh-fruits-03b17e.webp',
+    tag: 'Daily Needs',
+    itemCountText: '280+ items',
+    themeColor: '#07843D',
+  },
+  'Fashion & Lifestyle': {
+    image: 'https://pub-eae42182ccb74220ba2b622136062855.r2.dev/uploads/c7bdd9e2-7bd4-4d74-8602-6e3fa066a286.jpg',
+    tag: 'Trending Styles',
+    itemCountText: '260+ items',
+    themeColor: '#8b5cf6',
+  },
+  'Electronics & Appliances': {
+    image: 'https://pub-eae42182ccb74220ba2b622136062855.r2.dev/categories/demo/mobiles-accessories-a21742.webp',
+    tag: 'Gadgets & More',
+    itemCountText: '110+ items',
+    themeColor: '#0284c7',
+  },
+  'Home & Living': {
+    image: 'https://pub-eae42182ccb74220ba2b622136062855.r2.dev/categories/demo/furniture-7fd092.webp',
+    tag: 'Living & Decor',
+    itemCountText: '95+ items',
+    themeColor: '#059669',
+  },
+  'Food & Dining': {
+    image: 'https://pub-eae42182ccb74220ba2b622136062855.r2.dev/categories/demo/meals-combos-507c15.webp',
+    tag: 'Hot & Fresh',
+    itemCountText: '90+ items',
+    themeColor: '#ea580c',
+  },
+  'Baby & Kids': {
+    image: 'https://pub-eae42182ccb74220ba2b622136062855.r2.dev/categories/demo/toys-games-192773.webp',
+    tag: 'Care & Play',
+    itemCountText: '95+ items',
+    themeColor: '#ec4899',
+  },
+  'Automotive': {
+    image: 'https://pub-eae42182ccb74220ba2b622136062855.r2.dev/categories/demo/car-accessories-bbd314.webp',
+    tag: 'Rides & Care',
+    itemCountText: '100+ items',
+    themeColor: '#dc2626',
   },
 };
 
-function sectionReducer(state, action) {
-  switch (action.type) {
-    case 'RESTORE':
-      return {
-        ...initialSectionState,
-        sectionId: action.payload.sectionId,
-        categories: action.payload.data.categories,
-        banners: action.payload.data.banners,
-        products: action.payload.data.products,
-        popularProducts: action.payload.data.popularProducts,
-        recommendedProducts: action.payload.data.recommendedProducts,
-        categoriesReady: true,
-        bannersReady: true,
-        productsReady: true,
-        popularReady: true,
-        recommendedReady: true,
-      };
-    case 'RESET':
-      return { ...initialSectionState, sectionId: action.payload };
-    case 'SET_CATEGORIES':
-      return { ...state, categories: action.payload, categoriesReady: true, errors: { ...state.errors, categories: null } };
-    case 'SET_BANNERS':
-      return { ...state, banners: action.payload, bannersReady: true, errors: { ...state.errors, banners: null } };
-    case 'SET_PRODUCTS':
-      return { ...state, products: action.payload, productsReady: true, errors: { ...state.errors, products: null } };
-    case 'SET_POPULAR':
-      return { ...state, popularProducts: action.payload, popularReady: true, errors: { ...state.errors, popular: null } };
-    case 'SET_RECOMMENDED':
-      return { ...state, recommendedProducts: action.payload, recommendedReady: true, errors: { ...state.errors, recommended: null } };
-    case 'SET_ERROR':
-      return { 
-        ...state, 
-        errors: { ...state.errors, ...action.payload },
-      };
-    case 'SET_CATEGORIES_READY':
-      return { ...state, categoriesReady: action.payload };
-    case 'SET_BANNERS_READY':
-      return { ...state, bannersReady: action.payload };
-    case 'SET_PRODUCTS_READY':
-      return { ...state, productsReady: action.payload };
-    case 'SET_POPULAR_READY':
-      return { ...state, popularReady: action.payload };
-    case 'SET_RECOMMENDED_READY':
-      return { ...state, recommendedReady: action.payload };
-    default:
-      return state;
-  }
-}
+// Trust row pillars
+const TRUST = [
+  { Icon: Truck, title: 'Convenient Shopping', sub: 'From local stores to your door' },
+  { Icon: ShieldCheck, title: 'Secure Payments', sub: 'UPI, cards & cash on delivery' },
+  { Icon: BadgeCheck, title: 'Trusted Sellers', sub: 'Verified quality partners' },
+  { Icon: Headphones, title: 'Customer Support', sub: 'Help whenever you need it' },
+];
 
 export default function HomeScreen({ navigation }) {
   const dispatch = useDispatch();
   const sections = useSelector(selectSections);
-  const activeSectionId = useSelector(selectActiveSectionId);
-  const activeColor = useSelector(selectActiveColor);
+  const groups = useSelector(selectGroups);
   const cartCount = useSelector(selectCartCount);
   const activeStore = useSelector(selectActiveStore);
+  const { isServices: servicesMode, setMode } = useCatalogMode();
   const { profile, user } = useSelector((state) => state.auth);
   const userId = user?.id || profile?.id;
   const requireAuth = useRequireAuth();
   const wishlistIdSet = useSelector(selectWishlistIdSet);
   const insets = useSafeAreaInsets();
   const headerPaddingTop = Math.max(insets.top, Platform.OS === 'ios' ? 44 : 20) + 6;
-  const { numColumns: responsiveNumColumns, width: screenWidth, isDesktop, isTablet, isWeb, showDesktopHeader, actualContainerWidth, desktopCardWidth } = useResponsiveLayout();
 
-  // Calculate dynamic card width accounting for sidebar
-  const dynamicCardWidth = (isWeb && (isDesktop || isTablet)) ? desktopCardWidth : (actualContainerWidth - GRID_PADDING * 2 - CARD_GAP * (responsiveNumColumns - 1)) / responsiveNumColumns;
-
-  let serviceNumColumns = 1;
-  if (isWeb) {
-    if (screenWidth >= 1600) serviceNumColumns = 4;
-    else if (screenWidth >= 1280) serviceNumColumns = 3;
-    else if (screenWidth >= 768) serviceNumColumns = 2;
-  }
-  const serviceCardWidth = isWeb && (isDesktop || isTablet) 
-    ? (actualContainerWidth - GRID_PADDING * 2 - CARD_GAP * (serviceNumColumns - 1)) / serviceNumColumns 
-    : '100%';
-
-  const [sectionState, dispatchSection] = useReducer(sectionReducer, initialSectionState);
   const {
-    categories,
-    products,
-    banners,
-    popularProducts,
-    recommendedProducts,
-    categoriesReady,
-    bannersReady,
-    productsReady,
-    popularReady,
-    recommendedReady,
-  } = sectionState;
+    isDesktop,
+    isTablet,
+    showDesktopHeader,
+    pagePadding,
+    innerWidth,
+    cardGap,
+    showFooter,
+  } = useResponsiveLayout();
+  const wide = isDesktop || isTablet;
 
+  // Dynamic card widths
+  const productCardWidth = isDesktop ? 220 : isTablet ? 190 : 160;
+
+  // Filter 7 L1 product sections in canonical order
+  const activeProductSections = useMemo(() => sections
+    .filter((s) => s.is_active !== false && s.item_type !== 'service' && s.name !== 'Services')
+    .sort((a, b) => {
+      const idxA = CANONICAL_L1_ORDER.indexOf(a.name);
+      const idxB = CANONICAL_L1_ORDER.indexOf(b.name);
+      if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+      if (idxA !== -1) return -1;
+      if (idxB !== -1) return 1;
+      return (a.sort_order || 0) - (b.sort_order || 0);
+    }), [sections]);
+
+  // Services categories if in services mode
+  const serviceCategories = sections.filter((s) => s.item_type === 'service' || s.name === 'Services');
+
+  // Multi-category homepage state
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [banners, setBanners] = useState([]);
+  const [activeBannerIndex, setActiveBannerIndex] = useState(0);
+  const [bestDeals, setBestDeals] = useState([]);
+  const [popularProducts, setPopularProducts] = useState([]);
+  const [newArrivals, setNewArrivals] = useState([]);
+  const [categoryProductsMap, setCategoryProductsMap] = useState({}); // sectionId -> products[]
+  const [categorySubcatsMap, setCategorySubcatsMap] = useState({}); // sectionId -> L2 categories[]
+  const [popularSubcategories, setPopularSubcategories] = useState([]);
+  const [featuredBrands, setFeaturedBrands] = useState([]);
+  const [hasUnreadNotification, setHasUnreadNotification] = useState(false);
 
-  // Request guard: increments on every fetch so stale responses are discarded
-  const requestIdRef = useRef(0);
-  const sectionCacheRef = useRef(new Map());
-  const recCacheRef = useRef(new Map());
-  const [restoredFromCache, setRestoredFromCache] = useState(false);
-  
-  // Keep a ref that always points to the latest activeStore
-  const activeStoreRef = useRef(activeStore);
-  activeStoreRef.current = activeStore;
-
-  const activeSectionIdRef = useRef(activeSectionId);
-  activeSectionIdRef.current = activeSectionId;
-  
-  const abortControllerRef = useRef(null);
-
-  const activeSection = sections.find((s) => s.id === activeSectionId);
-  const activeGroupId = useSelector(selectActiveGroupId);
-  const activeGroup = useSelector(selectActiveGroup);
-  const sectionName = activeSection?.name || '';
-  
-  const isServices = activeSection?.item_type === 'service' || activeGroup?.slug === 'services';
-  const isClothing = activeGroup?.slug === 'fashion' || sectionName.toLowerCase() === 'clothing';
+  // In-memory cache to guarantee instant subsequent loads
+  const homeCacheRef = useRef(null);
+  const homeRequestRef = useRef(0);
 
   useEffect(() => {
     if (!activeStore.id) {
@@ -175,272 +195,435 @@ export default function HomeScreen({ navigation }) {
     }
   }, [dispatch, activeStore.id]);
 
-  const handleProductPress = useCallback((item) => {
-    navigation.navigate('ProductDetail', { product: item, sectionId: activeSectionId });
-  }, [navigation, activeSectionId]);
+  useEffect(() => {
+    if (!userId) return;
+    supabase
+      .from('notifications')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', userId)
+      .eq('is_read', false)
+      .then(({ count }) => {
+        if (count !== null && count !== undefined) {
+          setHasUnreadNotification(count > 0);
+        }
+      })
+      .catch(() => {});
+  }, [userId]);
 
-  const wishlistIdSetRef = useRef(wishlistIdSet);
-  wishlistIdSetRef.current = wishlistIdSet;
+  // Main data fetch across ALL categories
+  const fetchHomepageData = useCallback(async (isRefresh = false) => {
+    const requestId = ++homeRequestRef.current;
+    const sectionKey = activeProductSections.map((section) => section.id).join(',');
+    setLoadError(false);
+    if (!isRefresh && homeCacheRef.current?.sectionKey === sectionKey) {
+      const cached = homeCacheRef.current;
+      setBanners(cached.banners);
+      setBestDeals(cached.bestDeals);
+      setPopularProducts(cached.popularProducts);
+      setNewArrivals(cached.newArrivals);
+      setCategoryProductsMap(cached.categoryProductsMap);
+      setCategorySubcatsMap(cached.categorySubcatsMap);
+      setPopularSubcategories(cached.popularSubcategories);
+      setFeaturedBrands(cached.featuredBrands);
+      setLoading(false);
+      return;
+    }
 
-  const handleToggleWishlist = useCallback((productId) => {
-    requireAuth('Sign in to save products to your wishlist.', { type: 'wishlist', productId }, () => {
-      const wasWishlisted = wishlistIdSetRef.current.has(productId);
-      dispatch(toggleWishlist({ userId, productId, wasWishlisted }));
-    });
-  }, [dispatch, userId, requireAuth]);
-
-  const fetchData = useCallback(async () => {
-    // Increment request counter; capture the current value
-    const currentRequestId = ++requestIdRef.current;
-    const storeCtx = activeStoreRef.current;
-    const currentSectionId = activeSectionIdRef.current;
-
+    let mainContentLoaded = false;
     try {
-      // Batch 1: all independent lookups in parallel
-      const bannerOrFilter = activeGroupId
-        ? `section_id.eq.${currentSectionId},group_id.eq.${activeGroupId},and(section_id.is.null,group_id.is.null)`
-        : `section_id.eq.${currentSectionId},section_id.is.null`;
+      setLoading(true);
 
-      const [catRes, bannerRes, popRes, latestProducts] = await withTimeout(Promise.all([
-        supabase.from('categories').select('*').eq('section_id', currentSectionId).eq('is_active', true).is('parent_id', null).order('sort_order').abortSignal(abortControllerRef.current?.signal),
-        supabase.from('banners').select('*').eq('is_active', true).or(bannerOrFilter).order('sort_order').abortSignal(abortControllerRef.current?.signal),
-        supabase.from('popular_products').select('product_id').eq('section_id', currentSectionId).limit(10).abortSignal(abortControllerRef.current?.signal),
-        fetchCatalogProducts({ storeContext: storeCtx, sectionId: currentSectionId, limit: 10 }),
-      ]), 15000);
-
-      // Guard: if the user already switched to another section, drop this response
-      if (currentRequestId !== requestIdRef.current) return;
-
-      dispatchSection({ type: 'SET_CATEGORIES', payload: catRes.data || [] });
-      dispatchSection({ type: 'SET_BANNERS', payload: bannerRes.data || [] });
-      dispatchSection({ type: 'SET_PRODUCTS', payload: latestProducts });
-
-      // Batch 2: detail lookups that depend on IDs from batch 1
-      const popIds = (popRes.data || []).map(r => r.product_id);
-
-      const popProds = await withTimeout(
-        popIds.length > 0 ? fetchCatalogProducts({ storeContext: storeCtx, productIds: popIds }).then(p => sortByIdOrder(p, popIds)) : Promise.resolve([]),
-        15000
+      // Parallel batch 1: general discovery sections
+      const [bannersRes, dealsRes, popRes, newRes, subcatsRes] = await withTimeout(
+        Promise.all([
+          // Banners
+          supabase.from('banners').select('*').eq('is_active', true).order('sort_order'),
+          // Best deals across multiple categories (mrp > price and discount_price > 0)
+          supabase
+            .from('products')
+            .select('id, name, brand, mrp, price, discount_price, section_id, images, unit')
+            .eq('is_active', true)
+            .gt('mrp', 0)
+            .gt('discount_price', 0)
+            .limit(20),
+          // Popular products across categories (featured)
+          supabase
+            .from('products')
+            .select('id, name, brand, mrp, price, discount_price, section_id, images, unit')
+            .eq('is_active', true)
+            .eq('is_featured', true)
+            .limit(16),
+          // New arrivals across categories
+          supabase
+            .from('products')
+            .select('id, name, brand, mrp, price, discount_price, section_id, images, unit, created_at')
+            .eq('is_active', true)
+            .order('created_at', { ascending: false })
+            .limit(12),
+          // L2 subcategories across all sections with images
+          supabase
+            .from('categories')
+            .select('id, name, image_url, icon, section_id')
+            .is('parent_id', null)
+            .eq('is_active', true)
+            .order('sort_order')
+            .limit(28),
+        ]),
+        12000
       );
 
-      if (currentRequestId !== requestIdRef.current) return;
+      if (requestId !== homeRequestRef.current) return;
+      if ([bannersRes, dealsRes, popRes, newRes, subcatsRes].every((result) => result.error)) {
+        throw bannersRes.error;
+      }
+      const loadedBanners = bannersRes.data || [];
+      const loadedDeals = dealsRes.data || [];
+      const loadedPopular = popRes.data || [];
+      const loadedNew = newRes.data || [];
+      const allL2Subcats = subcatsRes.data || [];
 
-      dispatchSection({ type: 'SET_POPULAR', payload: popProds });
-      
-      const cachedRec = recCacheRef.current.get(currentSectionId);
-      
-      sectionCacheRef.current.set(currentSectionId, {
-        categories: catRes.data || [],
-        banners: bannerRes.data || [],
-        products: latestProducts,
-        popularProducts: popProds,
-        recommendedProducts: cachedRec ? cachedRec.data : [],
+      // Map subcategories by section
+      const subcatsBySec = {};
+      allL2Subcats.forEach((sub) => {
+        if (!subcatsBySec[sub.section_id]) subcatsBySec[sub.section_id] = [];
+        subcatsBySec[sub.section_id].push(sub);
       });
 
-      dispatchSection({ type: 'SET_ERROR', payload: null });
+      // Filter popular subcategories for prominent display (categories with images)
+      const popSubList = allL2Subcats
+        .filter((c) => Boolean(c.image_url))
+        .slice(0, 12);
+
+      setBanners(loadedBanners);
+      setBestDeals(loadedDeals);
+      setPopularProducts(loadedPopular);
+      setNewArrivals(loadedNew);
+      setCategorySubcatsMap(subcatsBySec);
+      setPopularSubcategories(popSubList);
+      mainContentLoaded = true;
+      setLoading(false);
+      setRefreshing(false);
+
+      // Parallel batch 2: products for EACH of the active L1 sections (4-8 per section)
+      const secProdMap = {};
+      if (activeProductSections.length > 0) {
+        await withTimeout(Promise.all(
+          activeProductSections.map(async (sec) => {
+            const { data: prods } = await supabase
+              .from('products')
+              .select('id, name, brand, mrp, price, discount_price, section_id, images, unit')
+              .eq('section_id', sec.id)
+              .eq('is_active', true)
+              .limit(8);
+
+            if (prods && prods.length > 0) {
+              secProdMap[sec.id] = prods;
+            }
+          })
+        ), 10000);
+      }
+      if (requestId !== homeRequestRef.current) return;
+      setCategoryProductsMap(secProdMap);
+
+      // Parallel batch 3: Featured Brands from real database records
+      const { data: brandProducts } = await withTimeout(supabase
+        .from('products')
+        .select('brand, section_id')
+        .not('brand', 'is', null)
+        .eq('is_active', true)
+        .limit(200), 8000);
+
+      const brandCounts = {};
+      (brandProducts || []).forEach((p) => {
+        if (p.brand && p.brand.trim()) {
+          const b = p.brand.trim();
+          brandCounts[b] = (brandCounts[b] || 0) + 1;
+        }
+      });
+
+      const topBrands = Object.entries(brandCounts)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 10)
+        .map(([name, count]) => ({ name, count }));
+
+      if (requestId !== homeRequestRef.current) return;
+      setFeaturedBrands(topBrands);
+
+      // Save to cache
+      homeCacheRef.current = {
+        sectionKey,
+        banners: loadedBanners,
+        bestDeals: loadedDeals,
+        popularProducts: loadedPopular,
+        newArrivals: loadedNew,
+        categoryProductsMap: secProdMap,
+        categorySubcatsMap: subcatsBySec,
+        popularSubcategories: popSubList,
+        featuredBrands: topBrands,
+      };
     } catch (err) {
-      if (err.name === 'AbortError') return;
-      // Only apply error state if this is still the active request
-      if (currentRequestId === requestIdRef.current) {
-        dispatchSection({ 
-          type: 'SET_ERROR', 
-          payload: {
-            categories: !sectionState.categoriesReady ? 'Failed' : null,
-            banners: !sectionState.bannersReady ? 'Failed' : null,
-            products: !sectionState.productsReady ? 'Failed' : null,
-          } 
-        });
+      console.error('Error fetching homepage data:', err);
+      if (requestId === homeRequestRef.current && !mainContentLoaded) setLoadError(true);
+    } finally {
+      if (requestId === homeRequestRef.current) {
+        setLoading(false);
+        setRefreshing(false);
       }
     }
-  }, [activeSectionId]);
+  }, [activeProductSections]);
 
-  const fetchRecommendations = useCallback(async () => {
-    if (!userId) {
-      dispatchSection({ type: 'SET_RECOMMENDED', payload: [] });
-      return;
-    }
-    const currentSectionId = activeSectionIdRef.current;
-    const storeCtx = activeStoreRef.current;
-    
-    const cached = recCacheRef.current.get(currentSectionId);
-    if (cached && Date.now() - cached.timestamp < 5 * 60 * 1000) {
-      dispatchSection({ type: 'SET_RECOMMENDED', payload: cached.data });
-      const mainCache = sectionCacheRef.current.get(currentSectionId);
-      if (mainCache) mainCache.recommendedProducts = cached.data;
-      return;
-    }
-
-    try {
-      const { data } = await supabase.rpc('get_recommendations', { p_customer_id: userId, p_section_id: currentSectionId });
-      const recIds = (data || []).map(r => r.product_id);
-      let recProds = [];
-      if (recIds.length > 0) {
-        recProds = await fetchCatalogProducts({ storeContext: storeCtx, productIds: recIds });
-        recProds = sortByIdOrder(recProds, recIds);
-      }
-      dispatchSection({ type: 'SET_RECOMMENDED', payload: recProds });
-      
-      recCacheRef.current.set(currentSectionId, { data: recProds, timestamp: Date.now() });
-      const mainCache = sectionCacheRef.current.get(currentSectionId);
-      if (mainCache) mainCache.recommendedProducts = recProds;
-    } catch {
-      dispatchSection({ type: 'SET_RECOMMENDED', payload: [] });
-    }
-  }, [userId, activeSectionId]);
-
-  // When section changes → immediately clear old data & show skeleton
   useEffect(() => {
-    if (activeSectionId && activeStore.id) {
-      if (abortControllerRef.current) {
-        abortControllerRef.current.abort();
-      }
-      abortControllerRef.current = new AbortController();
+    fetchHomepageData();
+    return () => { homeRequestRef.current++; };
+  }, [fetchHomepageData]);
 
-      const cached = sectionCacheRef.current.get(activeSectionId);
-      if (cached) {
-        setRestoredFromCache(true);
-        dispatchSection({ type: 'RESTORE', payload: { sectionId: activeSectionId, data: cached } });
-        fetchData();
-        fetchRecommendations();
-      } else {
-        setRestoredFromCache(false);
-        // Clear previous section data immediately
-        dispatchSection({ type: 'RESET', payload: activeSectionId });
-        fetchData();
-        fetchRecommendations();
-      }
-    }
-    return () => {
-      if (abortControllerRef.current) {
-        abortControllerRef.current.abort();
-      }
-    };
-  }, [activeSectionId, activeStore.id, fetchData, fetchRecommendations]);
-
-
-
-  async function onRefresh() {
+  const onRefresh = async () => {
     setRefreshing(true);
-    sectionCacheRef.current.delete(activeSectionId);
-    recCacheRef.current.delete(activeSectionId);
-    setRestoredFromCache(false);
-    dispatchSection({ type: 'RESET', payload: activeSectionId });
-    dispatchSection({ type: 'SET_ERROR', payload: null });
-    await Promise.all([fetchData(), fetchRecommendations()]);
-    setRefreshing(false);
-  }
-
-  /* ─── Error state ─── */
-  const renderErrorState = () => (
-    <View style={styles.stateContainer}>
-      <AlertCircle size={48} color={COLORS.danger} />
-      <Text style={styles.stateTitle}>Something went wrong</Text>
-      <Text style={styles.stateSubtitle}>We're having trouble loading this section</Text>
-      <TouchableOpacity
-        style={[styles.retryBtn, { backgroundColor: activeColor }]}
-        onPress={() => {
-          dispatchSection({ type: 'RESET', payload: activeSectionId });
-          fetchData();
-        }}
-      >
-        <Text style={styles.retryBtnText}>Try Again</Text>
-      </TouchableOpacity>
-    </View>
-  );
-
-  /* ─── Empty state ─── */
-  const renderEmptyState = () => (
-    <View style={styles.stateContainer}>
-      <PackageOpen size={48} color={COLORS.textMuted} />
-      <Text style={styles.stateTitle}>No products yet</Text>
-      <Text style={styles.stateSubtitle}>
-        Check back later — we're stocking up on {sectionName || 'items'}!
-      </Text>
-    </View>
-  );
-
-  /* ─── Section skeleton ─── */
-  const renderSectionSkeleton = () => {
-    if (isServices) return <ServiceListSkeleton count={3} />;
-
-    return (
-      <>
-        <CategoryRailSkeleton count={5} variant={isClothing ? 'round' : 'square'} />
-        <BannerSkeleton />
-        <View style={[styles.section, { marginTop: SPACING.xl }]}>
-          <View style={styles.sectionHeader}>
-            <View style={styles.skeletonTitleBlock} />
-          </View>
-          <ProductRailSkeleton count={3} />
-        </View>
-        <View style={styles.section}>
-          <View style={styles.sectionHeader}>
-            <View style={styles.skeletonTitleBlock} />
-          </View>
-          <ProductRailSkeleton count={3} />
-        </View>
-        <View style={styles.suggestedContainer}>
-          <View style={styles.sectionHeader}>
-            <View style={styles.skeletonTitleBlock} />
-          </View>
-          <ProductGridSkeleton count={6} />
-        </View>
-      </>
-    );
+    homeCacheRef.current = null;
+    await fetchHomepageData(true);
   };
 
-  const renderBannerRail = () => {
-    if (!banners || banners.length === 0) return null;
+  const handleProductPress = (item) => {
+    navigation.navigate('ProductDetail', {
+      id: item.id,
+      storeId: item.store_id || undefined,
+    });
+  };
+
+  const handleToggleWishlist = (productId) => {
+    requireAuth('Sign in to save products to your wishlist.', { type: 'wishlist', productId }, () => {
+      const wasWishlisted = wishlistIdSet.has(productId);
+      dispatch(toggleWishlist({ userId, productId, wasWishlisted }));
+    });
+  };
+
+  const handleL1CategoryPress = (section) => {
+    dispatch(setActiveSection(section.id));
+    navigation.navigate('Category', {
+      sectionId: section.id,
+      name: section.name,
+      id: section.id,
+    });
+  };
+
+  const handleL2CategoryPress = (subcat) => {
+    navigation.navigate('ProductList', {
+      title: subcat.name,
+      source: 'category',
+      categoryId: subcat.id,
+      sectionId: subcat.section_id,
+    });
+  };
+
+  const handleBrandPress = (brandName) => {
+    navigation.navigate('Search', {
+      initialQuery: brandName,
+    });
+  };
+
+  // Section 3: Configurable Hero Banner
+  const renderHeroBanner = () => {
+    const defaultHeroBanners = [
+      {
+        id: 'promo-1',
+        title: 'Everything You Need, All in One Place',
+        subtitle: 'Groceries, Fashion, Electronics, Home & more delivered to your door',
+        cta_text: 'Shop Now',
+        target_type: 'category',
+      },
+      {
+        id: 'promo-2',
+        title: 'Discover Great Deals Across Every Category',
+        subtitle: 'Save up to 40% on fresh produce, daily essentials & household items',
+        cta_text: 'Explore Deals',
+        target_type: 'category',
+      },
+      {
+        id: 'promo-3',
+        title: 'Shop Everyday Essentials and More',
+        subtitle: 'From local verified stores with fast doorstep delivery',
+        cta_text: 'Start Shopping',
+        target_type: 'category',
+      },
+    ];
+
+    const displayBanners = banners && banners.length > 0 ? banners : defaultHeroBanners;
+    const heroW = isDesktop && displayBanners.length > 1 ? Math.floor((innerWidth - 20) / 2) : innerWidth;
+
     return (
       <View style={styles.carouselContainer}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} snapToInterval={actualContainerWidth - (SPACING.lg * 2) + SPACING.md} decelerationRate="fast" contentContainerStyle={{ paddingHorizontal: SPACING.lg, gap: SPACING.md }}>
-          {banners.map((banner, idx) => (
-            <TouchableOpacity 
-              key={banner.id || idx} 
-              style={[styles.heroCard, { width: actualContainerWidth - (SPACING.lg * 2) }]}
-              activeOpacity={0.9}
+        <ScrollView
+          horizontal
+          pagingEnabled={!isDesktop}
+          showsHorizontalScrollIndicator={false}
+          snapToInterval={heroW + (isDesktop ? 20 : SPACING.md)}
+          decelerationRate="fast"
+          onScroll={(e) => {
+            const offsetX = e.nativeEvent.contentOffset.x;
+            const idx = Math.round(offsetX / (heroW + (isDesktop ? 20 : SPACING.md)));
+            setActiveBannerIndex(idx);
+          }}
+          scrollEventThrottle={16}
+          contentContainerStyle={{ paddingHorizontal: pagePadding, gap: isDesktop ? 20 : SPACING.md }}
+        >
+          {displayBanners.map((banner, idx) => (
+            <HomeBanner
+              key={banner.id || idx}
+              banner={banner}
+              width={heroW}
               onPress={() => {
                 const targetType = banner.target_type || banner.link_type;
                 const targetId = banner.target_id || banner.link_target;
-                if (targetType === 'category') {
-                  navigation.navigate('CategoriesTab', { screen: 'AllCategories', params: { preselectCategoryId: targetId } });
-                } else if (targetType === 'store') {
-                  navigation.navigate('StoreDetail', { storeId: targetId, name: banner.title, sectionId: activeSectionId });
-                } else if (targetType === 'product') {
-                  navigation.navigate('ProductDetail', { id: targetId, sectionId: activeSectionId });
-                } else if (targetType === 'external_url' || targetType === 'external') {
-                  if (targetId) Linking.openURL(targetId).catch(() => {});
+                if (targetType === 'category' && targetId) {
+                  navigation.navigate('ProductList', { title: banner.title || 'Products', source: 'category', categoryId: targetId });
+                } else if (targetType === 'product' && targetId) {
+                  navigation.navigate('ProductDetail', { id: targetId });
+                } else if (targetType === 'external_url' && targetId) {
+                  Linking.openURL(targetId).catch(() => {});
+                } else {
+                  navigation.navigate('CategoriesTab', { screen: 'AllCategories' });
                 }
               }}
-            >
-              <ImageWithFallback uri={thumbnailUrl(banner.image_url)} style={styles.heroImg} contentFit="cover" />
-            </TouchableOpacity>
+            />
           ))}
         </ScrollView>
+        {displayBanners.length > 1 && (
+          <View style={styles.dotsRow}>
+            {displayBanners.map((_, i) => (
+              <View
+                key={i}
+                style={[
+                  styles.dot,
+                  activeBannerIndex === i ? styles.activeDot : null,
+                ]}
+              />
+            ))}
+          </View>
+        )}
       </View>
     );
   };
 
-  const renderProductRail = (title, data, source) => {
-    if (!data || data.length === 0) return null;
+  // Section 4: Shop by Category — ALL 7 L1 Categories
+  const renderShopByCategoryL1 = () => {
+    // 7 cards per row on large desktop, 4 on tablet, 2 on mobile
+    const l1Cols = isDesktop ? Math.min(activeProductSections.length, 7) : isTablet ? 4 : 2;
+    const l1CardWidth = Math.floor((innerWidth - cardGap * (l1Cols - 1)) / l1Cols);
+
     return (
-      <View style={styles.section}>
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>{title}</Text>
-          <TouchableOpacity style={styles.arrowBtn} onPress={() => navigation.navigate('ProductList', { title, source, sectionId: activeSectionId })}>
-            <ArrowRight size={20} color={COLORS.textPrimary} />
+      <View style={[styles.sectionBlock, { paddingHorizontal: pagePadding, marginTop: 24 }]}>
+        <View style={styles.sectionHeaderRow}>
+          <View>
+            <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop]}>
+              Shop by Category
+            </Text>
+            <Text style={styles.sectionSub}>
+              Discover products across our 7 departments
+            </Text>
+          </View>
+          <TouchableOpacity
+            style={styles.seeAllBtn}
+            onPress={() => navigation.navigate('CategoriesTab', { screen: 'AllCategories' })}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.seeAllText}>All Categories</Text>
+            <ChevronRight size={15} color="#07843D" strokeWidth={2.5} />
           </TouchableOpacity>
         </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: SPACING.lg, gap: SPACING.md }}>
-          {data.map(item => (
-            <View key={item.id} style={{ width: 160 }}>
-              <ProductCard 
-                product={item} 
-                themeColor={activeColor} 
-                onPress={handleProductPress} 
+
+        <View style={[styles.l1CategoryGrid, { gap: cardGap }]}>
+          {activeProductSections.map((sec) => {
+            const meta = L1_CATEGORY_METADATA[sec.name] || {
+              image: null,
+              tag: 'Shop Now',
+              itemCountText: 'Explore',
+              themeColor: sec.theme_color || '#07843D',
+            };
+            const Icon = getCategoryIcon(sec.name);
+
+            return (
+              <TouchableOpacity
+                key={sec.id}
+                onPress={() => handleL1CategoryPress(sec)}
+                activeOpacity={0.82}
+                style={[styles.l1Card, { width: l1CardWidth }, webCursor]}
+                accessibilityRole="button"
+                accessibilityLabel={`Open ${sec.name}`}
+              >
+                <View style={styles.l1ImageContainer}>
+                  {meta.image ? (
+                    <ImageWithFallback
+                      uri={meta.image}
+                      style={styles.l1Image}
+                      contentFit="cover"
+                    />
+                  ) : (
+                    <View style={[styles.l1FallbackIcon, { backgroundColor: meta.themeColor + '18' }]}>
+                      <Icon size={32} color={meta.themeColor} strokeWidth={1.9} />
+                    </View>
+                  )}
+                  <View style={[styles.l1Badge, { backgroundColor: meta.themeColor }]}>
+                    <Text style={styles.l1BadgeText}>{meta.tag}</Text>
+                  </View>
+                </View>
+                <View style={styles.l1CardInfo}>
+                  <Text style={styles.l1Name} numberOfLines={2}>
+                    {sec.name}
+                  </Text>
+                  <Text style={styles.l1ItemCount}>
+                    {meta.itemCountText}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </View>
+    );
+  };
+
+  // Section 5: Best Deals For You (Cross-category discounted products)
+  const renderBestDealsRail = () => {
+    if (bestDeals.length === 0) return null;
+
+    return (
+      <View style={styles.sectionBlock}>
+        <View style={[styles.sectionHeaderRow, { paddingHorizontal: pagePadding }]}>
+          <View>
+            <View style={styles.tagBadgeRow}>
+              <Tag size={12} color="#dc2626" strokeWidth={2.4} />
+              <Text style={styles.tagBadgeText}>HANDPICKED DEALS</Text>
+            </View>
+            <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop]}>
+              Best Deals for You
+            </Text>
+            <Text style={styles.sectionSub}>
+              Discounted picks across every category
+            </Text>
+          </View>
+          <TouchableOpacity
+            style={styles.seeAllBtn}
+            onPress={() => navigation.navigate('ProductList', { title: 'Best Deals', source: 'popular' })}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.seeAllText}>See All</Text>
+            <ChevronRight size={15} color="#07843D" strokeWidth={2.5} />
+          </TouchableOpacity>
+        </View>
+
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ paddingHorizontal: pagePadding, gap: cardGap }}
+        >
+          {bestDeals.map((item) => (
+            <View key={item.id} style={{ width: productCardWidth }}>
+              <ProductCard
+                product={item}
+                themeColor="#07843D"
+                onPress={handleProductPress}
                 isWishlisted={wishlistIdSet.has(item.id)}
                 onToggleWishlist={handleToggleWishlist}
-                skipEntrance={restoredFromCache}
               />
             </View>
           ))}
@@ -449,57 +632,296 @@ export default function HomeScreen({ navigation }) {
     );
   };
 
-  /* ─── Aligned dynamic product grid ─── */
-  const renderProductGrid = (items) => (
-    <View style={styles.productGrid}>
-      {items.map((item, idx) => (
-        <View key={item.id} style={[styles.productGridItem, { width: dynamicCardWidth }]}>
-          <ProductCard
-            product={item}
-            themeColor={activeColor}
-            index={idx}
-            onPress={handleProductPress}
-            isWishlisted={wishlistIdSet.has(item.id)}
-            onToggleWishlist={handleToggleWishlist}
-            skipEntrance={restoredFromCache}
-          />
-        </View>
-      ))}
-    </View>
-  );
+  // Section 6: Popular Products Across All Categories
+  const renderPopularProducts = () => {
+    if (popularProducts.length === 0) return null;
 
-  /* ─── Category rail (shared) ─── */
-  const renderCategoryRail = (title = 'Categories') => {
-    if (categories.length === 0) return null;
     return (
-      <View style={[styles.section, { paddingTop: SPACING.md }]}>
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>{title}</Text>
+      <View style={styles.sectionBlock}>
+        <View style={[styles.sectionHeaderRow, { paddingHorizontal: pagePadding }]}>
+          <View>
+            <View style={styles.tagBadgeRow}>
+              <Flame size={12} color="#ea580c" strokeWidth={2.4} />
+              <Text style={[styles.tagBadgeText, { color: '#ea580c' }]}>TRENDING NOW</Text>
+            </View>
+            <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop]}>
+              Popular Products
+            </Text>
+            <Text style={styles.sectionSub}>
+              Most loved items across Door2Life
+            </Text>
+          </View>
           <TouchableOpacity
-            style={styles.viewAllBtn}
+            style={styles.seeAllBtn}
+            onPress={() => navigation.navigate('ProductList', { title: 'Popular Products', source: 'latest' })}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.seeAllText}>See All</Text>
+            <ChevronRight size={15} color="#07843D" strokeWidth={2.5} />
+          </TouchableOpacity>
+        </View>
+
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ paddingHorizontal: pagePadding, gap: cardGap }}
+        >
+          {popularProducts.map((item) => (
+            <View key={item.id} style={{ width: productCardWidth }}>
+              <ProductCard
+                product={item}
+                themeColor="#07843D"
+                onPress={handleProductPress}
+                isWishlisted={wishlistIdSet.has(item.id)}
+                onToggleWishlist={handleToggleWishlist}
+              />
+            </View>
+          ))}
+        </ScrollView>
+      </View>
+    );
+  };
+
+  // Section 7: Separate Product Sections for EVERY Active L1 Category
+  const renderL1CategorySections = () => {
+    return activeProductSections.map((sec) => {
+      const prods = categoryProductsMap[sec.id] || [];
+      const subcats = categorySubcatsMap[sec.id] || [];
+      if (prods.length === 0) return null;
+
+      const meta = L1_CATEGORY_METADATA[sec.name] || {
+        themeColor: sec.theme_color || '#07843D',
+      };
+      const accent = meta.themeColor;
+      const Icon = getCategoryIcon(sec.name);
+
+      return (
+        <View key={sec.id} style={styles.sectionBlock}>
+          {/* Category Heading & View All */}
+          <View style={[styles.sectionHeaderRow, { paddingHorizontal: pagePadding }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <View style={[styles.secIconBox, { backgroundColor: accent + '18' }]}>
+                <Icon size={20} color={accent} strokeWidth={2.2} />
+              </View>
+              <View>
+                <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop]}>
+                  {sec.name}
+                </Text>
+                <Text style={styles.sectionSub}>
+                  Top picks & essentials from {sec.name}
+                </Text>
+              </View>
+            </View>
+
+            <TouchableOpacity
+              style={styles.seeAllBtn}
+              onPress={() => handleL1CategoryPress(sec)}
+              activeOpacity={0.7}
+            >
+              <Text style={[styles.seeAllText, { color: accent }]}>View All</Text>
+              <ChevronRight size={15} color={accent} strokeWidth={2.5} />
+            </TouchableOpacity>
+          </View>
+
+          {/* L2 Category Shortcuts / Quick Filter Chips */}
+          {subcats.length > 0 && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ paddingHorizontal: pagePadding, gap: 8, paddingBottom: 10 }}
+            >
+              {subcats.slice(0, 8).map((sub) => (
+                <TouchableOpacity
+                  key={sub.id}
+                  onPress={() => handleL2CategoryPress(sub)}
+                  style={[styles.l2ShortcutChip, webCursor]}
+                  activeOpacity={0.75}
+                >
+                  <Text style={styles.l2ShortcutText}>{sub.name}</Text>
+                  <ChevronRight size={12} color={COLORS.textMuted} />
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          )}
+
+          {/* Product Rail for this L1 Category */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ paddingHorizontal: pagePadding, gap: cardGap }}
+          >
+            {prods.map((item) => (
+              <View key={item.id} style={{ width: productCardWidth }}>
+                <ProductCard
+                  product={item}
+                  themeColor={accent}
+                  onPress={handleProductPress}
+                  isWishlisted={wishlistIdSet.has(item.id)}
+                  onToggleWishlist={handleToggleWishlist}
+                />
+              </View>
+            ))}
+          </ScrollView>
+        </View>
+      );
+    });
+  };
+
+  // Section 8: Popular L2 Subcategories
+  const renderPopularSubcategories = () => {
+    if (popularSubcategories.length === 0) return null;
+
+    const subCardWidth = isDesktop ? 120 : isTablet ? 110 : 96;
+
+    return (
+      <View style={styles.sectionBlock}>
+        <View style={[styles.sectionHeaderRow, { paddingHorizontal: pagePadding }]}>
+          <View>
+            <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop]}>
+              Popular Subcategories
+            </Text>
+            <Text style={styles.sectionSub}>
+              Commonly browsed by shoppers
+            </Text>
+          </View>
+          <TouchableOpacity
+            style={styles.seeAllBtn}
             onPress={() => navigation.navigate('CategoriesTab', { screen: 'AllCategories' })}
             activeOpacity={0.7}
           >
-            <Text style={[styles.viewAllText, { color: activeColor }]}>VIEW ALL</Text>
-            <ChevronRight size={14} color={activeColor} strokeWidth={2.5} />
+            <Text style={styles.seeAllText}>Browse All</Text>
+            <ChevronRight size={15} color="#07843D" strokeWidth={2.5} />
           </TouchableOpacity>
         </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: SPACING.lg, gap: 14 }}>
-          {categories.map((cat) => (
+
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ paddingHorizontal: pagePadding, gap: 14 }}
+        >
+          {popularSubcategories.map((sub) => {
+            const Icon = getCategoryIcon(sub.name);
+            return (
+              <TouchableOpacity
+                key={sub.id}
+                onPress={() => handleL2CategoryPress(sub)}
+                activeOpacity={0.8}
+                style={[styles.popSubCard, { width: subCardWidth }, webCursor]}
+                accessibilityRole="button"
+                accessibilityLabel={sub.name}
+              >
+                <View style={styles.popSubImageWrapper}>
+                  {sub.image_url ? (
+                    <ImageWithFallback
+                      uri={thumbnailUrl(sub.image_url, 120, 120)}
+                      style={styles.popSubImage}
+                      contentFit="cover"
+                    />
+                  ) : (
+                    <View style={styles.popSubIconBox}>
+                      <Icon size={24} color="#07843D" />
+                    </View>
+                  )}
+                </View>
+                <Text style={styles.popSubName} numberOfLines={2}>
+                  {sub.name}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+      </View>
+    );
+  };
+
+  // Section 9: New Arrivals
+  const renderNewArrivals = () => {
+    if (newArrivals.length === 0) return null;
+
+    return (
+      <View style={styles.sectionBlock}>
+        <View style={[styles.sectionHeaderRow, { paddingHorizontal: pagePadding }]}>
+          <View>
+            <View style={styles.tagBadgeRow}>
+              <Clock size={12} color="#0284c7" strokeWidth={2.4} />
+              <Text style={[styles.tagBadgeText, { color: '#0284c7' }]}>JUST IN</Text>
+            </View>
+            <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop]}>
+              New Arrivals
+            </Text>
+            <Text style={styles.sectionSub}>
+              Freshly added to the catalog
+            </Text>
+          </View>
+          <TouchableOpacity
+            style={styles.seeAllBtn}
+            onPress={() => navigation.navigate('ProductList', { title: 'New Arrivals', source: 'latest' })}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.seeAllText}>See All</Text>
+            <ChevronRight size={15} color="#07843D" strokeWidth={2.5} />
+          </TouchableOpacity>
+        </View>
+
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ paddingHorizontal: pagePadding, gap: cardGap }}
+        >
+          {newArrivals.map((item) => (
+            <View key={item.id} style={{ width: productCardWidth }}>
+              <ProductCard
+                product={item}
+                themeColor="#07843D"
+                onPress={handleProductPress}
+                isWishlisted={wishlistIdSet.has(item.id)}
+                onToggleWishlist={handleToggleWishlist}
+              />
+            </View>
+          ))}
+        </ScrollView>
+      </View>
+    );
+  };
+
+  // Section 10: Featured Brands (real DB brands)
+  const renderFeaturedBrands = () => {
+    if (featuredBrands.length === 0) return null;
+
+    return (
+      <View style={styles.sectionBlock}>
+        <View style={[styles.sectionHeaderRow, { paddingHorizontal: pagePadding }]}>
+          <View>
+            <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop]}>
+              Featured Brands
+            </Text>
+            <Text style={styles.sectionSub}>
+              Genuine items from certified manufacturers
+            </Text>
+          </View>
+        </View>
+
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ paddingHorizontal: pagePadding, gap: 12 }}
+        >
+          {featuredBrands.map((b) => (
             <TouchableOpacity
-              key={cat.id}
-              style={isClothing ? styles.clothingCatItem : styles.catCardItem}
-              onPress={() => navigation.navigate('CategoriesTab', { screen: 'AllCategories', params: { preselectCategoryId: cat.id } })}
+              key={b.name}
+              onPress={() => handleBrandPress(b.name)}
               activeOpacity={0.8}
+              style={[styles.brandCard, webCursor]}
             >
-              <View style={isClothing ? styles.clothingCatIconBox : styles.catCardImgBox}>
-                {cat.image_url ? (
-                  <ImageWithFallback uri={thumbnailUrl(cat.image_url)} style={isClothing ? styles.clothingCatImg : styles.catCardImg} />
-                ) : (
-                  <Text style={{ fontSize: 22, fontWeight: 'bold', color: activeColor }}>{cat.name.charAt(0)}</Text>
-                )}
+              <View style={styles.brandIconCircle}>
+                <Text style={styles.brandInitial}>{b.name.charAt(0)}</Text>
               </View>
-              <Text style={isClothing ? styles.clothingCatText : styles.catCardText} numberOfLines={2}>{cat.name}</Text>
+              <Text style={styles.brandName} numberOfLines={1}>
+                {b.name}
+              </Text>
+              <Text style={styles.brandCount}>
+                {b.count} products
+              </Text>
             </TouchableOpacity>
           ))}
         </ScrollView>
@@ -507,471 +929,706 @@ export default function HomeScreen({ navigation }) {
     );
   };
 
-  /* ─── Suggested-for-you grid section ─── */
-  const renderSuggestedGrid = (containerStyle) => {
-    if (products.length === 0) return null;
+  // Section 11: Trust row
+  const renderTrustRow = () => {
     return (
-      <View style={containerStyle || styles.suggestedContainer}>
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Suggested For You</Text>
-          <TouchableOpacity style={styles.arrowBtn} onPress={() => navigation.navigate('ProductList', { title: 'Suggested For You', source: 'latest', sectionId: activeSectionId })}>
-            <ArrowRight size={20} color={COLORS.textPrimary} />
-          </TouchableOpacity>
-        </View>
-        {renderProductGrid(products)}
+      <View style={[styles.trustRow, { paddingHorizontal: pagePadding }]}>
+        {TRUST.map(({ Icon, title, sub }) => (
+          <View key={title} style={styles.trustItem}>
+            <View style={[styles.trustIcon, { backgroundColor: '#07843D' + '14' }]}>
+              <Icon size={22} color="#07843D" strokeWidth={2} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.trustTitle} numberOfLines={1}>{title}</Text>
+              <Text style={styles.trustSub} numberOfLines={1}>{sub}</Text>
+            </View>
+          </View>
+        ))}
       </View>
     );
   };
 
-  const getSectionConfig = () => {
-    return {
-      categoryTitle: sectionName ? `${sectionName} Categories` : 'Categories',
-      categoryVariant: isClothing ? 'round' : 'square',
-      showPopularRail: popularProducts.length > 0,
-      suggestedContainerStyle: styles.suggestedContainer,
-    };
-  };
-
-  const renderSectionLayout = () => {
-    const config = getSectionConfig();
-
+  // Services mode experience (Requirement 8)
+  const renderServicesMode = () => {
     return (
-      <>
-        {/* 1. Categories — always first */}
-        {categoriesReady
-          ? renderCategoryRail(config.categoryTitle)
-          : <CategoryRailSkeleton count={5} variant={config.categoryVariant} />}
+      <View style={{ paddingTop: 16 }}>
+        <View style={[styles.sectionBlock, { paddingHorizontal: pagePadding }]}>
+          <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop]}>
+            Professional Home Services
+          </Text>
+          <Text style={styles.sectionSub}>
+            Book verified technicians for repairs, maintenance & installations
+          </Text>
 
-        {/* 2. Banner — always second */}
-        {bannersReady ? renderBannerRail() : <BannerSkeleton />}
-
-        {/* 3. Popular rail — Groceries only */}
-        {config.showPopularRail && (
-          popularReady
-            ? renderProductRail('Popular Right Now', popularProducts, 'popular')
-            : <View style={styles.section}>
-                <View style={styles.sectionHeader}><View style={styles.skeletonTitleBlock} /></View>
-                <ProductRailSkeleton count={3} />
-              </View>
-        )}
-
-        {/* 4. Recommended rail */}
-        {recommendedReady
-          ? renderProductRail('Recommended For You', recommendedProducts.length > 0 ? recommendedProducts : popularProducts, 'recommended')
-          : <View style={styles.section}>
-              <View style={styles.sectionHeader}><View style={styles.skeletonTitleBlock} /></View>
-              <ProductRailSkeleton count={3} />
-            </View>}
-
-        {/* 5. Suggested grid */}
-        {productsReady
-          ? renderSuggestedGrid(config.suggestedContainerStyle)
-          : <View style={config.suggestedContainerStyle}>
-              <View style={styles.sectionHeader}><View style={styles.skeletonTitleBlock} /></View>
-              <ProductGridSkeleton count={6} />
-            </View>}
-      </>
-    );
-  };
-
-  /* ─── Decide what to render for the body ─── */
-  const renderBody = () => {
-    // If reducer data belongs to a different section, treat as "nothing ready"
-    const sectionMismatch = sectionState.sectionId !== activeSectionId;
-    const nothingReady = sectionMismatch || (!categoriesReady && !bannersReady && !productsReady && !popularReady && !recommendedReady);
-    const hasAnyError = Object.values(sectionState.errors).some(e => e !== null);
-
-    // Show error state if fetch failed and we have nothing to show
-    if (hasAnyError && nothingReady) {
-      return renderErrorState();
-    }
-
-    // Full skeleton only if NOTHING has loaded yet
-    if (nothingReady && !hasAnyError) {
-      return renderSectionSkeleton();
-    }
-
-    // For non-services: show empty state if no products AND no categories
-    if (!isServices && products.length === 0 && categories.length === 0 && categoriesReady && productsReady) {
-      return renderEmptyState();
-    }
-
-    if (isServices) {
-      return (
-        <View style={styles.section}>
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Available Services</Text>
-            {categories.length > 4 && (
-              <TouchableOpacity onPress={() => navigation.navigate('ServiceCategories')}>
-                <Text style={[styles.viewAllText, { color: activeColor }]}>View all</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-          <View style={[styles.serviceList, isWeb && (isDesktop || isTablet) ? styles.serviceGrid : {}]}>
-            {categories.slice(0, 4).map((svc) => (
-              <View key={svc.id} style={isWeb && (isDesktop || isTablet) ? { width: serviceCardWidth } : { width: '100%', marginBottom: SPACING.lg }}>
-                <ServiceTile service={svc} onPress={() => navigation.navigate('ServiceRequest', { service: svc })} />
+          <View style={[styles.servicesGrid, { gap: cardGap, marginTop: 16 }]}>
+            {serviceCategories.map((svc) => (
+              <View
+                key={svc.id}
+                style={{ width: wide ? Math.floor((innerWidth - cardGap) / 2) : '100%' }}
+              >
+                <ServiceTile
+                  service={svc}
+                  onPress={() => navigation.navigate('ServiceSubcategories', { categoryId: svc.id, title: svc.name })}
+                />
               </View>
             ))}
           </View>
-          {categories.length === 0 && <Text style={styles.empty}>No services available in this section</Text>}
         </View>
-      );
-    }
-
-    return renderSectionLayout();
-  };
-
-  const renderLayoutContent = () => {
-    if (showDesktopHeader) {
-      return (
-        <View style={styles.tabletLayoutContainer}>
-           {renderBody()}
-        </View>
-      );
-    }
-
-    return renderBody();
+      </View>
+    );
   };
 
   return (
     <View style={styles.container}>
-      {/* Dynamic Header (Hidden on Desktop) */}
+      {/* Mobile & Tablet Header (Hidden on Desktop) */}
       {!showDesktopHeader && (
-        <View style={[
-          styles.header, 
-          { 
-            backgroundColor: activeColor || '#15803d',
-            paddingTop: headerPaddingTop,
-            paddingBottom: 20,
-            borderBottomLeftRadius: 30,
-            borderBottomRightRadius: 30,
-          }
-        ]}>
-          <StatusBar style="light" />
-          <SectionSwitcher />
-          
-          <View style={styles.searchRow}>
-            <TouchableOpacity
-              style={styles.searchBar}
-              onPress={() => navigation.navigate('Search', { sectionId: activeSectionId })}
-              activeOpacity={0.8}
-            >
-              <Search size={18} color="#9CA3AF" style={{ marginRight: 8 }} />
-              <Text style={styles.searchText} numberOfLines={1}>Search for products...</Text>
-            </TouchableOpacity>
-            
+        <LinearGradient
+          colors={servicesMode ? COLORS.gradientServices : ['#E6F6EB', '#F5FAF7', '#FFFFFF']}
+          style={[styles.mobileHeader, { paddingTop: headerPaddingTop }]}
+        >
+          <StatusBar style="dark" />
+          <View style={styles.mobileTitleRow}>
+            <View style={styles.brandRow}>
+              <Image source={require('../../../assets/icon.png')} style={styles.appLogo} resizeMode="cover" />
+              <View style={styles.brandTextCol}>
+                <Text style={styles.appName}>Door2Life</Text>
+                <LocationSelector />
+              </View>
+            </View>
+
             <View style={styles.headerActions}>
               <TouchableOpacity
-                onPress={() => navigation.navigate('Search', { sectionId: activeSectionId, initialMode: 'stores' })}
+                onPress={() =>
+                  requireAuth('Sign in to view notifications.', null, () =>
+                    navigation.navigate('OrdersTab', { screen: 'Notifications' })
+                  )
+                }
                 style={styles.actionCircleBtn}
                 activeOpacity={0.7}
               >
-                <Store size={19} color="#FFFFFF" strokeWidth={2} />
-              </TouchableOpacity>
-              
-              <TouchableOpacity
-                onPress={() => requireAuth('Sign in to save products to your wishlist.', null, () => navigation.navigate('Wishlist'))}
-                style={styles.actionCircleBtn}
-                activeOpacity={0.7}
-              >
-                <Heart size={19} color="#FFFFFF" strokeWidth={2} />
+                <Bell size={19} color={COLORS.textPrimary} strokeWidth={2} />
+                {hasUnreadNotification && <View style={styles.unreadDot} />}
               </TouchableOpacity>
 
-              <TouchableOpacity
-                onPress={() => requireAuth('Sign in to view your notifications.', null, () => navigation.navigate('OrdersTab', { screen: 'Notifications' }))}
-                style={styles.actionCircleBtn}
-                activeOpacity={0.7}
-              >
-                <Bell size={19} color="#FFFFFF" strokeWidth={2} />
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={() => navigation.navigate('CartTab', { screen: 'Cart' })}
-                style={styles.actionCircleBtn}
-                activeOpacity={0.7}
-              >
-                <ShoppingCart size={19} color="#FFFFFF" strokeWidth={2} />
-                {cartCount > 0 && (
-                  <View style={styles.cartBadge}>
-                    <Text style={styles.cartBadgeText}>{cartCount > 99 ? '99+' : cartCount}</Text>
-                  </View>
-                )}
-              </TouchableOpacity>
+              {!servicesMode && (
+                <TouchableOpacity
+                  onPress={() => navigation.navigate('CartTab', { screen: 'Cart' })}
+                  style={styles.actionCircleBtn}
+                  activeOpacity={0.7}
+                >
+                  <ShoppingCart size={19} color={COLORS.textPrimary} strokeWidth={2} />
+                  {cartCount > 0 && (
+                    <View style={styles.cartBadge}>
+                      <Text style={styles.cartBadgeText}>{cartCount > 99 ? '99+' : cartCount}</Text>
+                    </View>
+                  )}
+                </TouchableOpacity>
+              )}
             </View>
           </View>
-        </View>
+
+          {/* Products / Services Toggle */}
+          <ProductsServicesToggle style={{ marginHorizontal: SPACING.lg, marginTop: 10, marginBottom: 10 }} />
+
+          {/* Search bar */}
+          <View style={styles.mobileSearchRow}>
+            <TouchableOpacity
+              style={styles.searchBar}
+              onPress={() => navigation.navigate('Search')}
+              activeOpacity={0.85}
+            >
+              <Search size={18} color="#65736B" style={{ marginRight: 8 }} />
+              <Text style={styles.searchText} numberOfLines={1}>
+                {servicesMode ? 'Search services...' : 'Search for products, brands and more...'}
+              </Text>
+              <View style={styles.scanBtn}>
+                <Scan size={18} color="#65736B" strokeWidth={2} />
+              </View>
+            </TouchableOpacity>
+          </View>
+
+          {/* Responsive Horizontal L1 Category Bar */}
+          {!servicesMode && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.mobileL1BarScroll}
+            >
+              <TouchableOpacity
+                style={[styles.mobileL1Chip, styles.mobileL1ChipActive]}
+                onPress={() => navigation.navigate('CategoriesTab', { screen: 'AllCategories' })}
+              >
+                <LayoutGrid size={14} color="#FFFFFF" strokeWidth={2.4} />
+                <Text style={[styles.mobileL1ChipText, { color: '#FFFFFF', ...FONTS.bold }]}>All</Text>
+              </TouchableOpacity>
+              {activeProductSections.map((sec) => (
+                <TouchableOpacity
+                  key={sec.id}
+                  onPress={() => handleL1CategoryPress(sec)}
+                  style={styles.mobileL1Chip}
+                >
+                  <Text style={styles.mobileL1ChipText}>{sec.name}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          )}
+        </LinearGradient>
       )}
-      
+
       <ActiveStoreBanner />
 
-      <ScrollView key={activeSectionId} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={activeColor} />}>
-        {renderLayoutContent()}
-        <View style={{ height: 100 }} />
-      </ScrollView>
+      {/* Main Content Body */}
+      {loading && !refreshing && !servicesMode ? (
+        <ScrollView contentContainerStyle={{ paddingTop: SPACING.lg }}>
+          <BannerSkeleton />
+          <View style={{ height: 20 }} />
+          <CategoryRailSkeleton count={6} />
+          <View style={{ height: 20 }} />
+          <ProductRailSkeleton count={isDesktop ? 6 : 4} cardWidth={productCardWidth} />
+        </ScrollView>
+      ) : (
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#07843D" />}
+          contentContainerStyle={{ paddingBottom: showFooter ? 0 : 120 }}
+        >
+          {!servicesMode && loadError && (
+            <TouchableOpacity accessibilityRole="button" onPress={() => fetchHomepageData(true)}
+              style={{ paddingHorizontal: pagePadding, paddingVertical: SPACING.lg }}>
+              <Text style={styles.viewAllText}>Unable to load the catalog. Retry</Text>
+            </TouchableOpacity>
+          )}
+          {servicesMode ? (
+            renderServicesMode()
+          ) : (
+            <>
+              {/* SECTION 3: Hero Banner */}
+              {renderHeroBanner()}
+
+              {/* Trust Strip */}
+              {renderTrustRow()}
+
+              {/* SECTION 4: Shop by Category — ALL 7 L1 Categories */}
+              {renderShopByCategoryL1()}
+
+              {/* SECTION 5: Best Deals for You */}
+              {renderBestDealsRail()}
+
+              {/* SECTION 6: Popular Products Across All Categories */}
+              {renderPopularProducts()}
+
+              {/* SECTION 7: Shop by Main Category — Separate Sections for EVERY L1 Category */}
+              {renderL1CategorySections()}
+
+              {/* SECTION 8: Popular Subcategories */}
+              {renderPopularSubcategories()}
+
+              {/* SECTION 9: New Arrivals */}
+              {renderNewArrivals()}
+
+              {/* SECTION 10: Featured Brands */}
+              {renderFeaturedBrands()}
+
+              {/* Services CTA Banner (Products mode) */}
+              <View style={{ paddingHorizontal: pagePadding, marginTop: 16, marginBottom: 20 }}>
+                <LinearGradient
+                  colors={['#FFE8D6', '#FFF6EE']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.svcCta}
+                >
+                  <View style={styles.svcCtaIcon}>
+                    <Wrench size={32} color={COLORS.service} strokeWidth={2} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.svcCtaTitle}>Need Home Repairs or Servicing?</Text>
+                    <Text style={styles.svcCtaSub}>
+                      Book trusted local professionals for plumbing, electricians, cleaning & appliances.
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.svcCtaBtn}
+                    onPress={() => setMode('services')}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={styles.svcCtaBtnText}>Browse Services</Text>
+                    <ArrowRight size={16} color="#FFFFFF" />
+                  </TouchableOpacity>
+                </LinearGradient>
+              </View>
+            </>
+          )}
+
+          {/* SECTION 12: Footer */}
+          {showFooter && <DesktopFooter />}
+        </ScrollView>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.bg },
-  tabletLayoutContainer: {
+  container: {
     flex: 1,
-    paddingBottom: Platform.OS === 'web' ? SPACING.xl : 0,
+    backgroundColor: COLORS.bg,
   },
-  header: {
-    paddingBottom: 20,
-    borderBottomLeftRadius: 30,
-    borderBottomRightRadius: 30,
+  mobileHeader: {
     zIndex: 10,
-    elevation: 4,
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E3EBE6',
   },
-  searchRow: {
+  mobileTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     paddingHorizontal: SPACING.lg,
-    marginTop: 14,
-    gap: 8,
   },
-  searchBar: {
-    flex: 1,
-    height: 42,
+  brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.white,
-    borderRadius: RADIUS.full,
-    paddingHorizontal: 14,
-    shadowColor: '#000',
-    shadowOpacity: 0.08,
-    shadowRadius: 5,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 2,
-  },
-  searchText: {
-    ...FONTS.medium,
-    fontSize: 13,
-    color: '#9CA3AF',
+    gap: 10,
     flex: 1,
+  },
+  appLogo: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+  },
+  brandTextCol: {
+    justifyContent: 'center',
+  },
+  appName: {
+    fontFamily: 'PlusJakartaSans_800ExtraBold',
+    fontSize: 20,
+    letterSpacing: -0.5,
+    color: '#14201A',
+    lineHeight: 24,
   },
   headerActions: {
     flexDirection: 'row',
-    gap: 6,
     alignItems: 'center',
+    gap: 8,
   },
   actionCircleBtn: {
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: 'rgba(255, 255, 255, 0.22)',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E3EBE6',
     justifyContent: 'center',
     alignItems: 'center',
     position: 'relative',
-    ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
+    ...(isWeb ? { cursor: 'pointer' } : {}),
+  },
+  unreadDot: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#EF4444',
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
   },
   cartBadge: {
     position: 'absolute',
     top: -2,
     right: -2,
-    backgroundColor: '#ef4444',
+    backgroundColor: '#EF4444',
     borderRadius: 9,
     minWidth: 16,
     height: 16,
-    paddingHorizontal: 3,
-    justifyContent: 'center',
     alignItems: 'center',
-    borderWidth: 1.5,
-    borderColor: '#FFFFFF',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
   },
   cartBadgeText: {
     color: '#FFFFFF',
     fontSize: 9,
-    fontWeight: '800',
+    fontFamily: 'PlusJakartaSans_700Bold',
   },
-  
-  catCardItem: {
+  mobileSearchRow: {
+    paddingHorizontal: SPACING.lg,
+    marginBottom: 8,
+  },
+  searchBar: {
+    height: 44,
+    flexDirection: 'row',
     alignItems: 'center',
-    width: 82,
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: '#E3EBE6',
+    borderRadius: 22,
+    paddingHorizontal: 14,
+    shadowColor: '#14201A',
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
+    ...(isWeb ? { cursor: 'pointer' } : {}),
   },
-  catCardImgBox: {
-    width: 82,
-    height: 56,
-    borderRadius: 14,
-    backgroundColor: COLORS.surfaceLighter,
-    overflow: 'hidden',
-    justifyContent: 'center',
+  searchText: {
+    ...FONTS.medium,
+    fontSize: 13,
+    color: '#65736B',
+    flex: 1,
+  },
+  scanBtn: {
+    paddingLeft: 6,
+    paddingVertical: 4,
+  },
+  mobileL1BarScroll: {
+    paddingHorizontal: SPACING.lg,
+    gap: 8,
+    paddingTop: 4,
+    paddingBottom: 4,
+  },
+  mobileL1Chip: {
+    flexDirection: 'row',
     alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#DFE5E1',
+    ...(isWeb ? { cursor: 'pointer' } : {}),
   },
-  catCardImg: {
-    width: '100%',
-    height: '100%',
+  mobileL1ChipActive: {
+    backgroundColor: '#07843D',
+    borderColor: '#07843D',
   },
-  catCardText: {
-    ...FONTS.bold,
-    fontSize: 11.5,
-    textAlign: 'center',
-    color: '#0f172a',
-    marginTop: 6,
-    lineHeight: 14,
-  },
-
-  groceryCatItem: {
-    alignItems: 'center',
-    gap: SPACING.xs,
-    width: 60,
-  },
-  groceryCatIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: RADIUS.md,
-    backgroundColor: COLORS.surfaceLighter,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  groceryCatText: {
-    ...FONTS.bold,
-    fontSize: 10,
-    textAlign: 'center',
+  mobileL1ChipText: {
+    ...FONTS.semibold,
+    fontSize: 12,
     color: COLORS.textPrimary,
   },
-
   carouselContainer: {
-    marginTop: SPACING.xl,
+    marginTop: 14,
   },
-  heroCard: {
-    aspectRatio: 21 / 9,
-    maxHeight: 260,
-    borderRadius: RADIUS.lg,
-    overflow: 'hidden',
-  },
-  heroImg: {
-    width: '100%',
-    height: '100%',
-  },
-
-
-  section: { marginTop: SPACING.xl },
-  sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: SPACING.lg, marginBottom: SPACING.md },
-  sectionTitle: { ...FONTS.h3 },
-  
-
-
-  suggestedContainer: {
-    marginTop: SPACING.xl,
-    backgroundColor: COLORS.surfaceLighter,
-    paddingTop: SPACING.xl,
-    paddingBottom: SPACING.lg,
-    borderTopWidth: 1,
-    borderBottomWidth: 1,
-    borderColor: COLORS.borderLight,
-  },
-  arrowBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: COLORS.surfaceLighter,
+  dotsRow: {
+    flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
+    gap: 6,
+    marginTop: 10,
   },
-
-  /* ─── Fixed product grid ─── */
-  productGrid: {
+  dot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#D1E6D9',
+  },
+  activeDot: {
+    width: 18,
+    backgroundColor: '#07843D',
+  },
+  sectionBlock: {
+    marginBottom: 30,
+  },
+  sectionHeaderRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    paddingHorizontal: GRID_PADDING,
-    gap: CARD_GAP,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
   },
-  productGridItem: {
-    // Width is now set dynamically in renderProductGrid via inline style
+  sectionTitle: {
+    fontFamily: 'PlusJakartaSans_800ExtraBold',
+    fontSize: 20,
+    letterSpacing: -0.4,
+    color: COLORS.textPrimary,
   },
-
-
-  categoryChip: { paddingHorizontal: SPACING.lg, paddingVertical: SPACING.sm, borderRadius: RADIUS.full, borderWidth: 1, backgroundColor: COLORS.surfaceLight },
-  categoryText: { ...FONTS.medium, fontSize: 13 },
-  serviceList: { paddingHorizontal: SPACING.lg },
-  serviceGrid: {
+  sectionTitleDesktop: {
+    fontSize: 23,
+  },
+  sectionSub: {
+    ...FONTS.regular,
+    fontSize: 12.5,
+    color: COLORS.textMuted,
+    marginTop: 2,
+  },
+  seeAllBtn: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: CARD_GAP,
+    alignItems: 'center',
+    gap: 2,
+    paddingVertical: 4,
+    paddingHorizontal: 4,
+    ...(isWeb ? { cursor: 'pointer' } : {}),
   },
-  empty: { ...FONTS.caption, textAlign: 'center', padding: SPACING.xxl },
-
-  viewAllBtn: {
+  seeAllText: {
+    fontFamily: 'PlusJakartaSans_700Bold',
+    fontSize: 13,
+    color: '#07843D',
+  },
+  tagBadgeRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+    marginBottom: 3,
   },
-  viewAllText: {
+  tagBadgeText: {
     ...FONTS.bold,
-    fontSize: 12,
-    color: COLORS.warning,
-    textTransform: 'uppercase',
+    fontSize: 10,
+    color: '#dc2626',
+    letterSpacing: 0.5,
   },
-
-  clothingCatGrid: {
+  l1CategoryGrid: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingHorizontal: SPACING.lg,
+    flexWrap: 'wrap',
   },
-  clothingCatItem: {
-    alignItems: 'center',
-    gap: SPACING.sm,
-  },
-  clothingCatIconBox: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: COLORS.surfaceLighter,
+  l1Card: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 10,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    overflow: 'hidden',
-    justifyContent: 'center',
+    borderColor: '#E6ECE8',
+    shadowColor: '#14201A',
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 2,
     alignItems: 'center',
   },
-  clothingCatImg: {
+  l1ImageContainer: {
+    width: '100%',
+    aspectRatio: 1.1,
+    borderRadius: 14,
+    overflow: 'hidden',
+    backgroundColor: '#F3F6F4',
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  l1Image: {
     width: '100%',
     height: '100%',
   },
-  clothingCatText: {
-    ...FONTS.bold,
-    fontSize: 12,
-    color: COLORS.textSecondary,
-  },
-
-  /* ─── Loading / Error / Empty states ─── */
-  stateContainer: {
+  l1FallbackIcon: {
+    width: '100%',
+    height: '100%',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: SPACING.xxxl * 2,
-    paddingHorizontal: SPACING.xl,
-    gap: SPACING.md,
   },
-  stateTitle: {
-    ...FONTS.h3,
+  l1Badge: {
+    position: 'absolute',
+    bottom: 6,
+    left: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 8,
+  },
+  l1BadgeText: {
+    color: '#FFFFFF',
+    fontFamily: 'PlusJakartaSans_700Bold',
+    fontSize: 9,
+    letterSpacing: 0.3,
+  },
+  l1CardInfo: {
+    marginTop: 8,
+    alignItems: 'center',
+    width: '100%',
+  },
+  l1Name: {
+    fontFamily: 'PlusJakartaSans_800ExtraBold',
+    fontSize: 13,
+    color: COLORS.textPrimary,
     textAlign: 'center',
-    marginTop: SPACING.sm,
+    lineHeight: 16,
   },
-  stateSubtitle: {
-    ...FONTS.caption,
+  l1ItemCount: {
+    ...FONTS.medium,
+    fontSize: 11,
+    color: COLORS.textMuted,
+    marginTop: 2,
+  },
+  secIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  l2ShortcutChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#DFE5E1',
+  },
+  l2ShortcutText: {
+    ...FONTS.semibold,
+    fontSize: 12,
+    color: COLORS.textPrimary,
+  },
+  popSubCard: {
+    alignItems: 'center',
+    gap: 6,
+  },
+  popSubImageWrapper: {
+    width: '100%',
+    aspectRatio: 1,
+    borderRadius: 14,
+    overflow: 'hidden',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E6ECE8',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#14201A',
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 1,
+  },
+  popSubImage: {
+    width: '100%',
+    height: '100%',
+  },
+  popSubIconBox: {
+    width: '100%',
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  popSubName: {
+    fontFamily: 'PlusJakartaSans_700Bold',
+    fontSize: 11.5,
+    color: COLORS.textPrimary,
     textAlign: 'center',
-    maxWidth: 260,
+    lineHeight: 14,
   },
-  retryBtn: {
-    marginTop: SPACING.md,
-    paddingHorizontal: SPACING.xl,
-    paddingVertical: SPACING.md,
-    borderRadius: RADIUS.full,
+  brandCard: {
+    backgroundColor: '#FFFFFF',
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E6ECE8',
+    alignItems: 'center',
+    minWidth: 110,
+    shadowColor: '#14201A',
+    shadowOpacity: 0.03,
+    shadowRadius: 5,
+    elevation: 1,
   },
-  retryBtnText: {
-    ...FONTS.bold,
-    color: COLORS.white,
-    fontSize: 14,
+  brandIconCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#F3F6F4',
+    borderWidth: 1,
+    borderColor: '#E0E7E2',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
   },
-
-  /* ─── Skeleton title placeholder ─── */
-  skeletonTitleBlock: {
-    width: 140,
-    height: 18,
-    borderRadius: 6,
-    backgroundColor: COLORS.surfaceLighter,
+  brandInitial: {
+    fontFamily: 'PlusJakartaSans_800ExtraBold',
+    fontSize: 18,
+    color: '#07843D',
+  },
+  brandName: {
+    fontFamily: 'PlusJakartaSans_700Bold',
+    fontSize: 13,
+    color: COLORS.textPrimary,
+    textAlign: 'center',
+  },
+  brandCount: {
+    ...FONTS.regular,
+    fontSize: 11,
+    color: COLORS.textMuted,
+    marginTop: 2,
+  },
+  trustRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 16,
+    paddingVertical: 18,
+    marginVertical: 14,
+    backgroundColor: '#F4FAF6',
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: '#DFECE4',
+    justifyContent: 'space-between',
+  },
+  trustItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+    minWidth: 150,
+  },
+  trustIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  trustTitle: {
+    fontFamily: 'PlusJakartaSans_700Bold',
+    fontSize: 13,
+    color: COLORS.textPrimary,
+  },
+  trustSub: {
+    ...FONTS.regular,
+    fontSize: 11,
+    color: COLORS.textMuted,
+  },
+  svcCta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 22,
+    borderRadius: 20,
+    gap: 16,
+    flexWrap: 'wrap',
+  },
+  svcCtaIcon: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: '#FFF0E5',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  svcCtaTitle: {
+    fontFamily: 'PlusJakartaSans_800ExtraBold',
+    fontSize: 17,
+    color: COLORS.textPrimary,
+    marginBottom: 3,
+  },
+  svcCtaSub: {
+    ...FONTS.regular,
+    fontSize: 12.5,
+    color: COLORS.textSecondary,
+    lineHeight: 17,
+  },
+  svcCtaBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: COLORS.service,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 18,
+    marginLeft: 'auto',
+    ...(isWeb ? { cursor: 'pointer' } : {}),
+  },
+  svcCtaBtnText: {
+    fontFamily: 'PlusJakartaSans_700Bold',
+    fontSize: 13,
+    color: '#FFFFFF',
+  },
+  servicesGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
   },
 });

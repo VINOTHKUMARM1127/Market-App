@@ -6,6 +6,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Provider } from 'react-redux';
 import { store } from './src/store';
 import AppNavigator from './src/navigation/AppNavigator';
+import { supabaseConfigured } from './src/lib/supabase';
 import * as Font from 'expo-font';
 import { 
   PlusJakartaSans_400Regular,
@@ -13,7 +14,7 @@ import {
   PlusJakartaSans_700Bold,
   PlusJakartaSans_800ExtraBold
 } from '@expo-google-fonts/plus-jakarta-sans';
-import { View, ActivityIndicator, Platform } from 'react-native';
+import { View, Text, Platform } from 'react-native';
 
 // AlertProvider only exists in the .web.js file; on native it's a no-op wrapper.
 let AlertProvider;
@@ -42,6 +43,14 @@ export default function App() {
     }
     loadFonts();
   }, []);
+
+  if (!supabaseConfigured) {
+    return (
+      <View style={{ flex: 1, justifyContent: 'center', padding: 24 }}>
+        <Text accessibilityRole="alert">Connection unavailable. Check the Supabase settings for this build.</Text>
+      </View>
+    );
+  }
 
   if (!fontsLoaded) {
     return (

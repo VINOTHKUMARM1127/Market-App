@@ -1,20 +1,19 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
-import { View, Text, FlatList, StyleSheet, ActivityIndicator, Platform } from 'react-native';
+import { View, Text, FlatList, StyleSheet, ScrollView, Platform } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
 import { useFocusEffect } from '@react-navigation/native';
 import { selectActiveColor } from '../../store/slices/themeSlice';
 import { selectActiveStore } from '../../store/slices/storeContextSlice';
 import { selectWishlistIds, selectWishlistIdSet, selectWishlistSyncing, toggleWishlist, fetchWishlist, selectWishlistRemovedIds, clearRemovedIds, selectWishlistHasFetched } from '../../store/slices/wishlistSlice';
 import ProductCard from '../../components/ProductCard';
+import ProductGridSkeleton from '../../components/ProductGridSkeleton';
 import { COLORS, SPACING, FONTS } from '../../constants/theme';
 import { fetchWishlistProducts } from '../../lib/productHelpers';
+import { withTimeout } from '../../lib/fetchWithTimeout';
 import { showAlert } from '../../lib/alert';
 import RequireLogin from '../../components/RequireLogin';
 
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
-
-const GRID_PADDING = SPACING.lg;
-const CARD_GAP = SPACING.sm;
 
 export default function WishlistScreen({ navigation }) {
   const dispatch = useDispatch();
@@ -26,8 +25,7 @@ export default function WishlistScreen({ navigation }) {
   const removedIds = useSelector(selectWishlistRemovedIds);
   const hasFetched = useSelector(selectWishlistHasFetched);
 
-  const { numColumns, actualContainerWidth } = useResponsiveLayout();
-  const CARD_WIDTH = (actualContainerWidth - GRID_PADDING * 2 - CARD_GAP * (numColumns - 1)) / numColumns;
+  const { numColumns, productGridCardWidth, pagePadding, cardGap } = useResponsiveLayout();
 
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -69,7 +67,7 @@ export default function WishlistScreen({ navigation }) {
     }
 
     try {
-      const fetched = await fetchWishlistProducts({ productIds: currentIds, storeContext: currentStore });
+      const fetched = await withTimeout(fetchWishlistProducts({ productIds: currentIds, storeContext: currentStore }));
       if (reqId === requestIdRef.current) {
         setProducts(fetched);
         setLoading(false);
@@ -146,7 +144,7 @@ export default function WishlistScreen({ navigation }) {
   }, [dispatch, user?.id, profile?.id]);
 
   const handleProductPress = useCallback((item) => {
-    navigation.navigate('ProductDetail', { product: item, sectionId: item.section_id });
+    navigation.navigate('ProductDetail', { id: item.id, storeId: item.store_id || undefined });
   }, [navigation]);
 
   const visibleProducts = products.filter(p => wishlistIdSet.has(p.id));
@@ -157,9 +155,9 @@ export default function WishlistScreen({ navigation }) {
 
   if ((loading || !hasFetched || !hasLoadedAtLeastOnce) && !refreshing) {
     return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" color={activeColor} />
-      </View>
+      <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
+        <ProductGridSkeleton />
+      </ScrollView>
     );
   }
 
@@ -170,8 +168,9 @@ export default function WishlistScreen({ navigation }) {
         data={visibleProducts}
         key={`grid-wishlist-${numColumns}`}
         numColumns={numColumns}
-        contentContainerStyle={{ paddingHorizontal: GRID_PADDING, paddingVertical: SPACING.md }}
-        columnWrapperStyle={{ gap: CARD_GAP, marginBottom: CARD_GAP }}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingHorizontal: pagePadding, paddingVertical: SPACING.md }}
+        columnWrapperStyle={{ gap: cardGap, marginBottom: cardGap }}
         keyExtractor={(item) => item.id}
         initialNumToRender={8}
         maxToRenderPerBatch={6}
@@ -186,7 +185,7 @@ export default function WishlistScreen({ navigation }) {
             undefined;
           
           return (
-            <View style={{ width: CARD_WIDTH }}>
+            <View style={{ width: productGridCardWidth }}>
               <ProductCard
                 product={item}
                 themeColor={activeColor}
@@ -208,6 +207,5 @@ export default function WishlistScreen({ navigation }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: COLORS.bg },
   empty: { ...FONTS.caption, textAlign: 'center', padding: SPACING.xxl },
 });

@@ -8,7 +8,7 @@ import { COLORS, SPACING, RADIUS, FONTS } from '../constants/theme';
  * Mandatory/visible fields are driven by admin panel FormFieldConfig.jsx.
  * No hardcoded field list — rule 4.5.
  */
-export default function DynamicForm({ formName, values, onChange, themeColor }) {
+export default function DynamicForm({ formName, values, onChange, themeColor, hiddenFields = [] }) {
   const [fields, setFields] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -32,7 +32,7 @@ export default function DynamicForm({ formName, values, onChange, themeColor }) 
 
   return (
     <View style={styles.container}>
-      {fields.map((field) => (
+      {fields.filter((field) => !hiddenFields.includes(field.field_name)).map((field) => (
         <View key={field.id} style={styles.fieldGroup}>
           <Text style={styles.label}>
             {field.field_label}

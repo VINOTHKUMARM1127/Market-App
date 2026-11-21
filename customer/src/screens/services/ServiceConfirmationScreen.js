@@ -1,14 +1,12 @@
 import React, { useEffect, useRef } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
-import { useSelector } from 'react-redux';
-import { selectActiveColor } from '../../store/slices/themeSlice';
 import LottieView from 'lottie-react-native';
 import { CheckCircle } from 'lucide-react-native';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
 export default function ServiceConfirmationScreen({ route, navigation }) {
   const { requestId = '', serviceName = 'Service' } = route.params || {};
-  const activeColor = useSelector(selectActiveColor);
+  const activeColor = COLORS.service;
   const animation = useRef(null);
 
   useEffect(() => {
@@ -38,10 +36,10 @@ export default function ServiceConfirmationScreen({ route, navigation }) {
       </View>
       <TouchableOpacity
         style={[styles.button, { backgroundColor: activeColor }]}
-        onPress={() => navigation.navigate('Home')}
+        onPress={() => navigation.navigate('OrdersTab', { screen: 'Orders', params: { serviceRequests: true } })}
         activeOpacity={0.7}
       >
-        <Text style={styles.buttonText}>Back to Home</Text>
+        <Text style={styles.buttonText}>View My Requests</Text>
       </TouchableOpacity>
     </View>
   );

@@ -82,12 +82,12 @@ export default function SplashScreen() {
   return (
     <View style={styles.container}>
       {/* Left door panel */}
-      <Animated.View style={[styles.doorLeft, leftDoorStyle]} pointerEvents="none">
+      <Animated.View style={[styles.doorLeft, leftDoorStyle, { pointerEvents: 'none' }]}>
         <View style={styles.doorHandleLeft} />
       </Animated.View>
 
       {/* Right door panel */}
-      <Animated.View style={[styles.doorRight, rightDoorStyle]} pointerEvents="none">
+      <Animated.View style={[styles.doorRight, rightDoorStyle, { pointerEvents: 'none' }]}>
         <View style={styles.doorHandleRight} />
       </Animated.View>
 

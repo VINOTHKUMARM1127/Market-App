@@ -84,9 +84,13 @@ const themeSlice = createSlice({
     setActiveSection(state, action) {
       const sectionId = action.payload;
       state.activeSectionId = sectionId;
+      if (!sectionId) {
+        state.activeColor = '#07843D';
+        return;
+      }
       const section = state.sections.find((s) => s.id === sectionId);
       if (section) {
-        state.activeColor = section.theme_color || '#22c55e';
+        state.activeColor = section.theme_color || '#07843D';
         if (section.group_id && section.group_id !== state.activeGroupId) {
           state.activeGroupId = section.group_id;
         }
@@ -113,17 +117,18 @@ const themeSlice = createSlice({
           state.activeGroupId = currentGroup.id;
         }
 
-        // Preserve current active section or default to first section of current group
-        const groupSections = sections.filter((s) => s.group_id === state.activeGroupId);
-        let currentSection = groupSections.find((s) => s.id === state.activeSectionId);
-        if (!currentSection) {
-          currentSection = groupSections[0] || sections[0];
-          state.activeSectionId = currentSection?.id || null;
-        }
-
-        if (currentSection) {
-          state.activeColor = currentSection.theme_color || '#22c55e';
-          state.activeGroupId = currentSection.group_id || state.activeGroupId;
+        // Keep activeSectionId as null if on multi-category homepage, or preserve if already set
+        if (state.activeSectionId) {
+          const currentSection = sections.find((s) => s.id === state.activeSectionId);
+          if (currentSection) {
+            state.activeColor = currentSection.theme_color || '#07843D';
+            state.activeGroupId = currentSection.group_id || state.activeGroupId;
+          } else {
+            state.activeSectionId = null;
+            state.activeColor = '#07843D';
+          }
+        } else {
+          state.activeColor = '#07843D';
         }
       })
       .addCase(fetchSections.rejected, (state) => {

@@ -5,13 +5,17 @@ import { CommonActions } from '@react-navigation/native';
 import { selectActiveColor } from '../../store/slices/themeSlice';
 import LottieView from 'lottie-react-native';
 import supabase from '../../lib/supabase';
-import { MapPin, CreditCard, Banknote } from 'lucide-react-native';
+import { MapPin, CreditCard, Banknote, Check } from 'lucide-react-native';
+import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
 export default function OrderConfirmationScreen({ route, navigation }) {
-  const { orderId } = route.params || {};
+  const { orderId: firstId, orderIds } = route.params || {};
+  const [orderId, setOrderId] = useState(firstId);
   const activeColor = useSelector(selectActiveColor);
   const animation = useRef(null);
+  const { isDesktop, isTablet } = useResponsiveLayout();
+  const wide = isDesktop || isTablet;
 
   const [order, setOrder] = useState(null);
   const [items, setItems] = useState([]);
@@ -38,6 +42,7 @@ export default function OrderConfirmationScreen({ route, navigation }) {
 
     let cancelled = false;
     async function loadOrder() {
+      setLoading(true);
       const [orderRes, itemsRes] = await Promise.all([
         supabase.from('orders').select('*').eq('id', orderId).single(),
         supabase.from('order_items').select('*').eq('order_id', orderId),
@@ -61,23 +66,40 @@ export default function OrderConfirmationScreen({ route, navigation }) {
 
   return (
     <View style={styles.container}>
+      <View style={[styles.lottie, { pointerEvents: 'none' }]}>
       <LottieView
         ref={animation}
         source={require('../../../assets/lottie/confetti.json')}
         autoPlay
         loop={false}
-        style={styles.lottie}
+        style={{ width: '100%', height: '100%' }}
       />
+      </View>
 
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={[styles.scroll, wide && styles.scrollWide]} showsVerticalScrollIndicator={false}>
         <View style={styles.heroSection}>
+          <View style={[styles.checkCircle, { backgroundColor: activeColor }]}><Check size={34} color="#fff" strokeWidth={3} /></View>
           <Text style={styles.title}>Order Placed!</Text>
           <Text style={styles.subtitle}>Your order has been placed successfully</Text>
           <View style={styles.orderIdBox}>
             <Text style={styles.orderIdLabel}>Order ID</Text>
-            <Text style={styles.orderIdValue}>{orderId.slice(0, 8).toUpperCase()}</Text>
+            <Text style={styles.orderIdValue}>{orderId?.slice(0, 8).toUpperCase() || '—'}</Text>
           </View>
         </View>
+
+        {orderIds?.length > 1 && (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Orders in This Checkout</Text>
+            {orderIds.map((id) => (
+              <TouchableOpacity key={id} onPress={() => setOrderId(id)} accessibilityRole="button"
+                accessibilityState={{ selected: id === orderId }} style={[styles.card, { marginBottom: SPACING.sm }]}>
+                <Text style={{ color: id === orderId ? activeColor : COLORS.textPrimary }}>
+                  Order #{id.slice(0, 8).toUpperCase()}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
 
         {loading ? (
           <ActivityIndicator color={activeColor} style={{ marginTop: SPACING.xxl }} />
@@ -156,9 +178,9 @@ export default function OrderConfirmationScreen({ route, navigation }) {
         )}
       </ScrollView>
 
-      <View style={styles.footer}>
+      <View style={[styles.footer, wide && styles.footerWide]}>
         <TouchableOpacity
-          style={[styles.trackBtn, { backgroundColor: activeColor }]}
+          style={[styles.trackBtn, wide && styles.btnWide, { backgroundColor: activeColor }]}
           onPress={() => navigation.navigate('OrdersTab', { screen: 'OrderTracking', params: { orderId } })}
           activeOpacity={0.7}
         >
@@ -166,7 +188,7 @@ export default function OrderConfirmationScreen({ route, navigation }) {
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={styles.homeBtn}
+          style={[styles.homeBtn, wide && styles.btnWide]}
           onPress={resetToHome}
           activeOpacity={0.7}
         >
@@ -181,8 +203,12 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
   lottie: { width: 300, height: 300, position: 'absolute', top: 50, alignSelf: 'center' },
 
-  scroll: { padding: SPACING.lg, paddingTop: 180, paddingBottom: 140 },
+  scroll: { padding: SPACING.lg, paddingTop: 120, paddingBottom: 140 },
 
+  scrollWide: { paddingTop: 72, width: '100%', maxWidth: 720, alignSelf: 'center' },
+  footerWide: { alignItems: 'center' },
+  btnWide: { maxWidth: 720 },
+  checkCircle: { width: 72, height: 72, borderRadius: 36, alignItems: 'center', justifyContent: 'center', marginBottom: SPACING.lg },
   heroSection: { alignItems: 'center', marginBottom: SPACING.xl },
   title: { ...FONTS.h1, fontSize: 28, textAlign: 'center' },
   subtitle: { ...FONTS.caption, fontSize: 14, marginTop: SPACING.sm, textAlign: 'center' },
@@ -194,8 +220,8 @@ const styles = StyleSheet.create({
   sectionTitle: { ...FONTS.h3, fontSize: 16, marginBottom: SPACING.md },
 
   card: {
-    backgroundColor: COLORS.surfaceLight,
-    borderRadius: RADIUS.xl,
+    backgroundColor: '#F4FAF6',
+    borderRadius: 24,
     padding: SPACING.md,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
@@ -260,7 +286,7 @@ const styles = StyleSheet.create({
     shadowRadius: 10,
     elevation: 10,
   },
-  trackBtn: { paddingHorizontal: SPACING.xxxl, paddingVertical: 14, borderRadius: RADIUS.md, width: '100%', alignItems: 'center' },
+  trackBtn: { paddingHorizontal: SPACING.xxxl, paddingVertical: 14, borderRadius: 16, height: 54, justifyContent: 'center', width: '100%', alignItems: 'center' },
   trackText: { ...FONTS.semibold, color: COLORS.white, fontSize: 15 },
   homeBtn: { marginTop: SPACING.md, padding: SPACING.sm, alignItems: 'center' },
   homeText: { ...FONTS.medium },

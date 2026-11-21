@@ -9,6 +9,8 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { showAlert } from '../../lib/alert';
+import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
+import DesktopFooter from '../../components/DesktopFooter';
 import { useSelector, useDispatch } from 'react-redux';
 import { useFocusEffect } from '@react-navigation/native';
 import {
@@ -49,6 +51,7 @@ import Animated, {
 
 export default function ProfileScreen({ navigation }) {
   const dispatch = useDispatch();
+  const { isDesktop, showFooter } = useResponsiveLayout();
   const { profile, user } = useSelector((state) => state.auth);
   const activeColor = useSelector(selectActiveColor);
   const wishlistIds = useSelector(selectWishlistIds);
@@ -117,9 +120,12 @@ export default function ProfileScreen({ navigation }) {
     <RequireLogin>
       <ScrollView
         style={styles.container}
-        contentContainerStyle={styles.scroll}
+        contentContainerStyle={[styles.scroll, isDesktop && styles.scrollDesktop]}
         showsVerticalScrollIndicator={false}
       >
+      {isDesktop && <Text style={styles.deskTitle}>My account</Text>}
+      <View style={isDesktop ? styles.deskRow : undefined}>
+      <View style={isDesktop ? styles.deskLeft : undefined}>
       {/* ──── Profile Header Card ──── */}
       <Animated.View
         entering={FadeIn.duration(400)}
@@ -267,6 +273,8 @@ export default function ProfileScreen({ navigation }) {
         </Animated.View>
       )}
 
+      </View>
+      <View style={isDesktop ? styles.deskRight : undefined}>
       {/* ──── Quick Actions ──── */}
       <Animated.View entering={FadeInDown.delay(100).duration(400)}>
         <Text style={styles.sectionTitle}>My Activity</Text>
@@ -365,11 +373,15 @@ export default function ProfileScreen({ navigation }) {
         </TouchableOpacity>
       </Animated.View>
 
+      </View>
+      </View>
+
       {/* App version */}
       <Text style={styles.versionText}>Door2Life v1.0.0</Text>
 
       {/* Bottom safe spacing */}
       <View style={{ height: 32 }} />
+      {showFooter && <View style={{ marginHorizontal: -48 }}><DesktopFooter /></View>}
     </ScrollView>
     </RequireLogin>
   );
@@ -405,6 +417,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.lg,
     paddingTop: 12,
   },
+  scrollDesktop: { paddingHorizontal: 48, paddingTop: 32, width: '100%', maxWidth: 1440, alignSelf: 'center' },
+  deskTitle: { fontFamily: 'PlusJakartaSans_800ExtraBold', fontSize: 34, lineHeight: 42, letterSpacing: -0.6, marginBottom: 24 },
+  deskRow: { flexDirection: 'row', gap: 32, alignItems: 'flex-start' },
+  deskLeft: { width: 380, flexShrink: 0 },
+  deskRight: { flex: 1 },
 
   /* ── Header Card ── */
   headerCard: {

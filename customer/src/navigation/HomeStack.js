@@ -10,6 +10,7 @@ import ProductDetailScreen from '../screens/home/ProductDetailScreen';
 import ProductListScreen from '../screens/home/ProductListScreen';
 import WishlistScreen from '../screens/home/WishlistScreen';
 import ServiceCategoryScreen from '../screens/services/ServiceCategoryScreen';
+import ServiceSubcategoryScreen from '../screens/services/ServiceSubcategoryScreen';
 import ServiceRequestScreen from '../screens/services/ServiceRequestScreen';
 import ServiceConfirmationScreen from '../screens/services/ServiceConfirmationScreen';
 import NotFoundScreen from '../screens/auth/NotFoundScreen';
@@ -36,9 +37,10 @@ export default function HomeStack() {
       <Stack.Screen name="StoreList" component={StoreListScreen} options={{ title: 'Stores' }} />
       <Stack.Screen name="StoreDetail" component={StoreDetailScreen} options={({ route }) => ({ title: route.params?.name || 'Store' })} />
       <Stack.Screen name="ProductDetail" component={ProductDetailScreen} options={{ title: 'Product' }} />
-      <Stack.Screen name="ProductList" component={ProductListScreen} options={({ route }) => ({ title: route.params?.title || 'Products' })} />
+      <Stack.Screen name="ProductList" component={ProductListScreen} options={{ headerShown: false }} />
       <Stack.Screen name="Wishlist" component={WishlistScreen} options={{ title: 'Wishlist' }} />
       <Stack.Screen name="ServiceCategories" component={ServiceCategoryScreen} options={{ title: 'Services' }} />
+      <Stack.Screen name="ServiceSubcategories" component={ServiceSubcategoryScreen} options={({ route }) => ({ title: route.params?.title || 'Select Service' })} />
       <Stack.Screen name="ServiceRequest" component={ServiceRequestScreen} options={{ title: 'Request Service' }} />
       <Stack.Screen name="ServiceConfirmation" component={ServiceConfirmationScreen} options={{ headerShown: false }} />
       <Stack.Screen name="NotFound" component={NotFoundScreen} options={{ headerShown: false }} />

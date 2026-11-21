@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { View, Text, ScrollView, StyleSheet, ActivityIndicator, TouchableOpacity, RefreshControl } from 'react-native';
 import { useSelector } from 'react-redux';
 import supabase from '../../lib/supabase';
@@ -15,21 +15,33 @@ export default function OrderDetailScreen({ route, navigation }) {
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const request = useRef(0);
 
   const fetchOrder = useCallback(async () => {
     if (!orderId) {
       setLoading(false);
       return;
     }
-    const [orderRes, itemsRes, historyRes] = await Promise.all([
-      supabase.from('orders').select('*').eq('id', orderId).single(),
-      supabase.from('order_items').select('*').eq('order_id', orderId),
-      supabase.from('order_status_history').select('*').eq('order_id', orderId).order('created_at'),
-    ]);
-    setOrder(orderRes.data);
-    setItems(itemsRes.data || []);
-    setHistory(historyRes.data || []);
-    setLoading(false);
+    const requestId = ++request.current;
+    setLoadError(false);
+    try {
+      const [orderRes, itemsRes, historyRes] = await Promise.all([
+        supabase.from('orders').select('*, payments(status, method)').eq('id', orderId).maybeSingle(),
+        supabase.from('order_items').select('*').eq('order_id', orderId),
+        supabase.from('order_status_history').select('*').eq('order_id', orderId).order('created_at'),
+      ]);
+      if (requestId !== request.current) return;
+      if (orderRes.error) throw orderRes.error;
+      setOrder(orderRes.data);
+      if (!itemsRes.error) setItems(itemsRes.data || []);
+      if (!historyRes.error) setHistory(historyRes.data || []);
+      setLoadError(Boolean(itemsRes.error || historyRes.error));
+    } catch {
+      if (requestId === request.current) setLoadError(true);
+    } finally {
+      if (requestId === request.current) setLoading(false);
+    }
   }, [orderId]);
 
   async function onRefresh() {
@@ -39,18 +51,40 @@ export default function OrderDetailScreen({ route, navigation }) {
   }
 
   useEffect(() => {
+    setOrder(null);
+    setItems([]);
+    setHistory([]);
+    setLoading(true);
     fetchOrder();
-  }, [fetchOrder]);
+    if (!orderId) return;
+    const channel = supabase.channel(`order-detail-${orderId}`)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'orders', filter: `id=eq.${orderId}` }, fetchOrder)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'payments', filter: `order_id=eq.${orderId}` }, fetchOrder)
+      .subscribe();
+    return () => {
+      request.current += 1;
+      supabase.removeChannel(channel);
+    };
+  }, [fetchOrder, orderId]);
 
+  const retry = loadError && (
+    <TouchableOpacity accessibilityRole="button" style={{ padding: SPACING.md }} onPress={onRefresh}>
+      <Text accessibilityRole="alert" style={styles.error}>Could not load order details. Tap to retry.</Text>
+    </TouchableOpacity>
+  );
   if (loading) return <View style={styles.center}><ActivityIndicator size="large" color={activeColor} /></View>;
-  if (!order) return <View style={styles.center}><Text style={styles.error}>Order not found</Text></View>;
+  if (!order) return <View style={styles.center}>{retry || <Text style={styles.error}>Order not found</Text>}</View>;
 
-  const grandTotal = parseFloat(order.total) + parseFloat(order.delivery_charge) + parseFloat(order.platform_fee);
+  const grandTotal = Number(order.total || 0) + Number(order.delivery_charge || 0) + Number(order.platform_fee || 0);
+  const paymentStatus = order.payments?.find((payment) => payment.method === 'razorpay')?.status;
+  const refundStatus = order.status === 'cancelled' && (paymentStatus === 'refunded' ? 'Refund processed'
+    : paymentStatus === 'captured' ? 'Payment captured · Refund review pending' : null);
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scroll}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={activeColor} />}
     >
+      {retry}
       {/* Order header */}
       <View style={styles.header}>
         <Text style={styles.orderId}>#{order.id.slice(0, 8).toUpperCase()}</Text>
@@ -63,6 +97,7 @@ export default function OrderDetailScreen({ route, navigation }) {
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Order Status</Text>
         <StatusTimeline history={history} currentStatus={order.status} />
+        {refundStatus && <Text style={styles.address}>{refundStatus}</Text>}
       </View>
 
       {/* Driver tracking (if active) */}
@@ -96,8 +131,8 @@ export default function OrderDetailScreen({ route, navigation }) {
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Summary</Text>
         <View style={styles.row}><Text style={styles.rowLabel}>Subtotal</Text><Text style={styles.rowValue}>₹{parseFloat(order.total).toLocaleString('en-IN')}</Text></View>
-        <View style={styles.row}><Text style={styles.rowLabel}>Delivery</Text><Text style={styles.rowValue}>₹{parseFloat(order.delivery_charge).toLocaleString('en-IN')}</Text></View>
-        <View style={styles.row}><Text style={styles.rowLabel}>Platform Fee</Text><Text style={styles.rowValue}>₹{parseFloat(order.platform_fee).toLocaleString('en-IN')}</Text></View>
+        <View style={styles.row}><Text style={styles.rowLabel}>Delivery</Text><Text style={styles.rowValue}>₹{Number(order.delivery_charge || 0).toLocaleString('en-IN')}</Text></View>
+        <View style={styles.row}><Text style={styles.rowLabel}>Platform Fee</Text><Text style={styles.rowValue}>₹{Number(order.platform_fee || 0).toLocaleString('en-IN')}</Text></View>
         <View style={[styles.row, styles.totalRow]}>
           <Text style={styles.totalLabel}>Total</Text>
           <Text style={[styles.totalValue, { color: activeColor }]}>₹{grandTotal.toLocaleString('en-IN')}</Text>

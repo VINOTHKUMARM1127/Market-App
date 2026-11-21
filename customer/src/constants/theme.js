@@ -1,7 +1,9 @@
+import { Platform } from 'react-native';
+
 // Base theme tokens — overridden at runtime by section.theme_color from the DB
 export const COLORS = {
   // Surface / background
-  bg: '#f7faf8',
+  bg: '#ffffff',
   surface: '#ffffff',
   surfaceLight: '#f0f5f2', // surface-container-low
   surfaceLighter: '#e8efe9', // surface-container
@@ -9,12 +11,12 @@ export const COLORS = {
   surfaceBright: '#f7faf8',
 
   // Text
-  textPrimary: '#131b2e', // on-surface
+  textPrimary: '#14201A', // on-surface
   textSecondary: '#3d4a3d', // on-surface-variant
-  textMuted: '#6d7b6c', // outline
+  textMuted: '#5F6D65', // outline
 
   // Brand (fallback — overridden per section via theme_color from DB)
-  brand: '#006e2f', // primary
+  brand: '#0A7F38', // primary
   brandLight: '#6bff8f', // primary-fixed
   brandDark: '#004b1e', // on-primary-container
   
@@ -31,12 +33,15 @@ export const COLORS = {
 
   // Borders
   border: '#bccbb9', // outline-variant
-  borderLight: '#e0e8e2', // surface-container-high
+  borderLight: '#E3E9E5', // surface-container-high
   borderDark: '#6d7b6c', // outline
 
   // Overlay
   overlay: 'rgba(19, 27, 46, 0.45)', // on-surface with opacity
 
+  service: '#C94F0E',
+  gradientProducts: ['#E6F6EB', '#FFFFFF'],
+  gradientServices: ['#FFEFE2', '#FFFFFF'],
   white: '#ffffff',
   black: '#000000',
   transparent: 'transparent',
@@ -76,11 +81,16 @@ export const FONTS = {
 };
 
 export const SHADOWS = {
-  interactive: {
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.04,
-    shadowRadius: 12,
-    elevation: 4,
-  },
+  interactive: Platform.select({
+    web: {
+      boxShadow: '0 4px 12px rgba(0, 0, 0, 0.04)',
+    },
+    default: {
+      shadowColor: '#000000',
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.04,
+      shadowRadius: 12,
+      elevation: 4,
+    },
+  }),
 };

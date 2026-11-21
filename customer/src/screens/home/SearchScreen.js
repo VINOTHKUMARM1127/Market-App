@@ -16,17 +16,19 @@ import { selectActiveColor, selectGroups, selectSections } from '../../store/sli
 import { selectActiveStore } from '../../store/slices/storeContextSlice';
 import { selectWishlistIdSet, toggleWishlist } from '../../store/slices/wishlistSlice';
 import ProductCard from '../../components/ProductCard';
+import ProductGridSkeleton from '../../components/ProductGridSkeleton';
 import StoreCard from '../../components/StoreCard';
 import ActiveStoreBanner from '../../components/ActiveStoreBanner';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import { ChevronDown, SlidersHorizontal, X, Layers } from 'lucide-react-native';
 import { getSectionIcon } from '../../lib/sectionIcons';
 import { fetchCatalogProducts, sortByIdOrder } from '../../lib/productHelpers';
+import { withTimeout } from '../../lib/fetchWithTimeout';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import useRequireAuth from '../../hooks/useRequireAuth';
 
-const GRID_PADDING = SPACING.lg;
-const CARD_GAP = SPACING.sm;
+const pagePadding = SPACING.lg;
+const cardGap = SPACING.sm;
 
 export default function SearchScreen({ route, navigation }) {
   const { sectionId: initialSectionId, initialMode } = route.params || {};
@@ -40,12 +42,7 @@ export default function SearchScreen({ route, navigation }) {
   const requireAuth = useRequireAuth();
   const wishlistIdSet = useSelector(selectWishlistIdSet);
 
-  const { numColumns, actualContainerWidth, desktopCardWidth, isWeb, isDesktop, isTablet } =
-    useResponsiveLayout();
-  const CARD_WIDTH =
-    isWeb && (isDesktop || isTablet)
-      ? desktopCardWidth
-      : (actualContainerWidth - GRID_PADDING * 2 - CARD_GAP * (numColumns - 1)) / numColumns;
+  const { numColumns, productGridCardWidth, pagePadding, cardGap, showFooter } = useResponsiveLayout();
 
   // Scope state (Group and/or Section)
   const [selectedGroupId, setSelectedGroupId] = useState(null);
@@ -85,6 +82,10 @@ export default function SearchScreen({ route, navigation }) {
   // Debounce & Cancellation
   const debounceTimer = useRef(null);
   const latestRequestId = useRef(0);
+  useEffect(() => () => {
+    clearTimeout(debounceTimer.current);
+    latestRequestId.current++;
+  }, []);
 
   // Derive active group and its sections
   const activeGroup = useMemo(
@@ -103,8 +104,12 @@ export default function SearchScreen({ route, navigation }) {
     return null; // All sections
   }, [selectedSectionId, selectedGroupId, groupSections]);
 
+  const showTrending = query.trim().length < 2 && mode === 'products';
+
   // Fetch trending products based on scope
   useEffect(() => {
+    if (!showTrending) return;
+    let active = true;
     async function fetchTrending() {
       setLoadingTrending(true);
       try {
@@ -114,17 +119,18 @@ export default function SearchScreen({ route, navigation }) {
         } else if (targetSectionIds && targetSectionIds.length > 0) {
           q = q.in('section_id', targetSectionIds);
         }
-        const { data: popData } = await q;
+        const { data: popData, error } = await withTimeout(q, 6000);
+        if (error) throw error;
         const popIds = (popData || []).map((r) => r.product_id);
         if (popIds.length > 0) {
-          const popProds = await fetchCatalogProducts({
+          const popProds = await withTimeout(fetchCatalogProducts({
             storeContext: activeStore,
             productIds: popIds,
-          }).then((p) => sortByIdOrder(p, popIds));
-          setTrending(popProds);
+          }), 6000).then((p) => sortByIdOrder(p, popIds));
+          if (active) setTrending(popProds);
         } else {
           // Fallback to top products via list_products RPC
-          const { data: topData } = await supabase.rpc('list_products', {
+          const { data: topData, error } = await withTimeout(supabase.rpc('list_products', {
             p_section_ids: targetSectionIds,
             p_category_id: null,
             p_include_children: true,
@@ -133,20 +139,20 @@ export default function SearchScreen({ route, navigation }) {
             p_sort: 'newest',
             p_page: 1,
             p_limit: 10,
-          });
-          setTrending(topData?.items || []);
+          }), 6000);
+          if (error) throw error;
+          if (active) setTrending(topData?.items || []);
         }
       } catch (err) {
         console.warn('Error fetching trending products:', err);
       } finally {
-        setLoadingTrending(false);
+        if (active) setLoadingTrending(false);
       }
     }
 
-    if (query.trim().length < 2) {
-      fetchTrending();
-    }
-  }, [selectedGroupId, selectedSectionId, targetSectionIds, activeStore, query]);
+    fetchTrending();
+    return () => { active = false; };
+  }, [selectedSectionId, targetSectionIds, activeStore, showTrending]);
 
   // Execute search
   const performSearch = async (
@@ -157,9 +163,11 @@ export default function SearchScreen({ route, navigation }) {
     isInitial = false,
     filterSectionIds = targetSectionIds
   ) => {
+    clearTimeout(debounceTimer.current);
     const requestId = ++latestRequestId.current;
 
     if (text.trim().length < 2) {
+      setLoading(false);
       setProducts([]);
       setStores([]);
       setHasMore(false);
@@ -167,6 +175,8 @@ export default function SearchScreen({ route, navigation }) {
     }
 
     if (isInitial) {
+      setSearchError('');
+      setLoadingMore(false);
       setLoading(true);
     } else {
       setLoadingMore(true);
@@ -179,7 +189,7 @@ export default function SearchScreen({ route, navigation }) {
     if (currentMode === 'products') {
       try {
         // Use list_products RPC for full support of sort, search, store context, section groups
-        const { data, error } = await supabase.rpc('list_products', {
+        const { data, error } = await withTimeout(supabase.rpc('list_products', {
           p_section_ids: filterSectionIds,
           p_category_id: null,
           p_include_children: true,
@@ -188,7 +198,7 @@ export default function SearchScreen({ route, navigation }) {
           p_sort: currentSort,
           p_page: pageIndex + 1,
           p_limit: PAGE_SIZE,
-        });
+        }), 8000);
 
         if (error) throw error;
 
@@ -205,10 +215,11 @@ export default function SearchScreen({ route, navigation }) {
           setPage(pageIndex);
         }
       } catch (error) {
+        if (requestId !== latestRequestId.current) return;
         console.error('Search error:', error);
         // Fallback to fetchCatalogProducts
         try {
-          const fallbackData = await fetchCatalogProducts({
+          const fallbackData = await withTimeout(fetchCatalogProducts({
             storeContext: activeStore,
             sectionId: filterSectionIds && filterSectionIds.length === 1 ? filterSectionIds[0] : undefined,
             searchQuery: trimmedQuery,
@@ -216,7 +227,7 @@ export default function SearchScreen({ route, navigation }) {
             to,
             sortBy: currentSort,
             isSearchOrMode: true,
-          });
+          }), 6000);
 
           if (requestId === latestRequestId.current) {
             setSearchError('');
@@ -254,7 +265,7 @@ export default function SearchScreen({ route, navigation }) {
           q = q.in('section_id', filterSectionIds);
         }
 
-        const { data, error } = await q;
+        const { data, error } = await withTimeout(q);
         if (error) throw error;
 
         if (requestId === latestRequestId.current) {
@@ -283,11 +294,15 @@ export default function SearchScreen({ route, navigation }) {
   };
 
   const handleSearchChange = (text) => {
+    latestRequestId.current++;
     setQuery(text);
+    setSearchError('');
+    setLoadingMore(false);
     if (debounceTimer.current) {
       clearTimeout(debounceTimer.current);
     }
     if (text.trim().length < 2) {
+      setLoading(false);
       setProducts([]);
       setStores([]);
       setHasMore(false);
@@ -373,9 +388,8 @@ export default function SearchScreen({ route, navigation }) {
   const handleProductPress = useCallback(
     (item) => {
       navigation.navigate('ProductDetail', {
-        product: item,
-        sectionId: item.section_id,
-        storeId: item.store_id || null,
+        id: item.id,
+        storeId: item.store_id || undefined,
       });
     },
     [navigation]
@@ -396,9 +410,10 @@ export default function SearchScreen({ route, navigation }) {
 
   return (
     <View style={styles.container}>
+      <View style={styles.centerWrap}>
       <ActiveStoreBanner />
 
-      <View style={styles.searchContainer}>
+      <View style={[styles.searchContainer, { paddingHorizontal: pagePadding }]}>
         <TextInput
           style={styles.searchInput}
           value={query}
@@ -414,7 +429,7 @@ export default function SearchScreen({ route, navigation }) {
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.scopeScrollView}
+          contentContainerStyle={[styles.scopeScrollView, { paddingHorizontal: pagePadding }]}
         >
           <TouchableOpacity
             style={[
@@ -531,7 +546,7 @@ export default function SearchScreen({ route, navigation }) {
         )}
       </View>
 
-      <View style={styles.toggleRow}>
+      <View style={[styles.toggleRow, { paddingHorizontal: pagePadding }]}>
         <TouchableOpacity
           style={[styles.toggle, mode === 'products' && { backgroundColor: activeColor }]}
           onPress={() => handleModeChange('products')}
@@ -553,7 +568,7 @@ export default function SearchScreen({ route, navigation }) {
       {/* Before you type state: Trending */}
       {query.trim().length < 2 && mode === 'products' && (
         <View style={{ flex: 1 }}>
-          <Text style={styles.trendingTitle}>
+          <Text style={[styles.trendingTitle, { paddingHorizontal: pagePadding }]}>
             {selectedSectionId
               ? `Trending in ${sections.find((s) => s.id === selectedSectionId)?.name || 'Section'}`
               : selectedGroupId
@@ -561,7 +576,7 @@ export default function SearchScreen({ route, navigation }) {
               : 'Trending Now'}
           </Text>
           {loadingTrending ? (
-            <ActivityIndicator color={activeColor} style={{ marginTop: SPACING.xl }} />
+            <ProductGridSkeleton />
           ) : trending.length === 0 ? (
             <Text style={styles.empty}>No trending items found</Text>
           ) : (
@@ -569,20 +584,15 @@ export default function SearchScreen({ route, navigation }) {
               data={trending}
               key={`grid-${numColumns}`}
               numColumns={numColumns}
-              contentContainerStyle={{ paddingHorizontal: GRID_PADDING, paddingVertical: SPACING.md }}
-              columnWrapperStyle={{ gap: CARD_GAP, marginBottom: CARD_GAP, justifyContent: 'flex-start' }}
+              contentContainerStyle={{ paddingHorizontal: pagePadding, paddingVertical: SPACING.md }}
+              columnWrapperStyle={{ gap: cardGap, marginBottom: cardGap, justifyContent: 'flex-start' }}
               keyExtractor={(item) => item.id}
               initialNumToRender={8}
               maxToRenderPerBatch={6}
               windowSize={5}
-              removeClippedSubviews={true}
-              getItemLayout={(data, index) => ({
-                length: CARD_WIDTH + 140,
-                offset: (CARD_WIDTH + 140) * Math.floor(index / numColumns),
-                index,
-              })}
+              showsVerticalScrollIndicator={false}
               renderItem={({ item }) => (
-                <View style={{ width: CARD_WIDTH }}>
+                <View style={{ width: productGridCardWidth }}>
                   <ProductCard
                     product={item}
                     themeColor={item.section_theme_color || activeColor}
@@ -597,9 +607,11 @@ export default function SearchScreen({ route, navigation }) {
         </View>
       )}
 
-      {loading && query.trim().length >= 2 && (
+      {loading && query.trim().length >= 2 && (mode === 'products' ? (
+        <ScrollView showsVerticalScrollIndicator={false}><ProductGridSkeleton /></ScrollView>
+      ) : (
         <ActivityIndicator color={activeColor} style={{ marginTop: SPACING.xl }} />
-      )}
+      ))}
 
       {searchError ? (
         <View style={styles.errorContainer}>
@@ -624,18 +636,13 @@ export default function SearchScreen({ route, navigation }) {
               data={products}
               key={`grid-search-${numColumns}`}
               numColumns={numColumns}
-              contentContainerStyle={{ paddingHorizontal: GRID_PADDING, paddingVertical: SPACING.md }}
-              columnWrapperStyle={{ gap: CARD_GAP, marginBottom: CARD_GAP, justifyContent: 'flex-start' }}
+              contentContainerStyle={{ paddingHorizontal: pagePadding, paddingVertical: SPACING.md }}
+              columnWrapperStyle={{ gap: cardGap, marginBottom: cardGap, justifyContent: 'flex-start' }}
               keyExtractor={(item) => item.id}
               initialNumToRender={8}
               maxToRenderPerBatch={6}
               windowSize={5}
-              removeClippedSubviews={true}
-              getItemLayout={(data, index) => ({
-                length: CARD_WIDTH + 140,
-                offset: (CARD_WIDTH + 140) * Math.floor(index / numColumns),
-                index,
-              })}
+              showsVerticalScrollIndicator={false}
               onEndReached={handleLoadMore}
               onEndReachedThreshold={0.5}
               ListFooterComponent={
@@ -645,7 +652,7 @@ export default function SearchScreen({ route, navigation }) {
               }
               ListEmptyComponent={<Text style={styles.empty}>No products found</Text>}
               renderItem={({ item }) => (
-                <View style={{ width: CARD_WIDTH }}>
+                <View style={{ width: productGridCardWidth }}>
                   <ProductCard
                     product={item}
                     themeColor={item.section_theme_color || activeColor}
@@ -693,6 +700,7 @@ export default function SearchScreen({ route, navigation }) {
       )}
 
       {/* Sort Modal */}
+      </View>
       <Modal
         visible={showSortModal}
         transparent
@@ -740,16 +748,17 @@ export default function SearchScreen({ route, navigation }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
+  centerWrap: { flex: 1, width: '100%', maxWidth: 1440, alignSelf: 'center' },
   searchContainer: { paddingHorizontal: SPACING.lg, paddingTop: SPACING.md },
   searchInput: {
-    backgroundColor: COLORS.surfaceLight,
-    borderRadius: RADIUS.md,
+    backgroundColor: '#fff',
+    borderRadius: 16,
     paddingHorizontal: SPACING.lg,
-    paddingVertical: 12,
+    paddingVertical: 14,
     color: COLORS.textPrimary,
     fontSize: 15,
-    borderWidth: 1,
-    borderColor: COLORS.border,
+    borderWidth: 1.5,
+    borderColor: COLORS.borderLight,
   },
   scopeWrapper: {
     paddingTop: SPACING.sm,

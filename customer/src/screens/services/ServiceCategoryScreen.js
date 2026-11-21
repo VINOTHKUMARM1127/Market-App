@@ -4,6 +4,7 @@ import { useSelector } from 'react-redux';
 import supabase from '../../lib/supabase';
 import { selectActiveSectionId, selectActiveColor } from '../../store/slices/themeSlice';
 import ServiceTile from '../../components/ServiceTile';
+import GradientScreen from '../../components/GradientScreen';
 import { COLORS, SPACING, FONTS } from '../../constants/theme';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 
@@ -17,13 +18,13 @@ import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
  */
 export default function ServiceCategoryScreen({ navigation }) {
   const sectionId = useSelector(selectActiveSectionId);
-  const activeColor = useSelector(selectActiveColor);
+  const activeColor = COLORS.service;
   const [services, setServices] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  const { actualContainerWidth, isWeb, width: screenWidth, isDesktop, isTablet } = useResponsiveLayout();
+  const { innerWidth, pagePadding, isWeb, width: screenWidth, isDesktop, isTablet } = useResponsiveLayout();
   const CARD_GAP = SPACING.md;
-  const GRID_PADDING = SPACING.md;
+  const GRID_PADDING = pagePadding;
 
   let serviceNumColumns = 1;
   if (isWeb) {
@@ -34,7 +35,7 @@ export default function ServiceCategoryScreen({ navigation }) {
   
   const finalNumColumns = isWeb && (isDesktop || isTablet) ? serviceNumColumns : 1;
   const CARD_WIDTH = isWeb && (isDesktop || isTablet) 
-    ? (actualContainerWidth - GRID_PADDING * 2 - CARD_GAP * (finalNumColumns - 1)) / finalNumColumns 
+    ? Math.floor((innerWidth - CARD_GAP * (finalNumColumns - 1)) / finalNumColumns)
     : '100%';
 
   useEffect(() => {
@@ -58,8 +59,9 @@ export default function ServiceCategoryScreen({ navigation }) {
   if (loading) return <View style={styles.center}><ActivityIndicator size="large" color={activeColor} /></View>;
 
   return (
+    <GradientScreen services>
     <FlatList
-      style={styles.container}
+      style={[styles.container, { backgroundColor: 'transparent' }]}
       data={services}
       key={`grid-service-${finalNumColumns}`}
       numColumns={finalNumColumns}
@@ -71,11 +73,12 @@ export default function ServiceCategoryScreen({ navigation }) {
         <View style={{ width: CARD_WIDTH, marginBottom: finalNumColumns === 1 ? SPACING.lg : 0 }}>
           <ServiceTile
             service={item}
-            onPress={() => navigation.navigate('ServiceRequest', { service: item })}
+            onPress={() => navigation.navigate('ServiceSubcategories', { categoryId: item.id, title: item.name })}
           />
         </View>
       )}
     />
+    </GradientScreen>
   );
 }
 
