@@ -32,6 +32,15 @@ Configure Supabase Auth to send the email OTP code in its email template. If Goo
 - `npm run build:web` exports the browser app to `dist/`. On Vercel, use `customer` as the project root and set the public variables for each environment. [vercel.json](vercel.json) specifies the build, output, and route fallback.
 - `npm run android` builds and runs Android using the local Android SDK. `npm run ios` uses Xcode on macOS. Use a native development build for Razorpay and other device integrations.
 
+## EAS environments
+
+Each build profile selects its named EAS environment. Configure the same public variable names in the matching EAS environment settings.
+
+- `EXPO_PUBLIC_SUPABASE_URL`
+- `EXPO_PUBLIC_SUPABASE_ANON_KEY`
+- `EXPO_PUBLIC_MAP_API_KEY` (optional)
+- `EXPO_PUBLIC_ENABLE_CATALOG_GROUPS` (optional)
+
 ## Check the customer flow
 
 Browse and search the catalog at phone and desktop widths, then add an item to the cart, select an address, and place a COD order. Repeat checkout with Razorpay test credentials in staging. After the driver marks pickup complete, use order tracking to retrieve the delivery code. Submit a service request and check its status after staff assign a provider.
