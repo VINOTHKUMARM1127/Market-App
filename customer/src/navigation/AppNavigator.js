@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Platform } from 'react-native';
+import { Text, TouchableOpacity, View, Platform, StyleSheet } from 'react-native';
 import { NavigationContainer, DefaultTheme, getPathFromState, useNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import * as Linking from 'expo-linking';
@@ -10,6 +10,7 @@ import { fetchWishlist, toggleWishlist } from '../store/slices/wishlistSlice';
 import { fetchCart, addToCartWithSync } from '../store/slices/cartSlice';
 import supabase from '../lib/supabase';
 import { showAlert } from '../lib/alert';
+import { withTimeout } from '../lib/fetchWithTimeout';
 import MainTabs from './MainTabs';
 import SplashScreen from '../screens/auth/SplashScreen';
 import LoginScreen from '../screens/auth/LoginScreen';
@@ -99,6 +100,12 @@ const webLinkingConfig = {
               Addresses: 'addresses',
               AddAddress: 'addresses/new',
               Support: 'support',
+              Contact: 'contact',
+              PrivacySecurity: 'privacy-security',
+              Privacy: 'privacy',
+              Terms: 'terms',
+              RefundPolicy: 'refund-policy',
+              Shipping: 'shipping',
               Language: 'language',
             }
           },
@@ -126,103 +133,122 @@ const linking = Platform.OS === 'web' ? webLinkingConfig : undefined;
 export default function AppNavigator() {
   const dispatch = useDispatch();
   const store = useStore();
-  const { session, profile, loading } = useSelector((state) => state.auth);
+  const { session, profile, loading, error: profileError } = useSelector((state) => state.auth);
   const { showDesktopHeader, maxContentWidth } = useResponsiveLayout();
   const navigationRef = useNavigationContainerRef();
   const [currentRouteName, setCurrentRouteName] = useState('HomeTab');
   const [currentCategoryId, setCurrentCategoryId] = useState(null);
-  const initialLoadDone = React.useRef(false);
+  const loadedUserId = React.useRef(null);
+  const retryAccount = React.useRef(null);
+  const accountLoad = React.useRef(null);
 
   useEffect(() => {
-    // Check initial session
-    supabase.auth.getSession().then(({ data: { session: s } }) => {
-      dispatch(setSession(s));
-      // Don't hide splash yet — wait for profile fetch triggered by onAuthStateChange.
-      // If there's no session, we can safely hide splash now.
-      if (!s) dispatch(setLoading(false));
-    }).catch(() => dispatch(setLoading(false)));
-
-    // Listen for auth changes
+    let active = true;
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (event, newSession) => {
+        const user = newSession?.user;
         dispatch(setSession(newSession));
-        // Fetch data on sign-in, initial session, or token refresh
-        if ((event === 'SIGNED_IN' || event === 'INITIAL_SESSION') && newSession?.user) {
-          
-          const loadUserData = async () => {
-            if (!initialLoadDone.current || event === 'INITIAL_SESSION') {
-              await Promise.all([
-                dispatch(fetchProfile(newSession.user.id)),
-                dispatch(fetchWishlist(newSession.user.id)),
-                dispatch(fetchCart(newSession.user.id)),
-              ]);
-              initialLoadDone.current = true;
+        if (!user) {
+          loadedUserId.current = null;
+          retryAccount.current = null;
+          accountLoad.current = null;
+          if (event === 'SIGNED_OUT') dispatch(clearAuth());
+          else dispatch(setLoading(false));
+          return;
+        }
+
+        const sameSession = () => active && store.getState().auth.user?.id === user.id;
+        if (event === 'TOKEN_REFRESHED') {
+          setTimeout(() => { if (sameSession()) dispatch(fetchWishlist(user.id)); }, 0);
+          return;
+        }
+        if (event !== 'SIGNED_IN' && event !== 'INITIAL_SESSION') return;
+
+        async function loadUserData() {
+          if (!sameSession() || accountLoad.current?.userId === user.id) return;
+          const attempt = { userId: user.id };
+          accountLoad.current = attempt;
+          try {
+            if (loadedUserId.current !== user.id || store.getState().auth.error) {
+              const result = await dispatch(fetchProfile(user.id));
+              if (!sameSession() || !fetchProfile.fulfilled.match(result)) return;
+              loadedUserId.current = user.id;
+              await Promise.all([dispatch(fetchWishlist(user.id)), dispatch(fetchCart(user.id))]);
+              if (!sameSession()) return;
             }
 
             const pending = store.getState().auth.loginPrompt?.pending;
-            if (pending) {
-              if (pending.type === 'wishlist' && pending.productId) {
-                dispatch(toggleWishlist({ userId: newSession.user.id, productId: pending.productId, wasWishlisted: false }));
-              } else if (pending.type === 'cart' && pending.item) {
-                dispatch(addToCartWithSync({ userId: newSession.user.id, item: pending.item }));
-              }
-              dispatch(hideLoginPrompt());
+            if (pending?.type === 'wishlist' && pending.productId) {
+              dispatch(toggleWishlist({ userId: user.id, productId: pending.productId, wasWishlisted: false }));
+            } else if (pending?.type === 'cart' && pending.item) {
+              dispatch(addToCartWithSync({ userId: user.id, item: pending.item }));
             }
+            if (pending) dispatch(hideLoginPrompt());
 
             if (Platform.OS === 'web' && event === 'SIGNED_IN') {
               const redirect = sessionStorage.getItem('door2life_redirect');
               if (redirect) {
                 sessionStorage.removeItem('door2life_redirect');
-                // Allow state to settle, then redirect
-                setTimeout(() => {
-                  window.location.replace(redirect);
-                }, 100);
+                window.location.replace(redirect);
               }
             }
-          };
-
-          // On Web, Google OAuth redirect triggers SIGNED_IN. We must verify conflict here.
-          if (Platform.OS === 'web' && newSession.user.app_metadata?.provider === 'google') {
-            supabase.rpc('check_email_conflict', {
-              p_email: newSession.user.email,
-              p_attempted_role: 'customer',
-            }).then(({ data: conflictMsg, error: conflictErr }) => {
-              if (!conflictErr && conflictMsg) {
-                supabase.auth.signOut();
-                showAlert('Account Conflict', conflictMsg, [{ text: 'OK' }]);
-                return;
-              }
-              loadUserData();
-            }).catch(() => loadUserData());
-          } else {
-            loadUserData();
+          } finally {
+            if (accountLoad.current === attempt) accountLoad.current = null;
           }
         }
-        // Re-sync wishlist from DB on token refresh to stay current
-        if (event === 'TOKEN_REFRESHED' && newSession?.user) {
-          dispatch(fetchWishlist(newSession.user.id));
-        }
-        if (event === 'SIGNED_OUT') {
-          initialLoadDone.current = false;
-          dispatch(clearAuth());
-        }
+
+        retryAccount.current = loadUserData;
+        setTimeout(async () => {
+          if (!sameSession()) return;
+          if (Platform.OS === 'web' && user.app_metadata?.provider === 'google' && loadedUserId.current !== user.id) {
+            const { data: conflict } = await withTimeout(supabase.rpc('check_email_conflict', {
+              p_email: user.email, p_attempted_role: 'customer',
+            }), 8000).catch(() => ({ data: null }));
+            if (!sameSession()) return;
+            if (conflict) {
+              await supabase.auth.signOut();
+              showAlert('Account conflict', conflict);
+              return;
+            }
+          }
+          await loadUserData();
+        }, 0);
       }
     );
 
     // Load sections for theming
     dispatch(fetchSections());
 
-    return () => subscription.unsubscribe();
-  }, [dispatch]);
+    return () => { active = false; subscription.unsubscribe(); };
+  }, [dispatch, store]);
 
-  const [minDone, setMinDone] = useState(false);
+  const [minDone, setMinDone] = useState(Platform.OS === 'web');
   useEffect(() => {
+    if (Platform.OS === 'web') return;
     const t = setTimeout(() => setMinDone(true), 1500);
     return () => clearTimeout(t);
   }, []);
 
   if (loading || !minDone) {
     return <SplashScreen />;
+  }
+
+  if (session && profileError) {
+    return (
+      <View style={profileStatus.container}>
+        <Text accessibilityRole="header" style={profileStatus.title}>Could not load your account</Text>
+        <Text style={profileStatus.text}>{profileError}</Text>
+        <TouchableOpacity accessibilityRole="button" style={profileStatus.button} onPress={() => retryAccount.current?.()}>
+          <Text style={profileStatus.buttonText}>Retry</Text>
+        </TouchableOpacity>
+        <TouchableOpacity accessibilityRole="button" onPress={async () => {
+          const { error } = await supabase.auth.signOut({ scope: 'local' });
+          if (error) showAlert('Could not sign out', 'Please try again.');
+        }}>
+          <Text style={profileStatus.signOut}>Sign out</Text>
+        </TouchableOpacity>
+      </View>
+    );
   }
 
   const needsProfileSetup = session && profile && !profile.name;
@@ -275,3 +301,12 @@ export default function AppNavigator() {
     </NavigationContainer>
   );
 }
+
+const profileStatus = StyleSheet.create({
+  container: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 16, backgroundColor: COLORS.bg },
+  title: { fontSize: 22, fontWeight: '700', color: COLORS.textPrimary, textAlign: 'center' },
+  text: { color: COLORS.textSecondary, textAlign: 'center' },
+  button: { borderRadius: 12, paddingHorizontal: 24, paddingVertical: 12, backgroundColor: COLORS.brandDark },
+  buttonText: { color: COLORS.white, fontWeight: '600' },
+  signOut: { color: COLORS.brandDark, padding: 10 },
+});

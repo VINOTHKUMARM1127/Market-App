@@ -2,6 +2,7 @@ import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import { clearAuth } from './authSlice';
 import supabase from '../../lib/supabase';
 import { fetchCatalogProducts } from '../../lib/productHelpers';
+import { withTimeout } from '../../lib/fetchWithTimeout';
 
 // Helper function to calculate item ID
 const getItemId = (item) => `${item.productId}_${item.variantId || 'default'}_${item.storeId || 'owner'}`;
@@ -20,10 +21,13 @@ export const fetchCart = createAsyncThunk(
   'cart/fetchCart',
   async (userId, { rejectWithValue }) => {
     try {
-      const { data, error } = await supabase
+      const { data, error } = await withTimeout(supabase
         .from('cart_items')
         .select('*, product:products(name, images, section_id)')
-        .eq('customer_id', userId);
+        .eq('customer_id', userId)
+        .order('updated_at', { ascending: false })
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false }));
 
       if (error) throw error;
 
@@ -32,23 +36,22 @@ export const fetchCart = createAsyncThunk(
       }
 
       // Fetch sections with group info to map accurately
-      const { data: sectionRows } = await supabase
+      const { data: sectionRows } = await withTimeout(supabase
         .from('sections')
-        .select('id, name, group_id, group:section_groups(id, name)');
+        .select('id, name, group_id, group:section_groups(id, name)'));
 
       const secMap = new Map();
       (sectionRows || []).forEach((s) => secMap.set(s.id, s));
 
-      // Map DB data to Redux state format
-      const items = data.map((row) => {
+      // Legacy duplicate rows contain cart snapshots. Keep the newest quantity.
+      const uniqueItems = new Map();
+      for (const row of data) {
         const effSecId = row.section_id || row.product?.section_id;
         const secInfo = secMap.get(effSecId);
-        return {
-          id: getItemId({
-            productId: row.product_id,
-            variantId: row.variant_id,
-            storeId: row.store_id,
-          }),
+        const id = getItemId({ productId: row.product_id, variantId: row.variant_id, storeId: row.store_id });
+        if (uniqueItems.has(id)) continue;
+        uniqueItems.set(id, {
+          id,
           productId: row.product_id,
           productName: row.product?.name || 'Unknown Product',
           quantity: Number(row.quantity),
@@ -61,8 +64,9 @@ export const fetchCart = createAsyncThunk(
           groupId: secInfo?.group_id || null,
           groupName: secInfo?.group?.name || null,
           variantId: row.variant_id,
-        };
-      });
+        });
+      }
+      const items = [...uniqueItems.values()];
 
       const firstSecInfo = items[0]?.sectionId ? secMap.get(items[0].sectionId) : null;
 
@@ -300,33 +304,27 @@ export const syncCartPrices = createAsyncThunk(
         const key = `${item.productId}_${item.variantId || 'default'}`;
         const latestPrice = priceMap.get(key);
 
-        if (latestPrice !== undefined && latestPrice !== item.unitPrice) {
+        if (Number.isFinite(latestPrice) && latestPrice !== item.unitPrice) {
           changes = true;
           updates.push({ id: item.id, newPrice: latestPrice });
         }
       });
 
-      if (changes) {
-        dispatch(updatePrices(updates));
-
+      for (const update of updates) {
+        const item = items.find((entry) => entry.id === update.id);
+        if (!item) continue;
         if (userId) {
-          for (const u of updates) {
-            const item = items.find((i) => i.id === u.id);
-            if (!item) continue;
-            await enqueueCartSync(item.id, async () => {
-              let query = supabase
-                .from('cart_items')
-                .update({ unit_price: u.newPrice })
-                .eq('customer_id', userId)
-                .eq('product_id', item.productId);
-              if (item.variantId) query = query.eq('variant_id', item.variantId);
-              else query = query.is('variant_id', null);
-              if (item.storeId) query = query.eq('store_id', item.storeId);
-              else query = query.is('store_id', null);
-              await query;
-            });
-          }
+          await enqueueCartSync(item.id, async () => {
+            let query = supabase.from('cart_items')
+              .update({ unit_price: update.newPrice })
+              .eq('customer_id', userId).eq('product_id', item.productId);
+            query = item.variantId ? query.eq('variant_id', item.variantId) : query.is('variant_id', null);
+            query = item.storeId ? query.eq('store_id', item.storeId) : query.is('store_id', null);
+            const { error } = await query;
+            if (error) throw error;
+          });
         }
+        dispatch(updatePrices([update]));
       }
 
       return { changes };
@@ -339,6 +337,9 @@ export const syncCartPrices = createAsyncThunk(
 const cartSlice = createSlice({
   name: 'cart',
   initialState: {
+    fetchRequestId: null,
+    loading: false,
+    error: null,
     items: [], // { id, productId, productName, quantity, unitPrice, images, unit, storeId, storeName, sectionId, groupId, groupName, variantId, itemType }
     storeId: null, // null = Path A, UUID = Path B
     storeName: null,
@@ -465,7 +466,15 @@ const cartSlice = createSlice({
   },
   extraReducers: (builder) => {
     builder
+      .addCase(fetchCart.pending, (state, action) => {
+        state.fetchRequestId = action.meta.requestId;
+        state.loading = true;
+        state.error = null;
+      })
       .addCase(fetchCart.fulfilled, (state, action) => {
+        if (state.fetchRequestId !== action.meta.requestId) return;
+        state.fetchRequestId = null;
+        state.loading = false;
         state.items = action.payload.items;
         state.storeId = action.payload.storeId;
         state.storeName = action.payload.storeName;
@@ -473,7 +482,16 @@ const cartSlice = createSlice({
         state.groupId = action.payload.groupId;
         state.groupName = action.payload.groupName;
       })
+      .addCase(fetchCart.rejected, (state, action) => {
+        if (state.fetchRequestId !== action.meta.requestId) return;
+        state.fetchRequestId = null;
+        state.loading = false;
+        state.error = 'Could not refresh your cart. Try again.';
+      })
       .addCase(clearAuth, (state) => {
+        state.fetchRequestId = null;
+        state.loading = false;
+        state.error = null;
         state.items = [];
         state.storeId = null;
         state.storeName = null;

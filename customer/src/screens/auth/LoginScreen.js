@@ -56,7 +56,6 @@ export default function LoginScreen({ navigation }) {
   async function handleGoogleLogin() {
     setLoading(true);
     const redirectTo = Linking.createURL('auth/callback');
-    console.log('OAuth redirectTo:', redirectTo);
     
     try {
       if (Platform.OS === 'web') {

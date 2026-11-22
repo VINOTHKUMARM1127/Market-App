@@ -319,7 +319,7 @@ export default function CheckoutScreen({ navigation }) {
                       </MapView>
                     ) : (
                       <Image 
-                        source={{uri: 'https://lh3.googleusercontent.com/aida-public/AB6AXuBmgbi0BR3DYeRsPZgJr5TsOvkNtqy1oUvByx50a0sjC5l3oQsI1asV1EuRlGQxklPpRlwUFFHMW9zCRnPHnncI1arTaZhnVrsu7qOKszOWHmBYhV9K-6AVerdZumpPRBXHwHMxBffpQWPyAC5O-miApAWxYsXVsm1aHOd121UTLuTcKgReOR35QyDfHtTeK9Wsx4eq4QsYGt-4VQiomwukboQJDyAUUoU9Gtyfer4s91XI1OZv8uFc'}}
+                        source={require('../../../assets/address-placeholder.png')}
                         style={styles.mapImage}
                       />
                     )}

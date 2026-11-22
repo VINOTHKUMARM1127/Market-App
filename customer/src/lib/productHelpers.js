@@ -34,7 +34,7 @@ export async function resolveCategoryIds(categoryId) {
 /**
  * Fetches house stock products (products that don't have a store_products row)
  * and maps them into the same shape as store_products.
- * 
+ *
  * @param {Object} options
  * @param {string} [options.sectionId] - Filter by section
  * @param {string} [options.categoryId] - Filter by category
@@ -45,10 +45,10 @@ export async function resolveCategoryIds(categoryId) {
  * @param {string} [options.sortBy] - Sort criteria ('price_asc', 'price_desc', 'newest')
  * @returns {Promise<Array>} - Array of mapped product objects
  */
-export async function fetchHouseStockProducts({ 
-  sectionId, 
-  categoryId, 
-  productIds, 
+export async function fetchHouseStockProducts({
+  sectionId,
+  categoryId,
+  productIds,
   limit,
   from,
   to,
@@ -59,59 +59,67 @@ export async function fetchHouseStockProducts({
   try {
     const resolvedCatIds = await resolveCategoryIds(categoryId);
 
-    let query = supabase
-      .from('products')
-      .select('id, name, images, section_id, category_id, unit, is_active, created_at, variants:product_variants(id, price, mrp, label, is_default, is_active)')
-      .eq('is_active', true)
-      .eq('variants.is_active', true);
+    const ids = Array.isArray(productIds) ? [...new Set(productIds)] : null;
+    if (ids?.length === 0) return [];
+    const priceSort = sortBy === 'price_asc' || sortBy === 'price_desc';
 
-    if (sectionId) query = query.eq('section_id', sectionId);
+    async function readProducts(batch) {
+      let query = supabase
+        .from('products')
+        .select('id, name, images, section_id, category_id, unit, is_active, created_at, variants:product_variants(id, price, mrp, label, is_default, is_active)')
+        .eq('is_active', true)
+        .eq('variants.is_active', true);
 
-    if (isSearchOrMode && searchQuery) {
-      // Sanitize characters that break PostgREST .or() syntax (commas, parentheses, quotes)
-      const safeQuery = searchQuery.replace(/[(),"\\]/g, ' ').replace(/\s+/g, ' ').trim();
-      const hasCategories = resolvedCatIds && resolvedCatIds.length > 0;
-      
-      if (safeQuery && hasCategories) {
-        const catList = resolvedCatIds.join(',');
-        query = query.or(`name.ilike.%${safeQuery}%,category_id.in.(${catList})`);
-      } else if (safeQuery) {
-        query = query.ilike('name', `%${safeQuery}%`);
-      } else if (hasCategories) {
-        query = query.in('category_id', resolvedCatIds);
-      }
-    } else {
-      if (resolvedCatIds && resolvedCatIds.length > 0) {
-        query = query.in('category_id', resolvedCatIds);
-      }
-      if (searchQuery) query = query.ilike('name', `%${searchQuery}%`);
-    }
+      if (sectionId) query = query.eq('section_id', sectionId);
 
-    // Price lives on variants, not products. Supabase can't sort by it.
-    const isPriceSort = sortBy === 'price_asc' || sortBy === 'price_desc';
-    
-    if (!isPriceSort) {
-      query = query.order('created_at', { ascending: false });
-      if (from !== undefined && to !== undefined) {
-        query = query.range(from, to);
-      } else if (limit) {
-        query = query.limit(limit);
+      if (isSearchOrMode && searchQuery) {
+        // Sanitize characters that break PostgREST .or() syntax (commas, parentheses, quotes)
+        const safeQuery = searchQuery.replace(/[(),"\\]/g, ' ').replace(/\s+/g, ' ').trim();
+        const hasCategories = resolvedCatIds && resolvedCatIds.length > 0;
+
+        if (safeQuery && hasCategories) {
+          const catList = resolvedCatIds.join(',');
+          query = query.or(`name.ilike.%${safeQuery}%,category_id.in.(${catList})`);
+        } else if (safeQuery) {
+          query = query.ilike('name', `%${safeQuery}%`);
+        } else if (hasCategories) {
+          query = query.in('category_id', resolvedCatIds);
+        }
       } else {
-        query = query.limit(50); // Safety cap
+        if (resolvedCatIds && resolvedCatIds.length > 0) {
+          query = query.in('category_id', resolvedCatIds);
+        }
+        if (searchQuery) query = query.ilike('name', `%${searchQuery}%`);
       }
-    } else {
-      // If price sort, fetch ALL matches (up to 1000 for safety), sort in JS, then paginate
-      query = query.limit(1000);
+
+      if (batch) {
+        query = query.in('id', batch);
+      } else if (priceSort) {
+        query = query.limit(1000);
+      } else {
+        query = query.order('created_at', { ascending: false });
+        if (from !== undefined && to !== undefined) query = query.range(from, to);
+        else query = query.limit(limit ?? 50);
+      }
+      const { data, error } = await query;
+      if (error) throw error;
+      return data || [];
     }
 
-    const { data, error } = await query;
-    if (error) throw error;
+    const data = [];
+    if (ids) {
+      for (let offset = 0; offset < ids.length; offset += 100) {
+        data.push(...await readProducts(ids.slice(offset, offset + 100)));
+      }
+    } else {
+      data.push(...await readProducts(null));
+    }
 
     const result = (data || [])
       .map(product => {
         // Find default variant for price/mrp if available
         const defaultVariant = product.variants?.find(v => v.is_default) || product.variants?.[0];
-        
+
         return {
           ...product,
           store_id: null,
@@ -122,24 +130,18 @@ export async function fetchHouseStockProducts({
       })
       .filter(p => p.price > 0);
 
-    // Client-side price sort (price is derived from variants)
-    if (isPriceSort) {
-      if (sortBy === 'price_asc') {
-        result.sort((a, b) => a.price - b.price);
-      } else if (sortBy === 'price_desc') {
-        result.sort((a, b) => b.price - a.price);
-      }
-      
-      // Apply pagination/limits manually since we skipped it in the DB query
-      if (from !== undefined && to !== undefined) {
-        return result.slice(from, to + 1);
-      } else if (limit) {
-        return result.slice(0, limit);
-      } else {
-        return result.slice(0, 50);
-      }
+    if (priceSort) {
+      result.sort((a, b) => sortBy === 'price_asc' ? a.price - b.price : b.price - a.price);
+    } else if (ids) {
+      result.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
     }
-    
+
+    if (ids || priceSort) {
+      if (from !== undefined && to !== undefined) return result.slice(from, to + 1);
+      if (limit != null) return result.slice(0, limit);
+      if (!ids) return result.slice(0, 50);
+    }
+
     return result;
   } catch (error) {
     console.error('Error fetching house stock products:', error);
@@ -151,11 +153,11 @@ export async function fetchHouseStockProducts({
  * Fetches products based on the active store context.
  * Admin context returns house stock, store context returns store products.
  */
-export async function fetchCatalogProducts({ 
-  storeContext, 
-  sectionId, 
-  categoryId, 
-  productIds, 
+export async function fetchCatalogProducts({
+  storeContext,
+  sectionId,
+  categoryId,
+  productIds,
   limit,
   from,
   to,
@@ -188,7 +190,7 @@ export async function fetchCatalogProducts({
 
       if (safeQuery && hasCategories) {
         const catList = resolvedCatIds.join(',');
-        query = query.or(`name.ilike.%${safeQuery}%,category_id.in.(${catList})`, { referencedTable: 'products' });
+        query = query.or(`name.ilike.%${safeQuery}%,category_id.in.(${catList})`, { referencedTable: 'product' });
       } else if (safeQuery) {
         query = query.ilike('product.name', `%${safeQuery}%`);
       } else if (hasCategories) {
@@ -254,7 +256,7 @@ export async function fetchWishlistProducts({ productIds, storeContext }) {
       if (error) throw error;
       if (data) allProducts.push(...data);
     }
-    
+
     // Filter out inactive products completely
     const activeProducts = allProducts.filter(p => p.is_active);
 
@@ -287,7 +289,7 @@ export async function fetchWishlistProducts({ productIds, storeContext }) {
     const mapped = activeProducts.map(product => {
       const activeVariants = (product.variants || []).filter(v => v.is_active);
       const defaultVariant = activeVariants.find(v => v.is_default) || activeVariants[0];
-      
+
       let wishlistStatus;
       let price = defaultVariant?.price || 0;
       let mrp = defaultVariant?.mrp || null;
@@ -313,7 +315,7 @@ export async function fetchWishlistProducts({ productIds, storeContext }) {
           wishlistStatus = 'available';
         }
       }
-      
+
       return {
         ...product,
         store_id: storeId,

@@ -12,7 +12,9 @@ export default function SupportScreen() {
     async function load() {
       const { data } = await supabase.from('app_settings').select('key, value').in('key', ['support_phone', 'support_email', 'support_whatsapp']);
       const info = {};
+      const placeholders = new Set(['+91-XXXXXXXXXX', 'support@maket.app']);
       (data || []).forEach(item => {
+        if (typeof item.value !== 'string' || !item.value.trim() || placeholders.has(item.value.trim())) return;
         if (item.key === 'support_phone') info.phone = item.value;
         if (item.key === 'support_email') info.email = item.value;
         if (item.key === 'support_whatsapp') info.whatsapp = item.value;
@@ -64,7 +66,7 @@ export default function SupportScreen() {
 
       {(!supportInfo.phone && !supportInfo.email && !supportInfo.whatsapp) && (
         <View style={styles.empty}>
-          <Text style={styles.emptyText}>Support contact details have not been configured yet.</Text>
+          <Text style={styles.emptyText}>Placeholder for the owner. Add the missing support contact details.</Text>
         </View>
       )}
     </ScrollView>
