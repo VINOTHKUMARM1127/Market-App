@@ -4,6 +4,7 @@ import {
   KeyboardAvoidingView, Platform, ActivityIndicator, ScrollView, Image,
 } from 'react-native';
 import { showAlert } from '../../lib/alert';
+import { emailOtpErrorMessage } from '../../lib/emailOtp';
 import supabase from '../../lib/supabase';
 import * as WebBrowser from 'expo-web-browser';
 import * as Linking from 'expo-linking';
@@ -45,7 +46,7 @@ export default function LoginScreen({ navigation }) {
       if (error) throw error;
       navigation.navigate('Otp', { email: address });
     } catch (err) {
-      showAlert('Error', err.message);
+      showAlert('Could not request a code', emailOtpErrorMessage(err));
     } finally {
       setLoading(false);
     }
