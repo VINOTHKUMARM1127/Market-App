@@ -242,16 +242,15 @@ export default function DeliveryTabs() {
     <Tab.Navigator
       screenOptions={{
         headerShown: false,
+        tabBarLabelPosition: 'below-icon',
         tabBarStyle: {
           backgroundColor: COLORS.surface,
           borderTopWidth: 0,
           ...SHADOWS.md,
-          height: 60,
-          paddingBottom: 8,
         },
         tabBarActiveTintColor: COLORS.brand,
         tabBarInactiveTintColor: COLORS.textMuted,
-        tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
+        tabBarLabelStyle: { fontSize: 11, lineHeight: 14, fontWeight: '600' },
       }}
     >
       <Tab.Screen

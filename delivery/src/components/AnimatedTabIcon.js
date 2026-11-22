@@ -34,7 +34,7 @@ export default function AnimatedTabIcon({ focused, IconComponent, color }) {
     <View style={styles.container}>
       <Animated.View style={[styles.pill, pillStyle]} />
       <Animated.View style={iconStyle}>
-        <IconComponent size={24} color={color} strokeWidth={focused ? 2.5 : 2} />
+        <IconComponent size={21} color={color} strokeWidth={focused ? 2.5 : 2} />
       </Animated.View>
     </View>
   );
@@ -44,14 +44,13 @@ const styles = StyleSheet.create({
   container: {
     alignItems: 'center',
     justifyContent: 'center',
-    width: 48,
-    height: 32,
-    marginTop: 4,
+    width: 40,
+    height: 26,
   },
   pill: {
     position: 'absolute',
-    width: 48,
-    height: 32,
+    width: 40,
+    height: 26,
     borderRadius: 16,
     backgroundColor: COLORS.brand + '15',
   },
