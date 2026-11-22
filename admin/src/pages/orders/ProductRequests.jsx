@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import supabase from '../../lib/supabase';
-import { StatusBadge, SectionBadge } from '../../components/shared/StatusBadge';
+import { SectionBadge } from '../../components/shared/StatusBadge';
 import { SkeletonTable, EmptyState } from '../../components/ui/States';
 import { useToast } from '../../components/ui/Toast';
 import { Package, CheckCircle2, Eye } from 'lucide-react';
@@ -18,11 +18,17 @@ export default function ProductRequests() {
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [adminStoreId, setAdminStoreId] = useState(null);
+  const [confirming, setConfirming] = useState(null);
+  const [loadError, setLoadError] = useState(null);
 
   useEffect(() => {
     async function loadAdminStoreId() {
-      const { data } = await supabase.rpc('get_admin_store_id');
-      if (data) setAdminStoreId(data);
+      const { data, error } = await supabase.rpc('get_admin_store_id');
+      if (data && !error) setAdminStoreId(data);
+      else {
+        setLoadError('Owner stock could not be loaded.');
+        setLoading(false);
+      }
     }
     loadAdminStoreId();
   }, []);
@@ -33,13 +39,15 @@ export default function ProductRequests() {
 
   async function fetchRequests() {
     setLoading(true);
+    setLoadError(null);
     try {
       const { data, error } = await supabase
         .from('orders')
         .select(`
           *,
           customer:users!orders_customer_id_fkey(name, phone),
-          section:sections(name)
+          section:sections(name),
+          payments(method, status)
         `)
         .eq('store_id', adminStoreId)
         .eq('status', 'pending')
@@ -48,33 +56,32 @@ export default function ProductRequests() {
       if (error) throw error;
       setRequests(data || []);
     } catch (err) {
-      console.error('Failed to fetch product requests:', err);
+      setLoadError(err.message || 'Could not load product requests.');
     } finally {
       setLoading(false);
     }
   }
 
-  async function confirmFulfillment(orderId) {
+  function needsCapture(order) {
+    return order.payment_method === 'razorpay' &&
+      !order.payments?.some(payment => payment.method === 'razorpay' && payment.status === 'captured');
+  }
+
+  async function confirmFulfillment(order) {
+    if (confirming || needsCapture(order)) return;
+    setConfirming(order.id);
     try {
-      // 1. Tag the order source as owner_stock (the RPC doesn't handle this field)
-      await supabase
-        .from('orders')
-        .update({ order_source: 'owner_stock' })
-        .eq('id', orderId);
-
-      // 2. Use the same RPC the Orders page uses — this enforces the
-      //    Razorpay payment gate and proper transition guards.
       const { error } = await supabase.rpc('admin_update_order_status', {
-        p_order_id: orderId,
-        p_new_status: 'confirmed'
+        p_order_id: order.id,
+        p_new_status: 'confirmed',
       });
-
       if (error) throw error;
       toast.success('Order confirmed successfully.');
-      fetchRequests(); // Refresh
     } catch (err) {
-      console.error('Failed to confirm fulfillment:', err);
       toast.error(err.message || 'Failed to confirm order.');
+    } finally {
+      await fetchRequests();
+      setConfirming(null);
     }
   }
 
@@ -90,7 +97,9 @@ export default function ProductRequests() {
       </div>
 
       <div className="glass-card overflow-hidden">
-        {requests.length === 0 ? (
+        {loadError ? (
+          <p role="alert" className="p-4 text-red-700">{loadError}</p>
+        ) : requests.length === 0 ? (
           <EmptyState
             icon={Package}
             title="No pending product requests"
@@ -134,11 +143,12 @@ export default function ProductRequests() {
                     <td>
                       <div className="flex items-center gap-2">
                         <button
-                          onClick={() => confirmFulfillment(req.id)}
+                          onClick={() => confirmFulfillment(req)}
+                          disabled={Boolean(confirming) || needsCapture(req)}
                           className="btn-success btn-sm"
                         >
                           <CheckCircle2 size={14} />
-                          Confirm
+                          {needsCapture(req) ? 'Awaiting payment' : confirming === req.id ? 'Confirming…' : 'Confirm'}
                         </button>
                         <Link to={`/orders/${req.id}`} className="btn-ghost btn-sm">
                           <Eye size={14} />

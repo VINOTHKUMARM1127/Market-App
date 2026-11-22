@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { Outlet, NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import NotificationBell from '../components/shared/NotificationBell';
 import {
   LayoutDashboard, ShoppingCart, Store, Truck, Package,
   DollarSign, Users, MapPin, Phone, Settings, BarChart3,
-  ChevronLeft, ChevronRight, Bell, LogOut, Menu, X,
+  ChevronLeft, ChevronRight, LogOut, Menu, X,
   ChevronDown, Layers, FileText, Wrench, ImageIcon, Star
 } from 'lucide-react';
 
@@ -225,7 +226,7 @@ export default function AdminLayout() {
       {/* Main content */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {/* Topbar */}
-        <header className="h-16 shrink-0 flex items-center justify-between px-6 border-b border-slate-200 bg-white/50 backdrop-blur-xl">
+        <header className="relative z-20 h-16 shrink-0 flex items-center justify-between px-6 border-b border-slate-200 bg-white/50 backdrop-blur-xl">
           <div className="flex items-center gap-4">
             <button
               onClick={() => setMobileOpen(true)}
@@ -240,10 +241,7 @@ export default function AdminLayout() {
             </div>
           </div>
           <div className="flex items-center gap-3">
-            <button className="relative w-9 h-9 rounded-xl flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors">
-              <Bell size={18} />
-              <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-brand-500 rounded-full" />
-            </button>
+            <NotificationBell key={profile?.id} userId={profile?.id} />
           </div>
         </header>
 
