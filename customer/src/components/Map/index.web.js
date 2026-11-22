@@ -1,7 +1,7 @@
 import React, { useRef, useState, useMemo, useEffect } from 'react';
 import { View, StyleSheet, ActivityIndicator, Text } from 'react-native';
 import { COLORS } from '../../constants/theme';
-import { TILE_URL_TEMPLATE, TILE_ATTRIBUTION, TILE_MAX_ZOOM } from '../../constants/mapConfig';
+import { TILE_URL_TEMPLATE, OSM_TILE_URL, TILE_ATTRIBUTION, TILE_MAX_ZOOM } from '../../constants/mapConfig';
 
 export const Marker = () => null;
 
@@ -68,12 +68,23 @@ export const MapView = ({
         attributionControl: true
       }).setView([${targetRegion?.latitude || 0}, ${targetRegion?.longitude || 0}], ${initialZoom});
 
-      L.tileLayer('${TILE_URL_TEMPLATE}', {
-        maxZoom: ${TILE_MAX_ZOOM},
-        attribution: '${TILE_ATTRIBUTION}'
-      }).on('tileerror', function() {
-        window.parent.postMessage(JSON.stringify({ type: 'error', message: 'Tile failed' }), '*');
-      }).addTo(map);
+      function addTiles(url, attribution) {
+        let loaded = false;
+        const tiles = L.tileLayer(url, { maxZoom: ${TILE_MAX_ZOOM}, attribution });
+        tiles.once('tileload', function() { loaded = true; });
+        const timer = setTimeout(function() {
+          if (loaded) return;
+          if (url !== '${OSM_TILE_URL}') {
+            map.removeLayer(tiles);
+            addTiles('${OSM_TILE_URL}', '© OpenStreetMap contributors');
+          } else {
+            window.parent.postMessage(JSON.stringify({ type: 'error', message: 'Map tiles did not load' }), '*');
+          }
+        }, 4500);
+        tiles.once('tileload', function() { clearTimeout(timer); });
+        tiles.addTo(map);
+      }
+      addTiles('${TILE_URL_TEMPLATE}', '${TILE_ATTRIBUTION}');
 
       // Fix gray map rendering issue on some devices/mounts
       setTimeout(() => { map.invalidateSize(); }, 200);
@@ -296,7 +307,7 @@ export const MapView = ({
 };
 
 const styles = StyleSheet.create({
-  container: { overflow: 'hidden', backgroundColor: COLORS.surfaceLight, flex: 1, minHeight: 200 },
+  container: { overflow: 'hidden', backgroundColor: COLORS.surfaceLight, minHeight: 200 },
   errorOverlay: {
     position: 'absolute',
     top: 10,

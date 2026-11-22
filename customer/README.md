@@ -22,10 +22,12 @@ Run `npm run web` and follow the output in the terminal.
 
 | Optional variable | Purpose |
 | --- | --- |
-| `EXPO_PUBLIC_MAP_API_KEY` | Enables Geoapify tiles and address lookup. With this empty, customers can use their current location or place a map pin and enter their address. |
+| `EXPO_PUBLIC_MAP_API_KEY` | Enables Geoapify tiles and address lookup. Without a key, the app can suggest supported localities and search the local area through Photon. Confirm the exact address using the map pin. |
 | `EXPO_PUBLIC_ENABLE_CATALOG_GROUPS` | Enables grouped catalog navigation by default. Set to `false` to use the legacy section navigation. |
 
-Configure Supabase Auth to send the email OTP code in its email template. If Google sign-in is enabled, add the customer web origin and the native callback generated for `auth/callback` by the app to the Supabase redirect allow list.
+Use the numeric token in both the Confirm signup and Magic Link templates for email OTP.
+
+In Supabase Authentication URL Configuration, set the production Site URL to `https://market-app-customer.vercel.app`. Add that exact web origin and the native callback generated for `auth/callback` to the Redirect URLs. Supabase falls back to the Site URL for a redirect that does not match the allowlist. In Google Cloud, the OAuth authorized redirect URI is the Supabase project Auth callback at `https://<project-ref>.supabase.co/auth/v1/callback`.
 
 ## Build and host
 

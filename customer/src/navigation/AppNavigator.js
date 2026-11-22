@@ -89,6 +89,7 @@ const webLinkingConfig = {
           OrdersTab: {
             screens: {
               Orders: 'orders',
+              Notifications: 'notifications',
               OrderDetail: 'orders/:orderId',
               OrderTracking: 'orders/:orderId/track',
               Review: 'review/:orderId',

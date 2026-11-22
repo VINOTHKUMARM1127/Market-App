@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, ActivityIndicator, Platform } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, ActivityIndicator } from 'react-native';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { showAlert } from '../../lib/alert';
 import { useSelector } from 'react-redux';
@@ -12,7 +12,7 @@ import Animated, { useSharedValue, useAnimatedStyle, withSpring } from 'react-na
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import MapView, { Marker } from '../../components/Map';
 import RequireLogin from '../../components/RequireLogin';
-import { MAP_API_KEY } from '../../constants/mapConfig';
+import { PULIAMPATTI, reverseAddress, searchAddresses } from '../../lib/addressSearch';
 
 export default function AddAddressScreen({ navigation }) {
   const { profile } = useSelector((state) => state.auth);
@@ -28,41 +28,62 @@ export default function AddAddressScreen({ navigation }) {
   const [locationHint, setLocationHint] = useState(null);
   const [lowConfidenceWarning, setLowConfidenceWarning] = useState(false);
   const [suggestions, setSuggestions] = useState([]);
-  const [showSuggestions, setShowSuggestions] = useState(false);
-  const abortControllerRef = useRef(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchMessage, setSearchMessage] = useState(null);
+  const searchController = useRef(null);
   const hasPin = Number.isFinite(lat) && Number.isFinite(lng);
 
   useEffect(() => {
-    if (!MAP_API_KEY || address.length < 3) {
-      setSuggestions([]);
-      setShowSuggestions(false);
-      return;
-    }
-    const handler = setTimeout(() => {
-      fetchSuggestions(address);
-    }, 400);
-    return () => clearTimeout(handler);
-  }, [address]);
+    if (searchQuery.trim().length < 3) return;
+    const timer = setTimeout(() => runSearch(searchQuery, true), 500);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
-  const fetchSuggestions = async (query) => {
-    if (abortControllerRef.current) abortControllerRef.current.abort();
-    abortControllerRef.current = new AbortController();
+  useEffect(() => () => searchController.current?.abort(), []);
+
+  function stopSearch() {
+    searchController.current?.abort();
+    searchController.current = null;
+    setSearchQuery('');
+    setSuggestions([]);
+    setSearchMessage(null);
+    setSearching(false);
+  }
+
+  function selectPlace(place) {
+    stopSearch();
+    setAddress(place.label);
+    setLat(place.latitude);
+    setLng(place.longitude);
+    setLowConfidenceWarning(place.approximate);
+  }
+
+  function changeAddress(text) {
+    stopSearch();
+    setAddress(text);
+    setSearchQuery(text);
+  }
+
+  async function runSearch(query, autocomplete) {
+    searchController.current?.abort();
+    const controller = new AbortController();
+    searchController.current = controller;
+    setSearchMessage(null);
     setSearching(true);
     try {
-      const res = await fetch(`https://api.geoapify.com/v1/geocode/autocomplete?text=${encodeURIComponent(query)}&filter=countrycode:in&apiKey=${MAP_API_KEY}`, {
-        signal: abortControllerRef.current.signal
-      });
-      const data = await res.json();
-      if (data && data.features) {
-        setSuggestions(data.features);
-        setShowSuggestions(true);
+      const places = await searchAddresses(query.trim(), { signal: controller.signal, autocomplete });
+      if (controller.signal.aborted) return;
+      if (!autocomplete && places.length === 1) selectPlace(places[0]);
+      else {
+        setSuggestions(places);
+        if (!autocomplete && !places.length) setSearchMessage('No matching place. Use Current Location or tap the map to set a pin.');
       }
-    } catch (err) {
-      if (err.name !== 'AbortError') console.warn('Autocomplete error', err);
+    } catch {
+      if (!controller.signal.aborted) setSearchMessage('Address search is unavailable. You can still set a pin on the map.');
     } finally {
-      setSearching(false);
+      if (searchController.current === controller) setSearching(false);
     }
-  };
+  }
 
   const btnScale = useSharedValue(1);
   const animatedBtnStyle = useAnimatedStyle(() => ({
@@ -91,15 +112,16 @@ export default function AddAddressScreen({ navigation }) {
       setLowConfidenceWarning(lowConfidence);
       setLocationHint(null);
 
-      if (!MAP_API_KEY) return;
-      try {
-        const res = await fetch(`https://api.geoapify.com/v1/geocode/reverse?lat=${coords.latitude}&lon=${coords.longitude}&apiKey=${MAP_API_KEY}`);
-        const data = await res.json();
-        if (data && data.features && data.features.length > 0) {
-          setAddress(data.features[0].properties.formatted);
+      stopSearch();
+      if (!address.trim()) {
+        const controller = new AbortController();
+        searchController.current = controller;
+        try {
+          const label = await reverseAddress(coords.latitude, coords.longitude, controller.signal);
+          if (label && !controller.signal.aborted) setAddress(label);
+        } catch {
+          // The coordinates are usable even when reverse geocoding fails.
         }
-      } catch (e) {
-        console.warn('Reverse geocode failed', e);
       }
     } catch (err) {
       showAlert('Error', err.message);
@@ -109,40 +131,12 @@ export default function AddAddressScreen({ navigation }) {
   }
 
   async function handleSearchAddress() {
-    if (!address.trim()) {
-      showAlert('Required', 'Please enter an address to locate');
+    if (address.trim().length < 3) {
+      showAlert('Enter an address', 'Type at least three characters to search.');
       return;
     }
-    setSearching(true);
-    setShowSuggestions(false);
-    try {
-      const fetchGeo = async (q) => {
-        const res = await fetch(`https://api.geoapify.com/v1/geocode/search?text=${encodeURIComponent(q)}&filter=countrycode:in&apiKey=${MAP_API_KEY}`);
-        return await res.json();
-      };
-      
-      let data = await fetchGeo(address);
-      
-      if (!data?.features?.length) {
-        data = await fetchGeo(address + ', Tamil Nadu, India');
-      }
-
-      if (data?.features?.length === 1) {
-        const best = data.features[0];
-        setLat(best.geometry.coordinates[1]);
-        setLng(best.geometry.coordinates[0]);
-        setAddress(best.properties.formatted || best.properties.address_line1 || address);
-      } else if (data?.features?.length > 1) {
-        setSuggestions(data.features);
-        setShowSuggestions(true);
-      } else {
-        showAlert('Not Found', 'We could not find this place automatically. Please zoom and drag the map pin to your location.');
-      }
-    } catch (err) {
-      showAlert('Error', 'Failed to connect to search provider. You can still drop the pin manually.');
-    } finally {
-      setSearching(false);
-    }
+    setSearchQuery('');
+    await runSearch(address, false);
   }
 
   async function handleSave() {
@@ -224,49 +218,40 @@ export default function AddAddressScreen({ navigation }) {
       {/* Address */}
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: SPACING.lg, marginBottom: SPACING.sm }}>
         <Text style={[styles.fieldLabel, { marginTop: 0, marginBottom: 0 }]}>Address</Text>
-        {MAP_API_KEY ? <TouchableOpacity onPress={handleSearchAddress} disabled={searching}>
+        <TouchableOpacity accessibilityRole="button" onPress={handleSearchAddress}>
           {searching ? (
             <ActivityIndicator size="small" color={activeColor} />
           ) : (
             <Text style={{ ...FONTS.medium, color: activeColor, fontSize: 13 }}>Locate on Map</Text>
           )}
-        </TouchableOpacity> : null}
+        </TouchableOpacity>
       </View>
       <View style={{ position: 'relative', zIndex: 10 }}>
         <TextInput
           style={[styles.input, styles.textarea]}
           value={address}
-          onChangeText={setAddress}
+          onChangeText={changeAddress}
           placeholder="Enter full address"
           placeholderTextColor={COLORS.textMuted}
           multiline
           accessibilityLabel="Full Address"
         />
-        {showSuggestions && (
+        {suggestions.length > 0 && (
           <View style={styles.suggestionsContainer}>
-            {searching && suggestions.length === 0 ? (
-              <ActivityIndicator style={{ margin: SPACING.md }} color={activeColor} />
-            ) : suggestions.length > 0 ? (
-              suggestions.map((item, idx) => (
-                <TouchableOpacity
-                  key={idx}
-                  style={styles.suggestionItem}
-                  onPress={() => {
-                    setAddress(item.properties.formatted || item.properties.address_line1 || address);
-                    setLat(item.geometry.coordinates[1]);
-                    setLng(item.geometry.coordinates[0]);
-                    setShowSuggestions(false);
-                  }}
-                >
-                  <MapPin size={14} color={COLORS.textSecondary} style={{ marginRight: SPACING.sm }} />
-                  <Text style={styles.suggestionText}>{item.properties.formatted}</Text>
-                </TouchableOpacity>
-              ))
-            ) : (
-              <Text style={styles.noResultsText}>No results found</Text>
-            )}
+            {suggestions.map((place) => (
+              <TouchableOpacity
+                key={`${place.latitude},${place.longitude}:${place.label}`}
+                accessibilityRole="button"
+                style={styles.suggestionItem}
+                onPress={() => selectPlace(place)}
+              >
+                <MapPin size={14} color={COLORS.textSecondary} style={{ marginRight: SPACING.sm }} />
+                <Text style={styles.suggestionText}>{place.label}</Text>
+              </TouchableOpacity>
+            ))}
           </View>
         )}
+        {searchMessage && <Text style={styles.noResultsText}>{searchMessage}</Text>}
       </View>
 
       {/* Map Preview */}
@@ -274,28 +259,18 @@ export default function AddAddressScreen({ navigation }) {
         <MapView
           style={styles.mapPreview}
           region={{
-            latitude: lat ?? 11.3323,
-            longitude: lng ?? 77.1264,
-            latitudeDelta: 0.005,
-            longitudeDelta: 0.005,
+            latitude: lat ?? PULIAMPATTI.latitude,
+            longitude: lng ?? PULIAMPATTI.longitude,
+            latitudeDelta: hasPin ? 0.008 : 0.045,
+            longitudeDelta: hasPin ? 0.008 : 0.045,
           }}
-          onPress={async (e) => {
-            if (e.nativeEvent.coordinate) {
-              const newLat = e.nativeEvent.coordinate.latitude;
-              const newLng = e.nativeEvent.coordinate.longitude;
-              setLat(newLat);
-              setLng(newLng);
-              if (!MAP_API_KEY) return;
-              try {
-                const res = await fetch(`https://api.geoapify.com/v1/geocode/reverse?lat=${newLat}&lon=${newLng}&apiKey=${MAP_API_KEY}`);
-                const data = await res.json();
-                if (data && data.features && data.features.length > 0) {
-                  setAddress(data.features[0].properties.formatted);
-                }
-              } catch (err) {
-                console.warn('Reverse geocode failed', err);
-              }
-            }
+          onPress={(e) => {
+            const coordinate = e.nativeEvent.coordinate;
+            if (!coordinate) return;
+            stopSearch();
+            setLat(coordinate.latitude);
+            setLng(coordinate.longitude);
+            setLowConfidenceWarning(false);
           }}
         >
           {hasPin && <Marker coordinate={{ latitude: lat, longitude: lng }} />}
@@ -309,7 +284,7 @@ export default function AddAddressScreen({ navigation }) {
         {lowConfidenceWarning && (
           <View style={styles.warningBox}>
             <AlertTriangle size={16} color={COLORS.warning} />
-            <Text style={styles.warningText}>This location may not be precise — drag the pin to your exact spot</Text>
+            <Text style={styles.warningText}>This location is approximate. Tap the map to place the pin at your exact address.</Text>
           </View>
         )}
       </View>
@@ -359,10 +334,10 @@ const styles = StyleSheet.create({
   saveText: { ...FONTS.semibold, color: COLORS.white, fontSize: 15 },
   disabled: { opacity: 0.6 },
   mapContainer: { marginTop: SPACING.lg, marginBottom: SPACING.sm },
-  mapPreview: { height: 180, width: '100%', borderRadius: RADIUS.md, borderWidth: 1, borderColor: COLORS.borderLight, overflow: 'hidden' },
+  mapPreview: { height: 250, width: '100%', borderRadius: RADIUS.md, borderWidth: 1, borderColor: COLORS.borderLight, overflow: 'hidden' },
   warningBox: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, backgroundColor: COLORS.warning + '15', padding: SPACING.sm, borderRadius: RADIUS.sm, marginTop: SPACING.sm, borderWidth: 1, borderColor: COLORS.warning + '30' },
   warningText: { ...FONTS.medium, fontSize: 12, color: '#9a6300', flex: 1 },
-  suggestionsContainer: { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: RADIUS.md, marginTop: 4, maxHeight: 200, overflow: 'hidden' },
+  suggestionsContainer: { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: RADIUS.md, marginTop: 4 },
   suggestionItem: { flexDirection: 'row', alignItems: 'center', padding: SPACING.md, borderBottomWidth: 1, borderBottomColor: COLORS.borderLight },
   suggestionText: { ...FONTS.medium, fontSize: 13, color: COLORS.textPrimary, flex: 1 },
   noResultsText: { ...FONTS.medium, fontSize: 13, color: COLORS.textMuted, padding: SPACING.md, textAlign: 'center' },
