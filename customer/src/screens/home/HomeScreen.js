@@ -11,7 +11,7 @@ import {
   Image,
 } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useScrollToTop } from '@react-navigation/native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -32,7 +32,6 @@ import {
   Flame,
   LayoutGrid,
   Clock,
-  Scan,
 } from 'lucide-react-native';
 
 import supabase from '../../lib/supabase';
@@ -141,7 +140,12 @@ export default function HomeScreen({ navigation }) {
   const requireAuth = useRequireAuth();
   const wishlistIdSet = useSelector(selectWishlistIdSet);
   const insets = useSafeAreaInsets();
-  const headerPaddingTop = Math.max(insets.top, Platform.OS === 'ios' ? 44 : 20) + 6;
+  const scrollRef = useRef(null);
+  useScrollToTop(scrollRef);
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [servicesMode]);
 
   const {
     isDesktop,
@@ -544,9 +548,6 @@ export default function HomeScreen({ navigation }) {
           <View>
             <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop]}>
               Shop by Category
-            </Text>
-            <Text style={styles.sectionSub}>
-              Discover products across our 7 departments
             </Text>
           </View>
           <TouchableOpacity
@@ -1026,190 +1027,177 @@ export default function HomeScreen({ navigation }) {
 
   return (
     <View style={styles.container}>
-      {/* Mobile & Tablet Header (Hidden on Desktop) */}
-      {!showDesktopHeader && (
-        <LinearGradient
-          colors={servicesMode ? COLORS.gradientServices : ['#E6F6EB', '#F5FAF7', '#FFFFFF']}
-          style={[styles.mobileHeader, { paddingTop: headerPaddingTop }]}
-        >
-          <StatusBar style="dark" />
-          <View style={styles.mobileTitleRow}>
-            <View style={styles.brandRow}>
-              <Image source={require('../../../assets/icon.png')} style={styles.appLogo} resizeMode="cover" />
-              <View style={styles.brandTextCol}>
-                <Text style={styles.appName}>Door2Life</Text>
-                <LocationSelector />
+      {!showDesktopHeader && <StatusBar style="dark" />}
+      {showDesktopHeader && <ActiveStoreBanner />}
+      <ScrollView
+        ref={scrollRef}
+        showsVerticalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#07843D" />}
+        contentContainerStyle={{ paddingBottom: showFooter ? 0 : 24 }}
+      >
+        {!showDesktopHeader && (
+          <LinearGradient
+            colors={servicesMode ? ['#FFF2E8', '#FFFFFF'] : ['#EAF7EE', '#FFFFFF']}
+            style={[styles.mobileHeader, { paddingTop: insets.top + 8 }]}
+          >
+            <View style={styles.mobileTitleRow}>
+              <View style={styles.brandRow}>
+                <Image source={require('../../../assets/icon.png')} style={styles.appLogo} resizeMode="cover" />
+                <View style={styles.brandTextCol}>
+                  <Text style={styles.appName} numberOfLines={1}>Door2Life</Text>
+                  <LocationSelector />
+                </View>
               </View>
-            </View>
 
-            <View style={styles.headerActions}>
-              <TouchableOpacity
-                onPress={() =>
-                  requireAuth('Sign in to view notifications.', null, () =>
-                    navigation.navigate('OrdersTab', { screen: 'Notifications' })
-                  )
-                }
-                style={styles.actionCircleBtn}
-                activeOpacity={0.7}
-              >
-                <Bell size={19} color={COLORS.textPrimary} strokeWidth={2} />
-                {hasUnreadNotification && <View style={styles.unreadDot} />}
-              </TouchableOpacity>
-
-              {!servicesMode && (
+              <View style={styles.headerActions}>
                 <TouchableOpacity
-                  onPress={() => navigation.navigate('CartTab', { screen: 'Cart' })}
+                  accessibilityRole="button"
+                  accessibilityLabel={hasUnreadNotification ? 'Notifications, unread' : 'Notifications'}
+                  onPress={() =>
+                    requireAuth('Sign in to view notifications.', null, () =>
+                      navigation.navigate('OrdersTab', { screen: 'Notifications' })
+                    )
+                  }
                   style={styles.actionCircleBtn}
                   activeOpacity={0.7}
                 >
-                  <ShoppingCart size={19} color={COLORS.textPrimary} strokeWidth={2} />
-                  {cartCount > 0 && (
-                    <View style={styles.cartBadge}>
-                      <Text style={styles.cartBadgeText}>{cartCount > 99 ? '99+' : cartCount}</Text>
-                    </View>
-                  )}
+                  <Bell size={19} color={COLORS.textPrimary} strokeWidth={2} />
+                  {hasUnreadNotification && <View style={styles.unreadDot} />}
                 </TouchableOpacity>
-              )}
+
+                {!servicesMode && (
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel={cartCount ? `Cart, ${cartCount} items` : 'Cart'}
+                    onPress={() => navigation.navigate('CartTab', { screen: 'Cart' })}
+                    style={styles.actionCircleBtn}
+                    activeOpacity={0.7}
+                  >
+                    <ShoppingCart size={19} color={COLORS.textPrimary} strokeWidth={2} />
+                    {cartCount > 0 && (
+                      <View style={styles.cartBadge}>
+                        <Text style={styles.cartBadgeText}>{cartCount > 99 ? '99+' : cartCount}</Text>
+                      </View>
+                    )}
+                  </TouchableOpacity>
+                )}
+              </View>
             </View>
-          </View>
 
-          {/* Products / Services Toggle */}
-          <ProductsServicesToggle style={{ marginHorizontal: SPACING.lg, marginTop: 10, marginBottom: 10 }} />
-
-          {/* Search bar */}
-          <View style={styles.mobileSearchRow}>
             <TouchableOpacity
               style={styles.searchBar}
+              accessibilityRole="button"
               onPress={() => navigation.navigate('Search')}
               activeOpacity={0.85}
             >
-              <Search size={18} color="#65736B" style={{ marginRight: 8 }} />
+              <Search size={18} color="#65736B" />
               <Text style={styles.searchText} numberOfLines={1}>
-                {servicesMode ? 'Search services...' : 'Search for products, brands and more...'}
+                {servicesMode ? 'Search services' : 'Search products and brands'}
               </Text>
-              <View style={styles.scanBtn}>
-                <Scan size={18} color="#65736B" strokeWidth={2} />
-              </View>
             </TouchableOpacity>
-          </View>
 
-          {/* Responsive Horizontal L1 Category Bar */}
-          {!servicesMode && (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.mobileL1BarScroll}
-            >
-              <TouchableOpacity
-                style={[styles.mobileL1Chip, styles.mobileL1ChipActive]}
-                onPress={() => navigation.navigate('CategoriesTab', { screen: 'AllCategories' })}
-              >
-                <LayoutGrid size={14} color="#FFFFFF" strokeWidth={2.4} />
-                <Text style={[styles.mobileL1ChipText, { color: '#FFFFFF', ...FONTS.bold }]}>All</Text>
-              </TouchableOpacity>
-              {activeProductSections.map((sec) => (
+            <View style={styles.mobileBrowseRow}>
+              <ProductsServicesToggle compact style={styles.mobileModeToggle} />
+              {!servicesMode && (
                 <TouchableOpacity
-                  key={sec.id}
-                  onPress={() => handleL1CategoryPress(sec)}
-                  style={styles.mobileL1Chip}
+                  style={styles.mobileCategoriesButton}
+                  accessibilityRole="button"
+                  onPress={() => navigation.navigate('CategoriesTab', { screen: 'AllCategories' })}
+                  activeOpacity={0.75}
                 >
-                  <Text style={styles.mobileL1ChipText}>{sec.name}</Text>
+                  <LayoutGrid size={15} color="#07843D" strokeWidth={2.2} />
+                  <Text style={styles.mobileCategoriesText} numberOfLines={1}>Categories</Text>
                 </TouchableOpacity>
-              ))}
-            </ScrollView>
-          )}
-        </LinearGradient>
-      )}
+              )}
+            </View>
+          </LinearGradient>
+        )}
 
-      <ActiveStoreBanner />
+        {!showDesktopHeader && <ActiveStoreBanner />}
 
-      {/* Main Content Body */}
-      {loading && !refreshing && !servicesMode ? (
-        <ScrollView contentContainerStyle={{ paddingTop: SPACING.lg }}>
-          <BannerSkeleton />
-          <View style={{ height: 20 }} />
-          <CategoryRailSkeleton count={6} />
-          <View style={{ height: 20 }} />
-          <ProductRailSkeleton count={isDesktop ? 6 : 4} cardWidth={productCardWidth} />
-        </ScrollView>
-      ) : (
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#07843D" />}
-          contentContainerStyle={{ paddingBottom: showFooter ? 0 : 120 }}
-        >
-          {!servicesMode && loadError && (
-            <TouchableOpacity accessibilityRole="button" onPress={() => fetchHomepageData(true)}
-              style={{ paddingHorizontal: pagePadding, paddingVertical: SPACING.lg }}>
-              <Text style={styles.viewAllText}>Unable to load the catalog. Retry</Text>
-            </TouchableOpacity>
-          )}
-          {servicesMode ? (
-            renderServicesMode()
-          ) : (
-            <>
-              {/* SECTION 3: Hero Banner */}
-              {renderHeroBanner()}
+        {loading && !refreshing && !servicesMode ? (
+          <View style={{ paddingTop: SPACING.lg }}>
+            <BannerSkeleton />
+            <View style={{ height: 20 }} />
+            <CategoryRailSkeleton count={6} />
+            <View style={{ height: 20 }} />
+            <ProductRailSkeleton count={isDesktop ? 6 : 4} cardWidth={productCardWidth} />
+          </View>
+        ) : (
+          <>
+            {!servicesMode && loadError && (
+              <TouchableOpacity accessibilityRole="button" onPress={() => fetchHomepageData(true)}
+                style={{ paddingHorizontal: pagePadding, paddingVertical: SPACING.lg }}>
+                <Text style={styles.viewAllText}>Unable to load the catalog. Retry</Text>
+              </TouchableOpacity>
+            )}
+            {servicesMode ? (
+              renderServicesMode()
+            ) : (
+              <>
+                {/* SECTION 3: Hero Banner */}
+                {renderHeroBanner()}
 
-              {/* Trust Strip */}
-              {renderTrustRow()}
+                {showDesktopHeader && renderTrustRow()}
 
-              {/* SECTION 4: Shop by Category — ALL 7 L1 Categories */}
-              {renderShopByCategoryL1()}
+                {/* SECTION 4: Shop by Category — ALL 7 L1 Categories */}
+                {renderShopByCategoryL1()}
 
-              {/* SECTION 5: Best Deals for You */}
-              {renderBestDealsRail()}
+                {!showDesktopHeader && renderTrustRow()}
 
-              {/* SECTION 6: Popular Products Across All Categories */}
-              {renderPopularProducts()}
-              {renderRecommendations()}
+                {/* SECTION 5: Best Deals for You */}
+                {renderBestDealsRail()}
 
-              {/* SECTION 7: Shop by Main Category — Separate Sections for EVERY L1 Category */}
-              {renderL1CategorySections()}
+                {/* SECTION 6: Popular Products Across All Categories */}
+                {renderPopularProducts()}
+                {renderRecommendations()}
 
-              {/* SECTION 8: Popular Subcategories */}
-              {renderPopularSubcategories()}
+                {/* SECTION 7: Shop by Main Category — Separate Sections for EVERY L1 Category */}
+                {renderL1CategorySections()}
 
-              {/* SECTION 9: New Arrivals */}
-              {renderNewArrivals()}
+                {/* SECTION 8: Popular Subcategories */}
+                {renderPopularSubcategories()}
 
-              {/* SECTION 10: Featured Brands */}
-              {renderFeaturedBrands()}
+                {/* SECTION 9: New Arrivals */}
+                {renderNewArrivals()}
 
-              {/* Services CTA Banner (Products mode) */}
-              <View style={{ paddingHorizontal: pagePadding, marginTop: 16, marginBottom: 20 }}>
-                <LinearGradient
-                  colors={['#FFE8D6', '#FFF6EE']}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 1 }}
-                  style={styles.svcCta}
-                >
-                  <View style={styles.svcCtaIcon}>
-                    <Wrench size={32} color={COLORS.service} strokeWidth={2} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.svcCtaTitle}>Need Home Repairs or Servicing?</Text>
-                    <Text style={styles.svcCtaSub}>
-                      Book trusted local professionals for plumbing, electricians, cleaning & appliances.
-                    </Text>
-                  </View>
-                  <TouchableOpacity
-                    style={styles.svcCtaBtn}
-                    onPress={() => setMode('services')}
-                    activeOpacity={0.85}
+                {/* SECTION 10: Featured Brands */}
+                {renderFeaturedBrands()}
+
+                {/* Services CTA Banner (Products mode) */}
+                <View style={{ paddingHorizontal: pagePadding, marginTop: 16, marginBottom: 20 }}>
+                  <LinearGradient
+                    colors={['#FFE8D6', '#FFF6EE']}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={styles.svcCta}
                   >
-                    <Text style={styles.svcCtaBtnText}>Browse Services</Text>
-                    <ArrowRight size={16} color="#FFFFFF" />
-                  </TouchableOpacity>
-                </LinearGradient>
-              </View>
-            </>
-          )}
+                    <View style={styles.svcCtaIcon}>
+                      <Wrench size={32} color={COLORS.service} strokeWidth={2} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.svcCtaTitle}>Need Home Repairs or Servicing?</Text>
+                      <Text style={styles.svcCtaSub}>
+                        Book trusted local professionals for plumbing, electricians, cleaning & appliances.
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      style={styles.svcCtaBtn}
+                      onPress={() => setMode('services')}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={styles.svcCtaBtnText}>Browse Services</Text>
+                      <ArrowRight size={16} color="#FFFFFF" />
+                    </TouchableOpacity>
+                  </LinearGradient>
+                </View>
+              </>
+            )}
 
-          {/* SECTION 12: Footer */}
-          {showFooter && <DesktopFooter />}
-        </ScrollView>
-      )}
+            {showFooter && <DesktopFooter />}
+          </>
+        )}
+      </ScrollView>
     </View>
   );
 }
@@ -1220,8 +1208,9 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.bg,
   },
   mobileHeader: {
-    zIndex: 10,
-    paddingBottom: 10,
+    paddingHorizontal: 14,
+    paddingBottom: 8,
+    gap: 8,
     borderBottomWidth: 1,
     borderBottomColor: '#E3EBE6',
   },
@@ -1229,41 +1218,42 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: SPACING.lg,
+    gap: 8,
   },
   brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
     flex: 1,
+    minWidth: 0,
   },
   appLogo: {
-    width: 38,
-    height: 38,
-    borderRadius: 10,
+    width: 32,
+    height: 32,
+    borderRadius: 9,
   },
   brandTextCol: {
+    flex: 1,
+    minWidth: 0,
     justifyContent: 'center',
   },
   appName: {
     fontFamily: 'PlusJakartaSans_800ExtraBold',
-    fontSize: 20,
-    letterSpacing: -0.5,
+    fontSize: 17,
+    letterSpacing: -0.35,
     color: '#14201A',
-    lineHeight: 24,
+    lineHeight: 20,
   },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 2,
   },
   actionCircleBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E3EBE6',
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#FFFFFFD9',
     justifyContent: 'center',
     alignItems: 'center',
     position: 'relative',
@@ -1282,8 +1272,8 @@ const styles = StyleSheet.create({
   },
   cartBadge: {
     position: 'absolute',
-    top: -2,
-    right: -2,
+    top: 2,
+    right: 2,
     backgroundColor: '#EF4444',
     borderRadius: 9,
     minWidth: 16,
@@ -1297,24 +1287,16 @@ const styles = StyleSheet.create({
     fontSize: 9,
     fontFamily: 'PlusJakartaSans_700Bold',
   },
-  mobileSearchRow: {
-    paddingHorizontal: SPACING.lg,
-    marginBottom: 8,
-  },
   searchBar: {
-    height: 44,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 9,
     backgroundColor: COLORS.white,
     borderWidth: 1,
-    borderColor: '#E3EBE6',
-    borderRadius: 22,
-    paddingHorizontal: 14,
-    shadowColor: '#14201A',
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 2,
+    borderColor: '#DCE8E0',
+    borderRadius: 14,
+    paddingHorizontal: 12,
     ...(isWeb ? { cursor: 'pointer' } : {}),
   },
   searchText: {
@@ -1323,36 +1305,32 @@ const styles = StyleSheet.create({
     color: '#65736B',
     flex: 1,
   },
-  scanBtn: {
-    paddingLeft: 6,
-    paddingVertical: 4,
-  },
-  mobileL1BarScroll: {
-    paddingHorizontal: SPACING.lg,
-    gap: 8,
-    paddingTop: 4,
-    paddingBottom: 4,
-  },
-  mobileL1Chip: {
+  mobileBrowseRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  mobileModeToggle: {
+    flex: 1,
+    minWidth: 0,
+    maxWidth: 288,
+  },
+  mobileCategoriesButton: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
     gap: 5,
-    paddingHorizontal: 13,
-    paddingVertical: 7,
-    borderRadius: 18,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#DFE5E1',
+    paddingHorizontal: 9,
+    borderRadius: 12,
+    backgroundColor: '#F0F7F3',
     ...(isWeb ? { cursor: 'pointer' } : {}),
   },
-  mobileL1ChipActive: {
-    backgroundColor: '#07843D',
-    borderColor: '#07843D',
-  },
-  mobileL1ChipText: {
+  mobileCategoriesText: {
     ...FONTS.semibold,
     fontSize: 12,
-    color: COLORS.textPrimary,
+    color: '#086235',
   },
   carouselContainer: {
     marginTop: 14,

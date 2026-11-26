@@ -25,22 +25,22 @@ export function useCatalogMode() {
 }
 
 /** Pill segmented control: Products | Services (services use the orange accent). */
-export default function ProductsServicesToggle({ style }) {
+export default function ProductsServicesToggle({ style, compact = false }) {
   const { isServices, setMode } = useCatalogMode();
   const Item = ({ mode, label, Icon, active, accent }) => (
     <TouchableOpacity
       onPress={() => setMode(mode)}
       activeOpacity={0.85}
-      style={[styles.item, active && { backgroundColor: accent }]}
+      style={[styles.item, compact && styles.compactItem, active && { backgroundColor: accent }]}
       accessibilityRole="tab"
       accessibilityState={{ selected: active }}
     >
-      <Icon size={16} color={active ? '#fff' : COLORS.textMuted} strokeWidth={2.2} />
-      <Text style={[styles.label, active && { color: '#fff' }]}>{label}</Text>
+      <Icon size={compact ? 14 : 16} color={active ? '#fff' : COLORS.textMuted} strokeWidth={2.2} />
+      <Text style={[styles.label, compact && styles.compactLabel, active && { color: '#fff' }]}>{label}</Text>
     </TouchableOpacity>
   );
   return (
-    <View style={[styles.wrap, style]}>
+    <View style={[styles.wrap, compact && styles.compactWrap, style]}>
       <Item mode="products" label="Products" Icon={ShoppingCart} active={!isServices} accent="#07843D" />
       <Item mode="services" label="Services" Icon={Wrench} active={isServices} accent={COLORS.service} />
     </View>
@@ -71,5 +71,20 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
   },
+  compactWrap: {
+    backgroundColor: '#F0F7F3',
+    borderRadius: 13,
+    padding: 2,
+    shadowOpacity: 0,
+    elevation: 0,
+  },
+  compactItem: {
+    minHeight: 44,
+    borderRadius: 10,
+    gap: 4,
+    paddingVertical: 0,
+    paddingHorizontal: 3,
+  },
+  compactLabel: { fontSize: 12 },
   label: { ...FONTS.bold, fontSize: 13, color: '#65736B' },
 });

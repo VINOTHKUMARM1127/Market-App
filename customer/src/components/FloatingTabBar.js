@@ -45,6 +45,14 @@ export default function FloatingTabBar({ state, navigation }) {
       dispatch(showLoginPrompt({ message: 'Sign in to view your profile.' }));
       return;
     }
+    if (isActive(it) && (it.key === 'home' || it.key === 'services')) {
+      const event = navigation.emit({
+        type: 'tabPress',
+        target: state.routes[state.index].key,
+        canPreventDefault: true,
+      });
+      if (event.defaultPrevented) return;
+    }
     if (it.key === 'services') {
       if (serviceGroups[0]) dispatch(setActiveGroup(serviceGroups[0].id));
       navigation.navigate('HomeTab', { screen: 'Home' });

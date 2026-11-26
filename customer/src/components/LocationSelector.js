@@ -1,7 +1,7 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import { useSelector } from 'react-redux';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { MapPin, ChevronDown } from 'lucide-react-native';
 import supabase from '../lib/supabase';
 import useRequireAuth from '../hooks/useRequireAuth';
@@ -11,54 +11,34 @@ export default function LocationSelector({ style }) {
   const navigation = useNavigation();
   const requireAuth = useRequireAuth();
   const { profile } = useSelector((state) => state.auth);
-  const [locationText, setLocationText] = useState('Home, Anna Nagar');
+  const profileId = profile?.id;
+  const [savedAddress, setSavedAddress] = useState(null);
+  const address = profileId && savedAddress?.profileId === profileId ? savedAddress.address : null;
+  const label = address?.label;
+  const formattedLabel = label ? label[0].toUpperCase() + label.slice(1) : 'Home';
+  const parts = address?.address_text?.split(',').map(part => part.trim()).filter(Boolean) ?? [];
+  const area = parts[1] || parts[0];
+  const locationText = address
+    ? [formattedLabel, area].filter(Boolean).join(', ')
+    : 'Choose delivery address';
 
-  const fetchDefaultAddress = useCallback(async () => {
-    if (!profile?.id) {
-      setLocationText('Home, Anna Nagar');
-      return;
-    }
-
-    try {
+  useFocusEffect(useCallback(() => {
+    if (!profileId) return;
+    let active = true;
+    async function loadAddress() {
       const { data, error } = await supabase
         .from('addresses')
-        .select('label, address, is_default')
-        .eq('user_id', profile.id)
+        .select('label, address_text')
+        .eq('user_id', profileId)
         .order('is_default', { ascending: false })
-        .limit(1);
-
-      if (error || !data || data.length === 0) {
-        setLocationText('Home, Anna Nagar');
-        return;
-      }
-
-      const addr = data[0];
-      const label = addr.label ? addr.label.charAt(0).toUpperCase() + addr.label.slice(1) : 'Home';
-
-      // Extract a short readable area name from address string (e.g. "Anna Nagar" or first 2 parts)
-      let area = '';
-      if (addr.address) {
-        const parts = addr.address.split(',').map((p) => p.trim()).filter(Boolean);
-        if (parts.length > 1) {
-          area = parts[1] || parts[0];
-        } else if (parts.length === 1) {
-          area = parts[0];
-        }
-      }
-
-      if (area && area.length > 20) {
-        area = area.substring(0, 18) + '...';
-      }
-
-      setLocationText(area ? `${label}, ${area}` : `${label}`);
-    } catch {
-      setLocationText('Home, Anna Nagar');
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (active && !error) setSavedAddress({ profileId, address: data });
     }
-  }, [profile?.id]);
-
-  useEffect(() => {
-    fetchDefaultAddress();
-  }, [fetchDefaultAddress]);
+    loadAddress().catch(() => {});
+    return () => { active = false; };
+  }, [profileId]));
 
   const handlePress = () => {
     requireAuth('Sign in to manage your delivery addresses.', null, () => {
@@ -85,9 +65,9 @@ export default function LocationSelector({ style }) {
 
 const styles = StyleSheet.create({
   container: {
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 2,
     ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
   },
   pinIcon: {
@@ -97,7 +77,8 @@ const styles = StyleSheet.create({
     ...FONTS.semibold,
     fontSize: 12,
     color: '#65736B',
-    maxWidth: 180,
+    flexShrink: 1,
+    minWidth: 0,
   },
   chevronIcon: {
     marginLeft: 3,
