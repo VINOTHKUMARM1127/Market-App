@@ -61,6 +61,8 @@ import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import useRequireAuth from '../../hooks/useRequireAuth';
 
 const isWeb = Platform.OS === 'web';
+const COMPACT_HEADER_HEIGHT = 57;
+const HEADER_SCROLL_TOLERANCE = 8;
 const webCursor = isWeb ? { cursor: 'pointer' } : {};
 
 // Canonical ordering of 7 L1 product categories
@@ -141,11 +143,9 @@ export default function HomeScreen({ navigation }) {
   const wishlistIdSet = useSelector(selectWishlistIdSet);
   const insets = useSafeAreaInsets();
   const scrollRef = useRef(null);
+  const expandedHeaderHeight = useRef(0);
+  const [compactHeader, setCompactHeader] = useState(false);
   useScrollToTop(scrollRef);
-
-  useEffect(() => {
-    scrollRef.current?.scrollTo({ y: 0, animated: false });
-  }, [servicesMode]);
 
   const {
     isDesktop,
@@ -157,6 +157,19 @@ export default function HomeScreen({ navigation }) {
     showFooter,
   } = useResponsiveLayout();
   const wide = isDesktop || isTablet;
+
+  useEffect(() => {
+    setCompactHeader(false);
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [servicesMode, showDesktopHeader]);
+
+  function handleHomeScroll({ nativeEvent }) {
+    if (!expandedHeaderHeight.current) return;
+    const threshold = expandedHeaderHeight.current - insets.top - COMPACT_HEADER_HEIGHT;
+    const offset = nativeEvent.contentOffset.y;
+    // Leave a small gap between the two thresholds to avoid flicker on touch scroll.
+    setCompactHeader(showing => offset >= Math.max(1, threshold - (showing ? HEADER_SCROLL_TOLERANCE : 0)));
+  }
 
   // Dynamic card widths
   const productCardWidth = isDesktop ? 220 : isTablet ? 190 : 160;
@@ -1025,20 +1038,57 @@ export default function HomeScreen({ navigation }) {
     );
   };
 
+  const renderHeaderSearch = (compact = false) => (
+    <TouchableOpacity
+      style={[styles.searchBar, compact && styles.compactSearchBar]}
+      accessibilityRole="button"
+      onPress={() => navigation.navigate('Search')}
+      activeOpacity={0.85}
+    >
+      <Search size={18} color="#65736B" />
+      <Text style={styles.searchText} numberOfLines={1}>
+        {servicesMode ? 'Search services' : compact ? 'Search products' : 'Search for products, brands and more…'}
+      </Text>
+    </TouchableOpacity>
+  );
+
+  const renderHeaderCart = () => !servicesMode && (
+    <TouchableOpacity
+      accessibilityRole="button"
+      accessibilityLabel={cartCount ? `Cart, ${cartCount} items` : 'Cart'}
+      onPress={() => navigation.navigate('CartTab', { screen: 'Cart' })}
+      style={styles.actionCircleBtn}
+      activeOpacity={0.7}
+    >
+      <ShoppingCart size={19} color={COLORS.textPrimary} strokeWidth={2} />
+      {cartCount > 0 && (
+        <View style={styles.cartBadge}>
+          <Text style={styles.cartBadgeText}>{cartCount > 99 ? '99+' : cartCount}</Text>
+        </View>
+      )}
+    </TouchableOpacity>
+  );
+
   return (
     <View style={styles.container}>
       {!showDesktopHeader && <StatusBar style="dark" />}
       {showDesktopHeader && <ActiveStoreBanner />}
       <ScrollView
         ref={scrollRef}
+        onScroll={showDesktopHeader ? undefined : handleHomeScroll}
+        scrollEventThrottle={16}
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#07843D" />}
         contentContainerStyle={{ paddingBottom: showFooter ? 0 : 24 }}
       >
         {!showDesktopHeader && (
           <LinearGradient
-            colors={servicesMode ? ['#FFF2E8', '#FFFFFF'] : ['#EAF7EE', '#FFFFFF']}
-            style={[styles.mobileHeader, { paddingTop: insets.top + 8 }]}
+            colors={servicesMode ? COLORS.gradientServices : ['#E6F6EB', '#F5FAF7', '#FFFFFF']}
+            style={[styles.mobileHeader, { paddingTop: insets.top + (isWeb ? 20 : 8) }, compactHeader && styles.hiddenHeader]}
+            onLayout={event => { expandedHeaderHeight.current = event.nativeEvent.layout.height; }}
+            pointerEvents={compactHeader ? 'none' : 'auto'}
+            accessibilityElementsHidden={compactHeader}
+            importantForAccessibility={compactHeader ? 'no-hide-descendants' : 'auto'}
           >
             <View style={styles.mobileTitleRow}>
               <View style={styles.brandRow}>
@@ -1065,51 +1115,41 @@ export default function HomeScreen({ navigation }) {
                   {hasUnreadNotification && <View style={styles.unreadDot} />}
                 </TouchableOpacity>
 
-                {!servicesMode && (
-                  <TouchableOpacity
-                    accessibilityRole="button"
-                    accessibilityLabel={cartCount ? `Cart, ${cartCount} items` : 'Cart'}
-                    onPress={() => navigation.navigate('CartTab', { screen: 'Cart' })}
-                    style={styles.actionCircleBtn}
-                    activeOpacity={0.7}
-                  >
-                    <ShoppingCart size={19} color={COLORS.textPrimary} strokeWidth={2} />
-                    {cartCount > 0 && (
-                      <View style={styles.cartBadge}>
-                        <Text style={styles.cartBadgeText}>{cartCount > 99 ? '99+' : cartCount}</Text>
-                      </View>
-                    )}
-                  </TouchableOpacity>
-                )}
+                {renderHeaderCart()}
               </View>
             </View>
 
-            <TouchableOpacity
-              style={styles.searchBar}
-              accessibilityRole="button"
-              onPress={() => navigation.navigate('Search')}
-              activeOpacity={0.85}
-            >
-              <Search size={18} color="#65736B" />
-              <Text style={styles.searchText} numberOfLines={1}>
-                {servicesMode ? 'Search services' : 'Search products and brands'}
-              </Text>
-            </TouchableOpacity>
+            <ProductsServicesToggle style={styles.expandedModeToggle} />
 
-            <View style={styles.mobileBrowseRow}>
-              <ProductsServicesToggle compact style={styles.mobileModeToggle} />
-              {!servicesMode && (
+            <View style={styles.mobileSearchRow}>{renderHeaderSearch()}</View>
+
+            {!servicesMode && (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.mobileL1BarScroll}
+              >
                 <TouchableOpacity
-                  style={styles.mobileCategoriesButton}
                   accessibilityRole="button"
+                  accessibilityLabel="All categories"
+                  style={[styles.mobileL1Chip, styles.mobileL1ChipActive]}
                   onPress={() => navigation.navigate('CategoriesTab', { screen: 'AllCategories' })}
-                  activeOpacity={0.75}
                 >
-                  <LayoutGrid size={15} color="#07843D" strokeWidth={2.2} />
-                  <Text style={styles.mobileCategoriesText} numberOfLines={1}>Categories</Text>
+                  <LayoutGrid size={14} color="#FFFFFF" strokeWidth={2.4} />
+                  <Text style={[styles.mobileL1ChipText, styles.mobileL1ChipTextActive]}>All</Text>
                 </TouchableOpacity>
-              )}
-            </View>
+                {activeProductSections.map(section => (
+                  <TouchableOpacity
+                    key={section.id}
+                    accessibilityRole="button"
+                    onPress={() => handleL1CategoryPress(section)}
+                    style={styles.mobileL1Chip}
+                  >
+                    <Text style={styles.mobileL1ChipText}>{section.name}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            )}
           </LinearGradient>
         )}
 
@@ -1138,12 +1178,10 @@ export default function HomeScreen({ navigation }) {
                 {/* SECTION 3: Hero Banner */}
                 {renderHeroBanner()}
 
-                {showDesktopHeader && renderTrustRow()}
+                {renderTrustRow()}
 
                 {/* SECTION 4: Shop by Category — ALL 7 L1 Categories */}
                 {renderShopByCategoryL1()}
-
-                {!showDesktopHeader && renderTrustRow()}
 
                 {/* SECTION 5: Best Deals for You */}
                 {renderBestDealsRail()}
@@ -1198,6 +1236,13 @@ export default function HomeScreen({ navigation }) {
           </>
         )}
       </ScrollView>
+
+      {!showDesktopHeader && compactHeader && (
+        <View style={[styles.compactHeader, { paddingTop: insets.top + 6 }]}>
+          {renderHeaderSearch(true)}
+          {renderHeaderCart()}
+        </View>
+      )}
     </View>
   );
 }
@@ -1208,9 +1253,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.bg,
   },
   mobileHeader: {
-    paddingHorizontal: 14,
-    paddingBottom: 8,
-    gap: 8,
+    paddingBottom: 10,
     borderBottomWidth: 1,
     borderBottomColor: '#E3EBE6',
   },
@@ -1219,18 +1262,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
+    paddingHorizontal: SPACING.lg,
   },
   brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
     flex: 1,
     minWidth: 0,
   },
   appLogo: {
-    width: 32,
-    height: 32,
-    borderRadius: 9,
+    width: 38,
+    height: 38,
+    borderRadius: 10,
   },
   brandTextCol: {
     flex: 1,
@@ -1239,21 +1283,23 @@ const styles = StyleSheet.create({
   },
   appName: {
     fontFamily: 'PlusJakartaSans_800ExtraBold',
-    fontSize: 17,
-    letterSpacing: -0.35,
+    fontSize: 20,
+    letterSpacing: -0.5,
     color: '#14201A',
-    lineHeight: 20,
+    lineHeight: 24,
   },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 2,
+    gap: 8,
   },
   actionCircleBtn: {
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: '#FFFFFFD9',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E3EBE6',
     justifyContent: 'center',
     alignItems: 'center',
     position: 'relative',
@@ -1287,16 +1333,25 @@ const styles = StyleSheet.create({
     fontSize: 9,
     fontFamily: 'PlusJakartaSans_700Bold',
   },
+  mobileSearchRow: {
+    paddingHorizontal: SPACING.lg,
+    marginBottom: 8,
+  },
   searchBar: {
     minHeight: 44,
+    gap: 8,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 9,
     backgroundColor: COLORS.white,
     borderWidth: 1,
-    borderColor: '#DCE8E0',
-    borderRadius: 14,
-    paddingHorizontal: 12,
+    borderColor: '#E3EBE6',
+    borderRadius: 22,
+    paddingHorizontal: 14,
+    shadowColor: '#14201A',
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
     ...(isWeb ? { cursor: 'pointer' } : {}),
   },
   searchText: {
@@ -1305,32 +1360,66 @@ const styles = StyleSheet.create({
     color: '#65736B',
     flex: 1,
   },
-  mobileBrowseRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+  mobileL1BarScroll: {
+    paddingHorizontal: SPACING.lg,
     gap: 8,
+    paddingTop: 4,
+    paddingBottom: 4,
   },
-  mobileModeToggle: {
-    flex: 1,
-    minWidth: 0,
-    maxWidth: 288,
-  },
-  mobileCategoriesButton: {
-    minHeight: 44,
+  mobileL1Chip: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
     gap: 5,
-    paddingHorizontal: 9,
-    borderRadius: 12,
-    backgroundColor: '#F0F7F3',
+    minHeight: 36,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#DFE5E1',
     ...(isWeb ? { cursor: 'pointer' } : {}),
   },
-  mobileCategoriesText: {
+  mobileL1ChipActive: {
+    backgroundColor: '#07843D',
+    borderColor: '#07843D',
+  },
+  mobileL1ChipText: {
     ...FONTS.semibold,
     fontSize: 12,
-    color: '#086235',
+    color: COLORS.textPrimary,
+  },
+  mobileL1ChipTextActive: {
+    ...FONTS.bold,
+    color: COLORS.white,
+  },
+  expandedModeToggle: {
+    marginHorizontal: SPACING.lg,
+    marginVertical: 10,
+  },
+  hiddenHeader: isWeb ? { visibility: 'hidden' } : { opacity: 0 },
+  compactHeader: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 10,
+    elevation: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: SPACING.lg,
+    paddingBottom: 6,
+    backgroundColor: COLORS.white,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E3EBE6',
+  },
+  compactSearchBar: {
+    flex: 1,
+    minWidth: 0,
+    borderRadius: 14,
+    backgroundColor: '#F5FAF7',
+    shadowOpacity: 0,
+    elevation: 0,
   },
   carouselContainer: {
     marginTop: 14,
