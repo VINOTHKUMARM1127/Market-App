@@ -20,6 +20,7 @@ import {
   ShoppingCart,
   Search,
   ArrowRight,
+  ArrowLeftRight,
   ChevronRight,
   ChevronLeft,
   Truck,
@@ -1038,21 +1039,30 @@ export default function HomeScreen({ navigation }) {
     );
   };
 
-  const renderHeaderSearch = (compact = false) => (
+  const searchLabel = servicesMode ? 'Search services' : 'Search products';
+  const activeModeLabel = servicesMode ? 'Services' : 'Products';
+  const otherMode = servicesMode ? 'products' : 'services';
+
+  const openSearch = () => navigation.navigate('Search');
+
+  const renderHeaderNotifications = () => (
     <TouchableOpacity
-      style={[styles.searchBar, compact && styles.compactSearchBar]}
       accessibilityRole="button"
-      onPress={() => navigation.navigate('Search')}
-      activeOpacity={0.85}
+      accessibilityLabel={hasUnreadNotification ? 'Notifications, unread' : 'Notifications'}
+      onPress={() =>
+        requireAuth('Sign in to view notifications.', null, () =>
+          navigation.navigate('OrdersTab', { screen: 'Notifications' })
+        )
+      }
+      style={styles.actionCircleBtn}
+      activeOpacity={0.7}
     >
-      <Search size={18} color="#65736B" />
-      <Text style={styles.searchText} numberOfLines={1}>
-        {servicesMode ? 'Search services' : compact ? 'Search products' : 'Search for products, brands and more…'}
-      </Text>
+      <Bell size={19} color={COLORS.textPrimary} strokeWidth={2} />
+      {hasUnreadNotification && <View style={styles.unreadDot} />}
     </TouchableOpacity>
   );
 
-  const renderHeaderCart = () => !servicesMode && (
+  const renderHeaderCart = () => (
     <TouchableOpacity
       accessibilityRole="button"
       accessibilityLabel={cartCount ? `Cart, ${cartCount} items` : 'Cart'}
@@ -1100,28 +1110,26 @@ export default function HomeScreen({ navigation }) {
               </View>
 
               <View style={styles.headerActions}>
-                <TouchableOpacity
-                  accessibilityRole="button"
-                  accessibilityLabel={hasUnreadNotification ? 'Notifications, unread' : 'Notifications'}
-                  onPress={() =>
-                    requireAuth('Sign in to view notifications.', null, () =>
-                      navigation.navigate('OrdersTab', { screen: 'Notifications' })
-                    )
-                  }
-                  style={styles.actionCircleBtn}
-                  activeOpacity={0.7}
-                >
-                  <Bell size={19} color={COLORS.textPrimary} strokeWidth={2} />
-                  {hasUnreadNotification && <View style={styles.unreadDot} />}
-                </TouchableOpacity>
-
-                {renderHeaderCart()}
+                {renderHeaderNotifications()}
+                {!servicesMode && renderHeaderCart()}
               </View>
             </View>
 
             <ProductsServicesToggle style={styles.expandedModeToggle} />
 
-            <View style={styles.mobileSearchRow}>{renderHeaderSearch()}</View>
+            <View style={styles.mobileSearchRow}>
+              <TouchableOpacity
+                style={styles.searchBar}
+                accessibilityRole="button"
+                onPress={openSearch}
+                activeOpacity={0.85}
+              >
+                <Search size={18} color="#65736B" />
+                <Text style={styles.searchText} numberOfLines={1}>
+                  {servicesMode ? searchLabel : 'Search for products, brands and more…'}
+                </Text>
+              </TouchableOpacity>
+            </View>
 
             {!servicesMode && (
               <ScrollView
@@ -1239,7 +1247,37 @@ export default function HomeScreen({ navigation }) {
 
       {!showDesktopHeader && compactHeader && (
         <View style={[styles.compactHeader, { paddingTop: insets.top + 6 }]}>
-          {renderHeaderSearch(true)}
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Door2Life, back to top"
+            onPress={() => scrollRef.current?.scrollTo({ y: 0, animated: false })}
+            activeOpacity={0.75}
+            style={styles.compactLogoButton}
+          >
+            <Image source={require('../../../assets/icon.png')} style={styles.compactLogo} resizeMode="cover" />
+          </TouchableOpacity>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={`${activeModeLabel} mode, switch to ${otherMode}`}
+            onPress={() => setMode(otherMode)}
+            activeOpacity={0.75}
+            style={[styles.compactModeButton, servicesMode && styles.compactServicesMode]}
+          >
+            <Text style={[styles.compactModeLabel, servicesMode && styles.compactServicesModeLabel]} numberOfLines={1}>
+              {activeModeLabel}
+            </Text>
+            <ArrowLeftRight size={13} color={servicesMode ? '#A6471A' : '#086235'} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={searchLabel}
+            onPress={openSearch}
+            style={styles.actionCircleBtn}
+            activeOpacity={0.7}
+          >
+            <Search size={19} color={COLORS.textPrimary} strokeWidth={2} />
+          </TouchableOpacity>
+          {renderHeaderNotifications()}
           {renderHeaderCart()}
         </View>
       )}
@@ -1406,20 +1444,49 @@ const styles = StyleSheet.create({
     elevation: 4,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: SPACING.lg,
+    gap: 4,
+    paddingHorizontal: 12,
     paddingBottom: 6,
     backgroundColor: COLORS.white,
     borderBottomWidth: 1,
     borderBottomColor: '#E3EBE6',
   },
-  compactSearchBar: {
+  compactLogoButton: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...(isWeb ? { cursor: 'pointer' } : {}),
+  },
+  compactLogo: {
+    width: 31,
+    height: 31,
+    borderRadius: 8,
+  },
+  compactModeButton: {
     flex: 1,
     minWidth: 0,
-    borderRadius: 14,
-    backgroundColor: '#F5FAF7',
-    shadowOpacity: 0,
-    elevation: 0,
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingHorizontal: 6,
+    borderRadius: 12,
+    backgroundColor: '#EAF7EE',
+    ...(isWeb ? { cursor: 'pointer' } : {}),
+  },
+  compactModeLabel: {
+    ...FONTS.bold,
+    fontSize: 13,
+    color: '#086235',
+    flexShrink: 1,
+  },
+  compactServicesMode: {
+    backgroundColor: '#FFF2E8',
+  },
+  compactServicesModeLabel: {
+    color: '#A6471A',
   },
   carouselContainer: {
     marginTop: 14,
