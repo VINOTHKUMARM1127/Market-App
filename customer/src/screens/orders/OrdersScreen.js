@@ -45,6 +45,7 @@ export default function OrdersScreen({ navigation, route }) {
   useEffect(() => {
     if (route.params?.serviceRequests) {
       setActiveTab('service');
+      setStage('active');
       navigation.setParams({ serviceRequests: undefined });
     }
   }, [navigation, route.params?.serviceRequests]);
@@ -84,7 +85,7 @@ export default function OrdersScreen({ navigation, route }) {
         .select('*, section:sections(name, theme_color), order_items(*), payments(status, method)')
         .eq('customer_id', customerId).order('created_at', { ascending: false }).limit(50), setProductOrders),
       loadTab('service', supabase.from('service_requests')
-        .select('*, service:categories(name, image_url)')
+        .select('*, service:categories!fk_service_requests_category(name, image_url)')
         .eq('customer_id', customerId).order('created_at', { ascending: false }).limit(50),
       (rows) => setServiceOrders(rows.map((row) => ({
         id: row.id,

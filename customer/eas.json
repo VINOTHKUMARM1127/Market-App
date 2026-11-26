@@ -3,10 +3,18 @@
     "version": ">= 7.0.0"
   },
   "build": {
-    "preview": {
-      "distribution": "internal"
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "environment": "development"
     },
-    "production": {}
+    "preview": {
+      "distribution": "internal",
+      "environment": "preview"
+    },
+    "production": {
+      "environment": "production"
+    }
   },
   "submit": {
     "production": {}

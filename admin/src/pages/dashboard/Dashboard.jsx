@@ -15,12 +15,29 @@ import { format, subDays, startOfDay, endOfDay } from 'date-fns';
 
 const CHART_COLORS = ['#5c7cfa', '#22c55e', '#f59e0b', '#ef4444', '#8b5cf6', '#3b82f6'];
 
+async function loadDeliveredRevenue() {
+  const pageSize = 500;
+  let total = 0;
+  const bySection = new Map();
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await supabase.from('orders').select('id, section_id, total')
+      .eq('status', 'delivered').order('id').range(from, from + pageSize - 1);
+    if (error) throw error;
+    for (const order of data) {
+      const amount = Number(order.total);
+      total += amount;
+      bySection.set(order.section_id, (bySection.get(order.section_id) ?? 0) + amount);
+    }
+    if (data.length < pageSize) return { total, bySection };
+  }
+}
+
 export default function Dashboard() {
   const { isSuperAdmin } = useAuth();
   const [loading, setLoading] = useState(true);
   const [kpis, setKpis] = useState({
     todayOrders: 0,
-    totalRevenue: 0,
+    totalRevenue: null,
     pendingApprovals: 0,
     activeStores: 0,
     totalCustomers: 0,
@@ -52,6 +69,8 @@ export default function Dashboard() {
         activeStores,
         customers,
         deliveryPartners,
+        providerRequests,
+        needsDriver,
       ] = await Promise.all([
         // Today's orders count
         supabase
@@ -59,11 +78,8 @@ export default function Dashboard() {
           .select('id', { count: 'exact', head: true })
           .gte('created_at', todayStart)
           .lte('created_at', todayEnd),
-        // Total revenue (sum of all delivered orders)
-        supabase
-          .from('orders')
-          .select('total')
-          .eq('status', 'delivered'),
+        // Keep the dashboard's existing delivered-merchandise revenue definition.
+        loadDeliveredRevenue().catch(() => null),
         // Pending store approvals
         supabase
           .from('stores')
@@ -104,17 +120,15 @@ export default function Dashboard() {
           .is('delivery_assignments.id', null),
       ]);
 
-      const totalRev = revenue.data?.reduce((sum, o) => sum + (parseFloat(o.total) || 0), 0) || 0;
-
       setKpis({
         todayOrders: ordersToday.count || 0,
-        totalRevenue: totalRev,
+        totalRevenue: revenue?.total ?? null,
         pendingApprovals: (pendingStores.count || 0) + (pendingDelivery.count || 0),
         activeStores: activeStores.count || 0,
         totalCustomers: customers.count || 0,
         activeDelivery: deliveryPartners.count || 0,
-        providerRequests: (arguments[0]?.[7]?.count) || 0, // 8th item in Promise.all array
-        needsDriver: (arguments[0]?.[8]?.count) || 0, // 9th item in Promise.all array
+        providerRequests: providerRequests.count ?? 0,
+        needsDriver: needsDriver.count ?? 0,
       });
 
       // Orders trend (last 14 days)
@@ -142,19 +156,10 @@ export default function Dashboard() {
         .from('sections')
         .select('id, name');
 
-      if (sections) {
-        const sectionRevenue = [];
-        for (const section of sections) {
-          const { data: sectionItems } = await supabase
-            .from('order_items')
-            .select('total_price, order:orders!inner(status)')
-            .eq('section_id', section.id)
-            .eq('order.status', 'delivered');
-
-          const total = sectionItems?.reduce((sum, i) => sum + (parseFloat(i.total_price) || 0), 0) || 0;
-          sectionRevenue.push({ name: section.name, revenue: total });
-        }
-        setRevBySection(sectionRevenue);
+      if (sections && revenue) {
+        setRevBySection(sections.map(section => ({
+          name: section.name, revenue: revenue.bySection.get(section.id) ?? 0,
+        })));
       }
 
       // Recent activity
@@ -203,7 +208,7 @@ export default function Dashboard() {
     },
     {
       label: 'Total Revenue',
-      value: `₹${kpis.totalRevenue.toLocaleString('en-IN')}`,
+      value: kpis.totalRevenue == null ? 'Unavailable' : `₹${kpis.totalRevenue.toLocaleString('en-IN')}`,
       icon: DollarSign,
       color: 'text-success-400',
       bgColor: 'bg-success-500/10',

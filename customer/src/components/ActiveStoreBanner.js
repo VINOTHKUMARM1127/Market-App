@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Alert, Platform } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Platform } from 'react-native';
 import { X } from 'lucide-react-native';
+import { showAlert } from '../lib/alert';
 import { useDispatch, useSelector } from 'react-redux';
 import { selectActiveStore, resetToAdminStore } from '../store/slices/storeContextSlice';
 import { selectCartCount } from '../store/slices/cartSlice';
@@ -18,25 +19,14 @@ export default function ActiveStoreBanner() {
   }
 
   const handleClose = () => {
-    if (cartCount > 0) {
-      if (Platform.OS === 'web') {
-        const confirm = window.confirm("Change store? Your current cart items may be removed.");
-        if (confirm) {
-          dispatch(resetToAdminStore());
-        }
-      } else {
-        Alert.alert(
-          "Change store?",
-          "Your current cart items may be removed if you switch stores.",
-          [
-            { text: "Cancel", style: "cancel" },
-            { text: "Change Store", style: "destructive", onPress: () => dispatch(resetToAdminStore()) }
-          ]
-        );
-      }
-    } else {
+    if (!cartCount) {
       dispatch(resetToAdminStore());
+      return;
     }
+    showAlert('Change store?', 'Your current cart items may be removed if you switch stores.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Change Store', style: 'destructive', onPress: () => dispatch(resetToAdminStore()) },
+    ]);
   };
 
   return (

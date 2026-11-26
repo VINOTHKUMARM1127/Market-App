@@ -21,6 +21,7 @@ export default function OrderTrackingScreen({ route, navigation }) {
   const [assignment, setAssignment] = useState(null);
   const [otp, setOtp] = useState(null);
   const [fetchError, setFetchError] = useState(null);
+  const [codeError, setCodeError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const { isDesktop, isTablet } = useResponsiveLayout();
@@ -36,11 +37,13 @@ export default function OrderTrackingScreen({ route, navigation }) {
       supabase.from('delivery_assignments').select('id, status, partner:delivery_partners(name, phone)').eq('order_id', orderId).neq('status', 'cancelled').order('created_at', { ascending: false }).limit(1).maybeSingle(),
       supabase.rpc('get_delivery_code', { p_order_id: orderId }),
     ]);
-    setFetchError(orderRes.error?.message || assignmentRes.error?.message || codeRes.error?.message || null);
-    setOrder(orderRes.data);
-    setOtp(codeRes.data || null);
-    setHistory(historyRes.data || []);
-    setAssignment(assignmentRes.data);
+    const failed = orderRes.error || historyRes.error || assignmentRes.error;
+    setFetchError(failed ? 'Could not refresh tracking details. Try again.' : null);
+    if (!orderRes.error) setOrder(orderRes.data);
+    if (!historyRes.error) setHistory(historyRes.data || []);
+    if (!assignmentRes.error) setAssignment(assignmentRes.data);
+    setCodeError(Boolean(codeRes.error));
+    setOtp(codeRes.error ? null : codeRes.data || null);
     setLoading(false);
   }, [orderId]);
 
@@ -108,14 +111,14 @@ export default function OrderTrackingScreen({ route, navigation }) {
     <View style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity style={styles.headerBtn} onPress={() => navigation.goBack()}>
+        <TouchableOpacity style={styles.headerBtn} accessibilityRole="button" accessibilityLabel="Back" onPress={() => navigation.goBack()}>
           <ArrowLeft size={24} color={COLORS.textPrimary} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Tracking #{order.id.slice(0, 8).toUpperCase()}</Text>
-        <TouchableOpacity style={styles.headerBtn} onPress={onRefresh}>
+        <TouchableOpacity style={styles.headerBtn} accessibilityRole="button" accessibilityLabel="Refresh tracking" onPress={onRefresh} disabled={refreshing}>
           <RefreshCw size={20} color={activeColor} />
         </TouchableOpacity>
-        <TouchableOpacity style={styles.headerBtn} onPress={() => navigation.navigate('ProfileTab', { screen: 'Support' })}>
+        <TouchableOpacity style={styles.headerBtn} accessibilityRole="button" accessibilityLabel="Support" onPress={() => navigation.navigate('ProfileTab', { screen: 'Support' })}>
           <HelpCircle size={24} color={activeColor} />
         </TouchableOpacity>
       </View>
@@ -148,6 +151,9 @@ export default function OrderTrackingScreen({ route, navigation }) {
           {/* Gradient Overlay approximation using semi-transparent view since expo-linear-gradient might not be installed, we use a simple view */}
           <View style={styles.mapGradient} />
         </View>
+
+        {fetchError && <Text accessibilityRole="alert" style={styles.error}>{fetchError}</Text>}
+        {codeError && <Text accessibilityRole="alert" style={styles.error}>Could not load the delivery code. Refresh to try again.</Text>}
 
         {order.status === 'cancelled' && (
           <View style={styles.cancelledBanner}>
@@ -197,7 +203,7 @@ export default function OrderTrackingScreen({ route, navigation }) {
             </View>
           )}
           
-          {isDeliveryActive && !otp && (
+          {isDeliveryActive && !otp && !codeError && (
             <View style={[styles.otpCard, { justifyContent: 'center' }]}>
               <Text style={styles.otpDesc}>{pickupComplete ? 'Delivery code unavailable. Pull to refresh.' : 'Your delivery partner is heading to pickup.'}</Text>
             </View>

@@ -97,7 +97,7 @@ export default function DesktopFooter() {
           </View>
           <View style={styles.col}>
             <Text style={styles.head}>Help</Text>
-            <Link label="Support" onPress={() => openTab('ProfileTab', 'Support')} />
+            <Link label="Contact" onPress={() => openTab('ProfileTab', 'Contact')} />
             <Link label="Privacy & security" onPress={() => openTab('ProfileTab', 'PrivacySecurity')} />
           </View>
         </View>

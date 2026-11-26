@@ -1,3 +1,4 @@
+-- Historical filename. The active customer handoff API is public.get_delivery_code in later migrations.
 -- ============================================================
 -- 089_delivery_partner_order_rls_fix.sql
 -- Fix partner order RLS nested query issue

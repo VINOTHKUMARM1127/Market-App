@@ -1,33 +1,14 @@
-import React, { useEffect, useRef } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
-import LottieView from 'lottie-react-native';
+import React from 'react';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { CheckCircle } from 'lucide-react-native';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
 export default function ServiceConfirmationScreen({ route, navigation }) {
   const { requestId = '', serviceName = 'Service' } = route.params || {};
   const activeColor = COLORS.service;
-  const animation = useRef(null);
-
-  useEffect(() => {
-    if (animation.current) {
-      animation.current.play();
-    }
-  }, []);
-
   return (
     <View style={styles.container}>
-      {Platform.OS === 'web' ? (
-        <CheckCircle size={100} color={COLORS.success || '#10b981'} style={{ marginBottom: SPACING.xl }} />
-      ) : (
-        <LottieView
-          ref={animation}
-          source={require('../../../assets/lottie/success-check.json')}
-          autoPlay
-          loop={false}
-          style={styles.lottie}
-        />
-      )}
+      <CheckCircle size={88} color={COLORS.success} style={styles.successIcon} />
       <Text style={styles.title}>Request Submitted!</Text>
       <Text style={styles.subtitle}>We'll connect you with a {serviceName} provider shortly.</Text>
       <View style={styles.idBox}>
@@ -47,7 +28,7 @@ export default function ServiceConfirmationScreen({ route, navigation }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg, justifyContent: 'center', alignItems: 'center', padding: SPACING.xxl },
-  lottie: { width: 120, height: 120, marginBottom: SPACING.xl },
+  successIcon: { marginBottom: SPACING.xl },
   title: { ...FONTS.h1, fontSize: 24, marginTop: SPACING.sm },
   subtitle: { ...FONTS.caption, fontSize: 14, textAlign: 'center', marginTop: SPACING.sm, lineHeight: 20 },
   idBox: { marginTop: SPACING.xxl, padding: SPACING.xl, backgroundColor: COLORS.surfaceLight, borderRadius: RADIUS.lg, alignItems: 'center', minWidth: 200 },

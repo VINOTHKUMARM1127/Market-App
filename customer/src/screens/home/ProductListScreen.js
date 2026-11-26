@@ -210,7 +210,7 @@ export default function ProductListScreen({ route, navigation }) {
         hasMore = to + 1 < recommendationIds.length;
       }
 
-      const items = ids.length ? await fetchCatalogProducts({ storeContext: activeStore, productIds: ids }) : [];
+      const items = ids.length ? await fetchCatalogProducts({ storeContext: activeStore, productIds: ids, sectionId }) : [];
       return { items: sortByIdOrder(items, ids), hasMore };
     }
 

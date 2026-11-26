@@ -4,6 +4,7 @@ import {
   KeyboardAvoidingView, Platform, ActivityIndicator, ScrollView, Image,
 } from 'react-native';
 import { showAlert } from '../../lib/alert';
+import { emailOtpErrorMessage } from '../../lib/emailOtp';
 import supabase from '../../lib/supabase';
 import * as WebBrowser from 'expo-web-browser';
 import * as Linking from 'expo-linking';
@@ -45,7 +46,7 @@ export default function LoginScreen({ navigation }) {
       if (error) throw error;
       navigation.navigate('Otp', { email: address });
     } catch (err) {
-      showAlert('Error', err.message);
+      showAlert('Could not request a code', emailOtpErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -55,15 +56,14 @@ export default function LoginScreen({ navigation }) {
 
   async function handleGoogleLogin() {
     setLoading(true);
-    const redirectTo = Linking.createURL('auth/callback');
-    console.log('OAuth redirectTo:', redirectTo);
+    const redirectTo = Platform.OS === 'web' ? window.location.origin : Linking.createURL('auth/callback');
     
     try {
       if (Platform.OS === 'web') {
         const { error } = await supabase.auth.signInWithOAuth({
           provider: 'google',
           options: {
-            redirectTo: window.location.origin
+            redirectTo
           }
         });
         if (error) {
@@ -81,7 +81,12 @@ export default function LoginScreen({ navigation }) {
 
       const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
       if (result.type === 'success' && result.url) {
-        const { error: exchangeError } = await supabase.auth.exchangeCodeForSession(result.url);
+        const { queryParams } = Linking.parse(result.url);
+        const code = queryParams?.code;
+        if (typeof code !== 'string' || !code) {
+          throw new Error('Google sign-in did not return a code. Please try again.');
+        }
+        const { error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
         if (exchangeError) {
           showAlert('Error', exchangeError.message);
           return;

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, ScrollView } from 'react-native';
 import { showAlert } from '../../lib/alert';
+import { functionsErrorMessage } from '../../lib/functionsErrorMessage';
 import { useDispatch, useSelector } from 'react-redux';
 import RazorpayCheckout from '../../lib/razorpay';
 import { ArrowLeft, ShieldCheck, Lock, ClipboardList, AlertTriangle } from 'lucide-react-native';
@@ -94,13 +95,17 @@ export default function PaymentScreen({ route, navigation }) {
 
     if (!orderId || !canPay || processing) return;
     setProcessing(true);
+    setPaymentFailed(false);
     try {
       // 1. Create a Razorpay order via edge function (amount computed server-side)
       const { data: rzpOrder, error: createErr } = await supabase.functions.invoke(
         'create-razorpay-order',
         { body: { order_id: orderId } }
       );
-      if (createErr) throw new Error(createErr.message || 'Could not start payment');
+      if (createErr) throw new Error(await functionsErrorMessage(createErr, 'Could not start payment. Please try again.'));
+      if (!rzpOrder?.razorpay_order_id || !rzpOrder?.key_id || !Number.isFinite(rzpOrder.amount)) {
+        throw new Error('Payment details are unavailable. Please try again.');
+      }
 
       // 2. Open Razorpay checkout
       const options = {
@@ -110,6 +115,11 @@ export default function PaymentScreen({ route, navigation }) {
         amount: rzpOrder.amount,
         order_id: rzpOrder.razorpay_order_id,
         name: 'Door2Life',
+        prefill: {
+          name: profile?.name || undefined,
+          email: user?.email || profile?.email || undefined,
+          contact: profile?.phone || user?.phone || undefined,
+        },
         theme: { color: activeColor },
       };
 
@@ -131,6 +141,9 @@ export default function PaymentScreen({ route, navigation }) {
       // If verify fails (e.g. network timeout), don't declare failure. Go to pending screen to let reconciliation job confirm.
       if (verifyErr || !verifyResult?.success) {
         navigation.replace('PaymentPending', { orderId });
+        if (verifyErr) {
+          showAlert('Checking payment', await functionsErrorMessage(verifyErr, 'We are still confirming this payment.'));
+        }
       } else {
         const customerId = profile?.id || user?.id;
         if (customerId) dispatch(fetchCart(customerId));
@@ -170,7 +183,9 @@ export default function PaymentScreen({ route, navigation }) {
           
           <TouchableOpacity 
             style={[styles.payButton, { backgroundColor: activeColor, marginTop: SPACING.xl, width: '100%' }]}
-            onPress={() => { setPaymentFailed(false); setSummaryAttempt((value) => value + 1); }}
+            onPress={handlePay}
+            accessibilityRole="button"
+            disabled={processing || !canPay}
           >
             <Text style={styles.payText}>Retry Payment</Text>
           </TouchableOpacity>

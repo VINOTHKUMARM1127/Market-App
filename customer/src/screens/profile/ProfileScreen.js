@@ -393,6 +393,8 @@ function MenuItem({ icon, label, subtitle, onPress }) {
     <TouchableOpacity
       style={styles.menuItem}
       onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
       activeOpacity={0.6}
       disabled={!onPress}
     >

@@ -151,12 +151,20 @@ export default function CheckoutScreen({ navigation }) {
     ? [itemsBySection[selectedSectionIdx] || itemsBySection[0]].filter(Boolean)
     : itemsBySection;
   const subtotal = orderGroups.reduce((total, group) => total + group.subtotal, 0);
-  const deliveryCharge = zoneResult?.in_range ? Number(zoneResult.delivery_charge || 0) * orderGroups.length : 0;
-  const platformFeePercent = zoneResult?.in_range ? Number(zoneResult.platform_fee_percent || 0) : 0;
+  const pricingAvailable = Boolean(zoneResult?.in_range &&
+    zoneResult.delivery_charge != null && zoneResult.platform_fee_percent != null);
+  const deliveryCharge = pricingAvailable ? Number(zoneResult.delivery_charge) * orderGroups.length : 0;
+  const platformFeePercent = pricingAvailable ? Number(zoneResult.platform_fee_percent) : 0;
+  const feeStatus = !selectedAddress ? 'Select address'
+    : checking ? 'Checking…'
+    : zoneError || !zoneResult ? 'Unavailable'
+    : !zoneResult.in_range ? 'Not deliverable'
+    : !pricingAvailable ? 'Pricing unavailable'
+    : null;
   const platformFee = orderGroups.reduce((total, group) =>
     total + Math.round(group.subtotal * platformFeePercent) / 100, 0);
   const grandTotal = subtotal + deliveryCharge + platformFee;
-  const canCheckout = Boolean(profile?.id && zoneResult?.in_range && selectedAddress &&
+  const canCheckout = Boolean(profile?.id && pricingAvailable && selectedAddress &&
     orderGroups.length && !checking && !checkingVerification && !submitting &&
     (paymentMethod !== 'cod' || liveIsVerified));
 
@@ -232,7 +240,7 @@ export default function CheckoutScreen({ navigation }) {
         <View style={styles.footerContent}>
           <View style={styles.footerTotalCol}>
             <Text style={styles.footerTotalLabel}>Total Amount</Text>
-            <Text style={styles.footerTotalPrice}>₹{grandTotal.toLocaleString('en-IN')}</Text>
+            <Text style={styles.footerTotalPrice}>{feeStatus || `₹${grandTotal.toLocaleString('en-IN')}`}</Text>
           </View>
           <Animated.View style={[animatedBtnStyle, { flex: 1.2 }]}>
             <Pressable
@@ -319,7 +327,7 @@ export default function CheckoutScreen({ navigation }) {
                       </MapView>
                     ) : (
                       <Image 
-                        source={{uri: 'https://lh3.googleusercontent.com/aida-public/AB6AXuBmgbi0BR3DYeRsPZgJr5TsOvkNtqy1oUvByx50a0sjC5l3oQsI1asV1EuRlGQxklPpRlwUFFHMW9zCRnPHnncI1arTaZhnVrsu7qOKszOWHmBYhV9K-6AVerdZumpPRBXHwHMxBffpQWPyAC5O-miApAWxYsXVsm1aHOd121UTLuTcKgReOR35QyDfHtTeK9Wsx4eq4QsYGt-4VQiomwukboQJDyAUUoU9Gtyfer4s91XI1OZv8uFc'}}
+                        source={require('../../../assets/address-placeholder.png')}
                         style={styles.mapImage}
                       />
                     )}
@@ -364,7 +372,10 @@ export default function CheckoutScreen({ navigation }) {
         {/* Delivery zone check result — rule 4.3 */}
         {checking && <ActivityIndicator color={activeColor} style={{ padding: SPACING.xl }} />}
         {zoneError && <Text accessibilityRole="alert" style={{ color: COLORS.danger }}>{zoneError}</Text>}
-        {selectedAddress && !selectedAddress.lat && !selectedAddress.lng && !zoneResult && (
+        {zoneResult?.in_range && !pricingAvailable && (
+          <Text accessibilityRole="alert" style={styles.zoneErrorText}>Delivery pricing is unavailable for this address. Select another address or contact support.</Text>
+        )}
+        {selectedAddress && (selectedAddress.lat == null || selectedAddress.lng == null) && !zoneResult && (
           <View style={styles.zoneError}>
             <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
               <XCircle size={18} color={COLORS.danger} style={{ marginRight: 6 }} />
@@ -386,7 +397,7 @@ export default function CheckoutScreen({ navigation }) {
             </Text>
           </View>
         )}
-        {zoneResult?.in_range && (
+        {pricingAvailable && (
           <View style={styles.zoneOk}>
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
               <CheckCircle size={16} color={COLORS.success} style={{ marginRight: 6 }} />
@@ -540,7 +551,7 @@ export default function CheckoutScreen({ navigation }) {
           )}
           
           <View style={styles.summaryCard}>
-            {itemsBySection.map((secGroup, gIdx) => (
+            {orderGroups.map((secGroup, gIdx) => (
               <View key={secGroup.sectionId || gIdx} style={gIdx > 0 && styles.sectionGroupDivider}>
                 {itemsBySection.length > 1 && (
                   <View style={styles.secGroupHeader}>
@@ -571,29 +582,17 @@ export default function CheckoutScreen({ navigation }) {
               <View style={styles.summaryTotalRow}>
                 <Text style={styles.summaryTotalLabel}>Delivery Fee</Text>
                 <Text style={styles.summaryTotalLabel}>
-                  {!selectedAddress
-                    ? 'Select address'
-                    : checking
-                    ? 'Checking...'
-                    : !zoneResult?.in_range
-                    ? 'Not deliverable'
-                    : `₹${deliveryCharge.toLocaleString('en-IN')}`}
+                  {feeStatus || `₹${deliveryCharge.toLocaleString('en-IN')}`}
                 </Text>
               </View>
               <View style={styles.summaryTotalRow}>
                 <Text style={styles.summaryTotalLabel}>
-                  {zoneResult?.in_range
+                  {pricingAvailable
                     ? `Platform Fee (${platformFeePercent}%)`
                     : 'Platform Fee'}
                 </Text>
                 <Text style={styles.summaryTotalLabel}>
-                  {!selectedAddress
-                    ? 'Select address'
-                    : checking
-                    ? 'Checking...'
-                    : !zoneResult?.in_range
-                    ? 'Not deliverable'
-                    : `₹${platformFee.toLocaleString('en-IN')}`}
+                  {feeStatus || `₹${platformFee.toLocaleString('en-IN')}`}
                 </Text>
               </View>
             </View>

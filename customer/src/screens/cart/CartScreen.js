@@ -3,7 +3,7 @@ import { View, Text, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator }
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSelector, useDispatch } from 'react-redux';
-import { selectCartItems, selectCartTotal, selectCartGroupName, adjustQuantityWithSync, clearCartWithSync, removeUnavailableItems, syncCartPrices } from '../../store/slices/cartSlice';
+import { selectCartItems, selectCartTotal, selectCartGroupName, adjustQuantityWithSync, clearCartWithSync, removeUnavailableItems, syncCartPrices, fetchCart } from '../../store/slices/cartSlice';
 import { selectActiveColor, selectSections } from '../../store/slices/themeSlice';
 import ImageWithFallback from '../../components/ImageWithFallback';
 import { MapPin, Package, ShoppingCart, Layers } from 'lucide-react-native';
@@ -24,7 +24,9 @@ export default function CartScreen({ navigation }) {
   const sections = useSelector(selectSections);
   const storeId = useSelector((state) => state.cart.storeId);
   const storeName = useSelector((state) => state.cart.storeName);
-  const { profile } = useSelector((state) => state.auth);
+  const { profile, user } = useSelector((state) => state.auth);
+  const cartError = useSelector((state) => state.cart.error);
+  const cartLoading = useSelector((state) => state.cart.loading);
   const requireAuth = useRequireAuth();
   const [validating, setValidating] = React.useState(false);
   const { isDesktop } = useResponsiveLayout();
@@ -104,6 +106,20 @@ export default function CartScreen({ navigation }) {
   const platformFee = Math.round(total * platformFeePercent) / 100;
   const grandTotal = total + deliveryCharge + platformFee;
 
+  const retryCart = () => { if (user?.id) dispatch(fetchCart(user.id)); };
+  const loadError = cartError && (
+    <View style={{ padding: SPACING.md, alignItems: 'center' }}>
+      <Text accessibilityRole="alert">{cartError}</Text>
+      <TouchableOpacity accessibilityRole="button" onPress={retryCart} style={{ padding: SPACING.sm }}>
+        <Text style={{ color: activeColor }}>Retry cart</Text>
+      </TouchableOpacity>
+    </View>
+  );
+
+  if (items.length === 0 && (cartError || cartLoading)) {
+    return <View style={styles.emptyContainer}>{cartLoading ? <ActivityIndicator color={activeColor} /> : loadError}</View>;
+  }
+
   if (items.length === 0) {
     return (
       <View style={styles.emptyContainer}>
@@ -179,6 +195,7 @@ export default function CartScreen({ navigation }) {
 
   return (
     <View style={[styles.container, isDesktop && styles.desktopContainer]}>
+      {loadError}
       {isDesktop && (
         <View style={styles.desktopTitleWrap}>
           <Text style={styles.desktopTitle}>Your cart</Text>

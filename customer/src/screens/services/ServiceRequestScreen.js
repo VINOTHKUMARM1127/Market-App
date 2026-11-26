@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
 import { showAlert } from '../../lib/alert';
 import { useSelector } from 'react-redux';
@@ -21,6 +21,7 @@ export default function ServiceRequestScreen({ route, navigation }) {
   const activeColor = COLORS.service;
   const [values, setValues] = useState({});
   const [submitting, setSubmitting] = useState(false);
+  const submitInProgress = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -47,6 +48,7 @@ export default function ServiceRequestScreen({ route, navigation }) {
   }
 
   async function handleSubmit() {
+    if (submitInProgress.current) return;
     if (!profile?.id) {
       showAlert('Sign In Required', 'Please sign in to submit a service request.');
       return;
@@ -63,11 +65,12 @@ export default function ServiceRequestScreen({ route, navigation }) {
       return;
     }
 
+    submitInProgress.current = true;
     setSubmitting(true);
     try {
       let preferredTime = null;
       if (values.preferred_date) {
-        const date = values.preferred_date.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+        const date = values.preferred_date.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
         const time = (values.preferred_time?.trim() || '09:00').match(/^(\d{2}):(\d{2})$/);
         if (!date || !time || Number(time[1]) > 23 || Number(time[2]) > 59) {
           throw new Error('Use DD/MM/YYYY for the date and HH:mm for the time.');
@@ -93,10 +96,11 @@ export default function ServiceRequestScreen({ route, navigation }) {
         .single();
 
       if (error) throw error;
-      // Do not reset submitting state on success, to avoid flicker during navigation
+      setSubmitting(false);
       navigation.replace('ServiceConfirmation', { requestId: data.id, serviceName: service.name });
     } catch (err) {
       showAlert('Error', err.message);
+      submitInProgress.current = false;
       setSubmitting(false);
     }
   }

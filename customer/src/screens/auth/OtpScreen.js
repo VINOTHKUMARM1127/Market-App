@@ -4,21 +4,40 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { showAlert } from '../../lib/alert';
+import { emailOtpErrorMessage } from '../../lib/emailOtp';
 import supabase from '../../lib/supabase';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import AuthLayout from '../../components/AuthLayout';
+
+const RESEND_DELAY_MS = 60_000;
 
 export default function OtpScreen({ route, navigation }) {
   const email = route.params?.email;
   const [otp, setOtp] = useState(['', '', '', '', '', '']);
   const [loading, setLoading] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [resendUntil, setResendUntil] = useState(() => Date.now() + RESEND_DELAY_MS);
+  const [remainingSeconds, setRemainingSeconds] = useState(RESEND_DELAY_MS / 1000);
   const inputs = useRef([]);
+  const resendInProgress = useRef(false);
 
   useEffect(() => {
     if (!email) return;
     const timer = setTimeout(() => inputs.current[0]?.focus(), 100);
     return () => clearTimeout(timer);
   }, [email]);
+
+  useEffect(() => {
+    if (!email) return;
+    const refresh = () => {
+      const remaining = Math.max(0, Math.ceil((resendUntil - Date.now()) / 1000));
+      setRemainingSeconds(remaining);
+      if (remaining === 0) clearInterval(timer);
+    };
+    const timer = setInterval(refresh, 1000);
+    refresh();
+    return () => clearInterval(timer);
+  }, [email, resendUntil]);
 
   function handleChange(text, index) {
     // Paste support: if pasting multiple digits
@@ -86,12 +105,22 @@ export default function OtpScreen({ route, navigation }) {
   }
 
   async function handleResend() {
+    if (!email || loading || resendInProgress.current || Date.now() < resendUntil) return;
+    resendInProgress.current = true;
+    setResending(true);
     try {
       const { error } = await supabase.auth.signInWithOtp({ email });
       if (error) throw error;
-      showAlert('OTP Sent', 'A new OTP has been sent to your email.');
+      setResendUntil(Date.now() + RESEND_DELAY_MS);
+      setOtp(['', '', '', '', '', '']);
+      inputs.current[0]?.focus();
+      showAlert('Code requested', 'Check your inbox and spam folder for the latest code.');
     } catch (err) {
-      showAlert('Error', err.message);
+      if (err?.status === 429) setResendUntil(Date.now() + RESEND_DELAY_MS);
+      showAlert('Could not request a code', emailOtpErrorMessage(err));
+    } finally {
+      resendInProgress.current = false;
+      setResending(false);
     }
   }
 
@@ -116,7 +145,7 @@ export default function OtpScreen({ route, navigation }) {
       <AuthLayout>
       <View style={styles.header}>
         <Text style={styles.title}>Verify Email</Text>
-        <Text style={styles.subtitle}>Enter the 6-digit code sent to</Text>
+        <Text style={styles.subtitle}>Enter the 6-digit code for</Text>
         <Text style={styles.email}>{email}</Text>
       </View>
 
@@ -150,8 +179,24 @@ export default function OtpScreen({ route, navigation }) {
         )}
       </TouchableOpacity>
 
-      <TouchableOpacity onPress={handleResend} style={styles.resend}>
-        <Text style={styles.resendText}>Didn't receive the code? <Text style={styles.resendLink}>Resend</Text></Text>
+      <Text style={styles.deliveryTip}>Check your inbox and spam folder. Make sure the email above is correct.</Text>
+      <TouchableOpacity
+        onPress={handleResend}
+        style={styles.resend}
+        accessibilityRole="button"
+        disabled={loading || resending || remainingSeconds > 0}
+        accessibilityState={{ disabled: loading || resending || remainingSeconds > 0 }}
+      >
+        <Text style={styles.resendLink}>
+          {resending ? 'Requesting code…' : remainingSeconds > 0 ? `Resend code in ${remainingSeconds}s` : 'Resend code'}
+        </Text>
+      </TouchableOpacity>
+      <TouchableOpacity
+        onPress={() => navigation.replace('Login')}
+        style={styles.resend}
+        accessibilityRole="button"
+      >
+        <Text style={styles.resendLink}>Change email or sign-in method</Text>
       </TouchableOpacity>
       </AuthLayout>
     </View>
@@ -221,11 +266,13 @@ const styles = StyleSheet.create({
   },
   resend: {
     alignItems: 'center',
-    marginTop: SPACING.xl,
+    marginTop: SPACING.md,
   },
-  resendText: {
+  deliveryTip: {
     ...FONTS.caption,
     fontSize: 13,
+    textAlign: 'center',
+    marginTop: SPACING.xl,
   },
   resendLink: {
     color: COLORS.brand,

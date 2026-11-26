@@ -48,6 +48,21 @@ export default function DynamicForm({ formName, values, onChange, themeColor, hi
 function renderField(field, values, onChange, themeColor) {
   const value = values[field.field_name] || '';
 
+  if (field.form_name === 'service_request' && ['preferred_date', 'preferred_time'].includes(field.field_name)) {
+    const isDate = field.field_name === 'preferred_date';
+    return (
+      <TextInput
+        style={styles.input}
+        value={value}
+        onChangeText={(text) => onChange(field.field_name, text)}
+        accessibilityLabel={field.field_label}
+        placeholder={isDate ? 'DD/MM/YYYY' : 'HH:mm (24-hour)'}
+        placeholderTextColor={COLORS.textMuted}
+        maxLength={isDate ? 10 : 5}
+      />
+    );
+  }
+
   switch (field.field_type) {
     case 'textarea':
       return (

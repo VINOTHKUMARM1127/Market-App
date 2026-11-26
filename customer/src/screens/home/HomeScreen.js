@@ -11,6 +11,7 @@ import {
   Image,
 } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
+import { useFocusEffect } from '@react-navigation/native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -54,6 +55,7 @@ import ImageWithFallback from '../../components/ImageWithFallback';
 import { ProductRailSkeleton, CategoryRailSkeleton, BannerSkeleton } from '../../components/ProductGridSkeleton';
 import { COLORS, SPACING, FONTS } from '../../constants/theme';
 import { getCategoryIcon } from '../../lib/categoryIcons';
+import { fetchCatalogProducts, sortByIdOrder } from '../../lib/productHelpers';
 import { thumbnailUrl } from '../../lib/imageUtils';
 import { withTimeout } from '../../lib/fetchWithTimeout';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
@@ -178,12 +180,38 @@ export default function HomeScreen({ navigation }) {
   const [activeBannerIndex, setActiveBannerIndex] = useState(0);
   const [bestDeals, setBestDeals] = useState([]);
   const [popularProducts, setPopularProducts] = useState([]);
+  const [recommendations, setRecommendations] = useState([]);
   const [newArrivals, setNewArrivals] = useState([]);
   const [categoryProductsMap, setCategoryProductsMap] = useState({}); // sectionId -> products[]
   const [categorySubcatsMap, setCategorySubcatsMap] = useState({}); // sectionId -> L2 categories[]
   const [popularSubcategories, setPopularSubcategories] = useState([]);
   const [featuredBrands, setFeaturedBrands] = useState([]);
   const [hasUnreadNotification, setHasUnreadNotification] = useState(false);
+
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    setRecommendations([]);
+    if (!userId || servicesMode) return;
+    async function loadRecommendations() {
+      const { data: orders, error } = await supabase.from('orders')
+        .select('section_id').eq('customer_id', userId).eq('status', 'delivered')
+        .order('created_at', { ascending: false }).limit(15);
+      if (error || !active) return;
+      const sectionIds = [...new Set((orders || []).map(order => order.section_id).filter(Boolean))].slice(0, 3);
+      const items = await Promise.all(sectionIds.map(async (sectionId) => {
+        const { data, error: recommendationError } = await supabase.rpc('get_recommendations', {
+          p_customer_id: userId, p_section_id: sectionId, p_limit: 4,
+        });
+        if (recommendationError || !data?.length || !active) return [];
+        const productIds = data.map(row => row.product_id);
+        const products = await fetchCatalogProducts({ storeContext: activeStore, sectionId, productIds });
+        return sortByIdOrder(products.filter(product => product.section_id === sectionId), productIds);
+      }));
+      if (active) setRecommendations(items.flat());
+    }
+    loadRecommendations().catch(() => {});
+    return () => { active = false; };
+  }, [userId, servicesMode, activeStore]));
 
   // In-memory cache to guarantee instant subsequent loads
   const homeCacheRef = useRef(null);
@@ -631,6 +659,24 @@ export default function HomeScreen({ navigation }) {
       </View>
     );
   };
+
+  const renderRecommendations = () => recommendations.length > 0 && (
+    <View style={styles.sectionBlock}>
+      <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop, { paddingHorizontal: pagePadding, marginBottom: SPACING.md }]}>
+        Recommended for you
+      </Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false}
+        contentContainerStyle={{ paddingHorizontal: pagePadding, gap: cardGap }}>
+        {recommendations.map(item => (
+          <View key={item.id} style={{ width: productCardWidth }}>
+            <Text style={styles.sectionSub} numberOfLines={1}>{sections.find(s => s.id === item.section_id)?.name}</Text>
+            <ProductCard product={item} onPress={handleProductPress} isWishlisted={wishlistIdSet.has(item.id)}
+              onToggleWishlist={handleToggleWishlist} />
+          </View>
+        ))}
+      </ScrollView>
+    </View>
+  );
 
   // Section 6: Popular Products Across All Categories
   const renderPopularProducts = () => {
@@ -1116,6 +1162,7 @@ export default function HomeScreen({ navigation }) {
 
               {/* SECTION 6: Popular Products Across All Categories */}
               {renderPopularProducts()}
+              {renderRecommendations()}
 
               {/* SECTION 7: Shop by Main Category — Separate Sections for EVERY L1 Category */}
               {renderL1CategorySections()}

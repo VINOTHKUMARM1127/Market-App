@@ -7,6 +7,7 @@ import { Provider } from 'react-redux';
 import { store } from './src/store';
 import AppNavigator from './src/navigation/AppNavigator';
 import { supabaseConfigured } from './src/lib/supabase';
+import { withTimeout } from './src/lib/fetchWithTimeout';
 import * as Font from 'expo-font';
 import { 
   PlusJakartaSans_400Regular,
@@ -32,16 +33,23 @@ export default function App() {
   const [fontsLoaded, setFontsLoaded] = useState(false);
 
   useEffect(() => {
+    let active = true;
     async function loadFonts() {
-      await Font.loadAsync({
-        PlusJakartaSans_400Regular,
-        PlusJakartaSans_600SemiBold,
-        PlusJakartaSans_700Bold,
-        PlusJakartaSans_800ExtraBold,
-      });
-      setFontsLoaded(true);
+      try {
+        await withTimeout(Font.loadAsync({
+          PlusJakartaSans_400Regular,
+          PlusJakartaSans_600SemiBold,
+          PlusJakartaSans_700Bold,
+          PlusJakartaSans_800ExtraBold,
+        }), 10000);
+      } catch {
+        console.warn('Could not load the app fonts.');
+      } finally {
+        if (active) setFontsLoaded(true);
+      }
     }
     loadFonts();
+    return () => { active = false; };
   }, []);
 
   if (!supabaseConfigured) {
