@@ -1,3 +1,4 @@
+import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
 import React, { useState, useCallback } from 'react';
 import {
   View,
@@ -52,7 +53,7 @@ import Animated, {
 export default function ProfileScreen({ navigation }) {
   const dispatch = useDispatch();
   const { isDesktop, showFooter } = useResponsiveLayout();
-  const { profile, user } = useSelector((state) => state.auth);
+  const { profile, user, error: profileError } = useSelector((state) => state.auth);
   const activeColor = useSelector(selectActiveColor);
   const wishlistIds = useSelector(selectWishlistIds);
   const [editing, setEditing] = useState(false);
@@ -212,6 +213,11 @@ export default function ProfileScreen({ navigation }) {
         </View>
       </Animated.View>
 
+      {profileError && (
+        <TouchableOpacity accessibilityRole="button" onPress={() => dispatch(fetchProfile(profile.id))}>
+          <Text accessibilityRole="alert" style={{ color: COLORS.danger, marginBottom: SPACING.lg }}>{profileError} Tap to retry.</Text>
+        </TouchableOpacity>
+      )}
       {/* ──── Edit Profile Modal ──── */}
       {editing && (
         <Animated.View
@@ -384,6 +390,47 @@ export default function ProfileScreen({ navigation }) {
       {showFooter && <View style={{ marginHorizontal: -48 }}><DesktopFooter /></View>}
     </ScrollView>
     </RequireLogin>
+  );
+}
+
+export function ProfileSkeleton() {
+  const { isDesktop } = useResponsiveLayout();
+  return (
+    <ScrollView style={styles.container} contentContainerStyle={[styles.scroll, isDesktop && styles.scrollDesktop]}>
+      {isDesktop && <Text style={styles.deskTitle}>My account</Text>}
+      <View style={isDesktop ? styles.deskRow : undefined}>
+        <SkeletonRegion label="Loading customer profile" style={isDesktop ? styles.deskLeft : undefined}>
+          <View style={[styles.headerCard, { borderColor: COLORS.borderLight }]}>
+            <SkeletonBlock style={styles.headerAccent} radius={0} />
+            <View style={styles.headerContent}>
+              <View style={[styles.avatarOuter, { borderColor: COLORS.borderLight }]}>
+                <SkeletonBlock style={styles.avatar} />
+              </View>
+              <View style={styles.headerInfo}>
+                <SkeletonLine width="66%" height={16} lineHeight={30} />
+                <SkeletonLine width="79%" lineHeight={18} />
+              </View>
+            </View>
+            <View style={styles.badgeRow}>
+              <SkeletonBlock width={135} height={30} radius={RADIUS.full} />
+              <SkeletonBlock width={61} height={30} radius={RADIUS.full} />
+            </View>
+          </View>
+        </SkeletonRegion>
+        <SkeletonRegion label="Loading account options" style={isDesktop ? styles.deskRight : undefined}>
+          <SkeletonRows count={3} renderRow={() => (
+            <View style={styles.menuItem}>
+              <SkeletonBlock style={styles.menuItemIconBox} />
+              <View style={styles.menuItemContent}>
+                <SkeletonLine width="65%" />
+                <SkeletonLine width="46%" height={8} lineHeight={16} />
+              </View>
+              <SkeletonBlock width={14} height={14} />
+            </View>
+          )} />
+        </SkeletonRegion>
+      </View>
+    </ScrollView>
   );
 }
 

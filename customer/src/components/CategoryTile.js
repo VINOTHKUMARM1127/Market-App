@@ -1,3 +1,4 @@
+import { SkeletonBlock, SkeletonLine } from './Skeleton';
 import React from 'react';
 import { TouchableOpacity, View, Text, StyleSheet, Platform } from 'react-native';
 import ImageWithFallback from './ImageWithFallback';
@@ -22,6 +23,18 @@ export default function CategoryTile({ name, imageUrl, index = 0, onPress, width
       </View>
       <Text style={styles.label} numberOfLines={2}>{name}</Text>
     </TouchableOpacity>
+  );
+}
+
+export function CategoryTileSkeleton({ width, featured }) {
+  return (
+    <View style={[styles.wrap, { width }]}>
+      <SkeletonBlock style={[styles.tile, featured && styles.featured]} />
+      <View style={{ marginTop: 6, height: 30, width: '100%', alignItems: 'center' }}>
+        <SkeletonLine width="70%" height={8} lineHeight={15} style={{ width: '100%', alignItems: 'center' }} />
+        <SkeletonBlock width="44%" height={7} />
+      </View>
+    </View>
   );
 }
 

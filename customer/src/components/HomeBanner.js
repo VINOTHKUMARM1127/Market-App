@@ -1,10 +1,11 @@
+import { SkeletonBlock, SkeletonLine } from './Skeleton';
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform, Image } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { ArrowRight, Sparkles } from 'lucide-react-native';
 import ImageWithFallback from './ImageWithFallback';
 import { thumbnailUrl } from '../lib/imageUtils';
-import { FONTS } from '../constants/theme';
+import { COLORS, FONTS } from '../constants/theme';
 
 export default function HomeBanner({ banner, width, onPress }) {
   const isWeb = Platform.OS === 'web';
@@ -95,6 +96,25 @@ export default function HomeBanner({ banner, width, onPress }) {
         </View>
       </LinearGradient>
     </TouchableOpacity>
+  );
+}
+
+export function HomeBannerSkeleton({ width }) {
+  return (
+    <View style={[styles.container, { width }]}>
+      <View style={[styles.gradientCard, { backgroundColor: COLORS.surfaceLight }]}>
+        <View style={styles.contentRow}>
+          <View style={styles.textColumn}>
+            <SkeletonBlock width={90} height={19} radius={12} style={styles.badgeRow} />
+            <SkeletonLine width="82%" height={14} lineHeight={22} style={{ marginBottom: 4 }} />
+            <SkeletonLine width="93%" height={9} lineHeight={16} />
+            <SkeletonLine width="69%" height={9} lineHeight={16} style={{ marginBottom: 12 }} />
+            <SkeletonBlock width={100} height={30} radius={18} />
+          </View>
+          <View style={styles.imageColumn}><SkeletonBlock style={styles.illustrationImage} radius={12} /></View>
+        </View>
+      </View>
+    </View>
   );
 }
 

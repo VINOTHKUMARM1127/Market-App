@@ -1,4 +1,5 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
+import React, { useRef, useState, useCallback } from 'react';
 import { View, Text, FlatList, TouchableOpacity, StyleSheet, RefreshControl } from 'react-native';
 import { useSelector } from 'react-redux';
 import { useFocusEffect } from '@react-navigation/native';
@@ -12,20 +13,47 @@ export default function NotificationsScreen() {
   const { profile } = useSelector((state) => state.auth);
   const activeColor = useSelector(selectActiveColor);
   const [notifications, setNotifications] = useState([]);
+  const [loadedFor, setLoadedFor] = useState(null);
+  const [loadError, setLoadError] = useState(null);
+  const request = useRef(0);
+  const userId = profile?.id;
   const [refreshing, setRefreshing] = useState(false);
 
   const fetchNotifications = useCallback(async () => {
-    if (!profile) return;
-    const { data } = await supabase
-      .from('notifications')
-      .select('*')
-      .eq('user_id', profile.id)
-      .order('created_at', { ascending: false })
-      .limit(50);
-    setNotifications(data || []);
-  }, [profile]);
+    if (!userId) return;
+    const requestId = ++request.current;
+    setLoadError(null);
+    try {
+      const { data, error } = await supabase
+        .from('notifications')
+        .select('*')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(50);
+      if (error) throw error;
+      if (requestId === request.current) {
+        setNotifications(data || []);
+        setLoadedFor(userId);
+      }
+    } catch {
+      if (requestId === request.current) setLoadError({ userId });
+    }
+  }, [userId]);
 
-  useFocusEffect(useCallback(() => { fetchNotifications(); }, [fetchNotifications]));
+  useFocusEffect(useCallback(() => {
+    fetchNotifications();
+    return () => { request.current += 1; };
+  }, [fetchNotifications]));
+
+  const failed = loadError?.userId === userId;
+  const initialLoading = Boolean(userId && loadedFor !== userId && !failed);
+  const errorBanner = failed && (
+    <TouchableOpacity accessibilityRole="button" onPress={fetchNotifications}>
+      <Text accessibilityRole="alert" style={{ color: COLORS.danger, marginBottom: SPACING.md }}>
+        Could not load notifications. Tap to retry.
+      </Text>
+    </TouchableOpacity>
+  );
 
   async function markRead(id) {
     await supabase.from('notifications').update({ is_read: true }).eq('id', id);
@@ -36,11 +64,25 @@ export default function NotificationsScreen() {
     <RequireLogin>
       <FlatList
         style={styles.container}
-      data={notifications}
+      data={loadedFor === userId ? notifications : []}
+        ListHeaderComponent={errorBanner || null}
       keyExtractor={(item) => item.id}
       contentContainerStyle={{ padding: SPACING.lg }}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await fetchNotifications(); setRefreshing(false); }} tintColor={activeColor} />}
-      ListEmptyComponent={
+      ListEmptyComponent={initialLoading ? (
+          <SkeletonRegion label="Loading notifications">
+            <SkeletonRows count={3} renderRow={() => (
+            <View style={styles.card}>
+              <View style={styles.cardTop}>
+                <SkeletonLine width="61%" />
+                <SkeletonBlock style={styles.dot} radius={4} />
+              </View>
+              <SkeletonLine width="84%" height={9} style={{ marginTop: 4 }} />
+              <SkeletonLine width="29%" height={8} lineHeight={16} style={{ marginTop: SPACING.sm }} />
+            </View>
+            )} />
+          </SkeletonRegion>
+        ) : failed ? null :
         <View style={styles.empty}>
           <BellOff size={48} color={COLORS.textMuted} />
           <Text style={styles.emptyTitle}>No notifications</Text>

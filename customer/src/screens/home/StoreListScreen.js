@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, FlatList, StyleSheet, ActivityIndicator } from 'react-native';
+import { View, Text, FlatList, StyleSheet, TouchableOpacity } from 'react-native';
 import { useSelector } from 'react-redux';
 import supabase from '../../lib/supabase';
 import { selectActiveColor, selectActiveSectionId } from '../../store/slices/themeSlice';
-import StoreCard from '../../components/StoreCard';
+import StoreCard, { StoreListSkeleton } from '../../components/StoreCard';
 import { COLORS, SPACING, FONTS } from '../../constants/theme';
 
 export default function StoreListScreen({ route, navigation }) {
@@ -11,26 +11,37 @@ export default function StoreListScreen({ route, navigation }) {
   const activeColor = useSelector(selectActiveColor);
   const activeSectionId = useSelector(selectActiveSectionId);
   const sectionId = paramSectionId || activeSectionId;
-  const [stores, setStores] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [result, setResult] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  const current = result && result.sectionId === sectionId && result.attempt === attempt ? result : null;
 
   useEffect(() => {
+    let active = true;
     async function fetch() {
       let q = supabase.from('stores').select('*, section:sections(name, theme_color)').eq('status', 'approved');
       if (sectionId) q = q.eq('section_id', sectionId);
-      const { data } = await q.order('name').limit(50);
-      setStores(data || []);
-      setLoading(false);
+      try {
+        const { data, error } = await q.order('name').limit(50);
+        if (active) setResult({ sectionId, attempt, stores: data || [], error: Boolean(error) });
+      } catch {
+        if (active) setResult({ sectionId, attempt, stores: [], error: true });
+      }
     }
     fetch();
-  }, [sectionId]);
+    return () => { active = false; };
+  }, [sectionId, attempt]);
 
-  if (loading) return <View style={styles.center}><ActivityIndicator size="large" color={activeColor} /></View>;
+  if (!current) return <View style={styles.container}><StoreListSkeleton /></View>;
+  if (current.error) return (
+    <TouchableOpacity accessibilityRole="button" onPress={() => setAttempt(attempt + 1)}>
+      <Text accessibilityRole="alert" style={[styles.empty, { color: activeColor }]}>Could not load stores. Tap to retry.</Text>
+    </TouchableOpacity>
+  );
 
   return (
     <FlatList
       style={styles.container}
-      data={stores}
+      data={current.stores}
       contentContainerStyle={{ padding: SPACING.lg }}
       keyExtractor={(item) => item.id}
       ListEmptyComponent={<Text style={styles.empty}>No stores available</Text>}
@@ -43,6 +54,5 @@ export default function StoreListScreen({ route, navigation }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: COLORS.bg },
   empty: { ...FONTS.caption, textAlign: 'center', padding: SPACING.xxl },
 });

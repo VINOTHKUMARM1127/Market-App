@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, ScrollView, StyleSheet, ActivityIndicator, TouchableOpacity } from 'react-native';
+import { View, Text, ScrollView, StyleSheet, TouchableOpacity } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Search } from 'lucide-react-native';
 import supabase from '../../lib/supabase';
 import { fetchSections, selectSections, setActiveSection } from '../../store/slices/themeSlice';
 import DesktopFooter from '../../components/DesktopFooter';
-import CategoryTile from '../../components/CategoryTile';
+import CategoryTile, { CategoryTileSkeleton } from '../../components/CategoryTile';
+import { SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
+
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { COLORS, FONTS } from '../../constants/theme';
 
@@ -53,7 +55,7 @@ export default function AllCategoriesScreen({ navigation }) {
     setAttempt((value) => value + 1);
   }
 
-  const loading = catalogLoading || result?.attempt !== attempt;
+  const loading = (catalogLoading && sections.length === 0) || result?.attempt !== attempt;
   const blocks = sections.map((section) => ({
     section,
     categories: (result?.categories || []).filter((category) => category.section_id === section.id),
@@ -92,7 +94,26 @@ export default function AllCategoriesScreen({ navigation }) {
         </View>
 
         {loading ? (
-          <ActivityIndicator accessibilityLabel="Loading categories" style={styles.loading} color={COLORS.brand} />
+          <View>
+            <Text accessibilityRole="header" style={styles.departmentsTitle}>Explore departments</Text>
+            <SkeletonRegion label="Loading departments">
+              <View style={[styles.departments, { flexDirection: 'row', overflow: 'hidden' }]}>
+                <SkeletonRows count={Math.ceil((actualContainerWidth - 2 * pagePadding) / 122)} renderRow={() => (
+                  <CategoryTileSkeleton width={112} featured />
+                )} />
+              </View>
+            </SkeletonRegion>
+            <View style={styles.block}>
+              <View style={styles.blockHeader}>
+                <SkeletonLine width={144} height={14} />
+              </View>
+              <SkeletonRegion label="Loading categories">
+                <View style={[styles.grid, { gap, rowGap: gap + 8 }]}>
+                  <SkeletonRows count={cols * 2} renderRow={() => <CategoryTileSkeleton width={tileWidth} />} />
+                </View>
+              </SkeletonRegion>
+            </View>
+          </View>
         ) : result?.error || !sections.length ? (
           <View style={styles.loading}>
             <Text accessibilityRole="alert" style={styles.message}>Could not load categories. Check your connection.</Text>

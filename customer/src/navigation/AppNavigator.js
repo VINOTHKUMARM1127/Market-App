@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { ProfileSkeleton } from '../screens/profile/ProfileScreen';
 import { Text, TouchableOpacity, View, Platform, StyleSheet } from 'react-native';
 import { NavigationContainer, DefaultTheme, getPathFromState, useNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -231,10 +232,13 @@ export default function AppNavigator() {
   }, []);
 
   if (loading || !minDone) {
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && /^\/profile\/?$/.test(window.location.pathname)) {
+      return <ProfileSkeleton />;
+    }
     return <SplashScreen />;
   }
 
-  if (session && profileError) {
+  if (session && profileError && !profile) {
     return (
       <View style={profileStatus.container}>
         <Text accessibilityRole="header" style={profileStatus.title}>Could not load your account</Text>

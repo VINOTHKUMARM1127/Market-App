@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, BackHandler, ScrollView, ActivityIndicator } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, BackHandler, ScrollView } from 'react-native';
 import { useSelector } from 'react-redux';
 import { CommonActions } from '@react-navigation/native';
 import { selectActiveColor } from '../../store/slices/themeSlice';
 import LottieView from 'lottie-react-native';
+import OrderSummarySkeleton from '../../components/OrderSummarySkeleton';
+import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
 import supabase from '../../lib/supabase';
 import { MapPin, CreditCard, Banknote, Check } from 'lucide-react-native';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
@@ -102,7 +104,27 @@ export default function OrderConfirmationScreen({ route, navigation }) {
         )}
 
         {loading ? (
-          <ActivityIndicator color={activeColor} style={{ marginTop: SPACING.xxl }} />
+          <>
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>Order Summary</Text>
+              <View style={styles.card}>
+                <SkeletonRegion label="Loading order summary">
+                  <OrderSummarySkeleton layout={styles} totalLabel="Total Paid" />
+                </SkeletonRegion>
+              </View>
+            </View>
+            <SkeletonRegion label="Loading delivery and payment details" style={styles.section}>
+              <SkeletonRows count={2} renderRow={() => (
+                <View style={styles.infoRow}>
+                  <SkeletonBlock style={styles.infoIconBox} />
+                  <View style={{ flex: 1 }}>
+                    <SkeletonLine width="40%" height={8} lineHeight={16} />
+                    <SkeletonLine width="69%" />
+                  </View>
+                </View>
+              )} />
+            </SkeletonRegion>
+          </>
         ) : order ? (
           <>
             {/* Items */}

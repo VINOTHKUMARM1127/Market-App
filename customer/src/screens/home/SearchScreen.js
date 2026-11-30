@@ -6,7 +6,6 @@ import {
   FlatList,
   TouchableOpacity,
   StyleSheet,
-  ActivityIndicator,
   Modal,
   ScrollView,
 } from 'react-native';
@@ -17,7 +16,7 @@ import { selectActiveStore } from '../../store/slices/storeContextSlice';
 import { selectWishlistIdSet, toggleWishlist } from '../../store/slices/wishlistSlice';
 import ProductCard from '../../components/ProductCard';
 import ProductGridSkeleton from '../../components/ProductGridSkeleton';
-import StoreCard from '../../components/StoreCard';
+import StoreCard, { StoreListSkeleton } from '../../components/StoreCard';
 import ActiveStoreBanner from '../../components/ActiveStoreBanner';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import { ChevronDown, SlidersHorizontal, X, Layers } from 'lucide-react-native';
@@ -76,8 +75,7 @@ export default function SearchScreen({ route, navigation }) {
   const [showSortModal, setShowSortModal] = useState(false);
 
   // Trending
-  const [trending, setTrending] = useState([]);
-  const [loadingTrending, setLoadingTrending] = useState(true);
+  const [trendingResult, setTrendingResult] = useState(null);
 
   // Debounce & Cancellation
   const debounceTimer = useRef(null);
@@ -104,6 +102,9 @@ export default function SearchScreen({ route, navigation }) {
     return null; // All sections
   }, [selectedSectionId, selectedGroupId, groupSections]);
 
+  const trendingKey = `${targetSectionIds?.join(',') || ''}:${activeStore?.id || ''}:${activeStore?.isAdminStore}`;
+  const currentTrending = trendingResult?.key === trendingKey ? trendingResult : null;
+  const trending = currentTrending?.items || [];
   const showTrending = query.trim().length < 2 && mode === 'products';
 
   // Fetch trending products based on scope
@@ -111,7 +112,6 @@ export default function SearchScreen({ route, navigation }) {
     if (!showTrending) return;
     let active = true;
     async function fetchTrending() {
-      setLoadingTrending(true);
       try {
         let q = supabase.from('popular_products').select('product_id').limit(10);
         if (selectedSectionId) {
@@ -127,7 +127,7 @@ export default function SearchScreen({ route, navigation }) {
             storeContext: activeStore,
             productIds: popIds,
           }), 6000).then((p) => sortByIdOrder(p, popIds));
-          if (active) setTrending(popProds);
+          if (active) setTrendingResult({ key: trendingKey, items: popProds });
         } else {
           // Fallback to top products via list_products RPC
           const { data: topData, error } = await withTimeout(supabase.rpc('list_products', {
@@ -141,18 +141,18 @@ export default function SearchScreen({ route, navigation }) {
             p_limit: 10,
           }), 6000);
           if (error) throw error;
-          if (active) setTrending(topData?.items || []);
+          if (active) setTrendingResult({ key: trendingKey, items: topData?.items || [] });
         }
       } catch (err) {
         console.warn('Error fetching trending products:', err);
-      } finally {
-        if (active) setLoadingTrending(false);
+        if (active) setTrendingResult((current) => current?.key === trendingKey
+          ? current : { key: trendingKey, items: [], error: true });
       }
     }
 
     fetchTrending();
     return () => { active = false; };
-  }, [selectedSectionId, targetSectionIds, activeStore, showTrending]);
+  }, [selectedSectionId, targetSectionIds, activeStore, showTrending, trendingKey]);
 
   // Execute search
   const performSearch = async (
@@ -575,8 +575,10 @@ export default function SearchScreen({ route, navigation }) {
               ? `Trending in ${activeGroup?.name || 'Group'}`
               : 'Trending Now'}
           </Text>
-          {loadingTrending ? (
+          {!currentTrending ? (
             <ProductGridSkeleton />
+          ) : currentTrending.error ? (
+            <Text accessibilityRole="alert" style={styles.errorText}>Trending products are unavailable. Try searching instead.</Text>
           ) : trending.length === 0 ? (
             <Text style={styles.empty}>No trending items found</Text>
           ) : (
@@ -607,19 +609,12 @@ export default function SearchScreen({ route, navigation }) {
         </View>
       )}
 
-      {loading && query.trim().length >= 2 && (mode === 'products' ? (
-        <ScrollView showsVerticalScrollIndicator={false}><ProductGridSkeleton /></ScrollView>
-      ) : (
-        <ActivityIndicator color={activeColor} style={{ marginTop: SPACING.xl }} />
-      ))}
-
       {searchError ? (
         <View style={styles.errorContainer}>
           <Text style={styles.errorText}>{searchError}</Text>
         </View>
       ) : (
         query.trim().length >= 2 &&
-        !loading &&
         mode === 'products' && (
           <>
             <View style={styles.filterContainer}>
@@ -632,7 +627,9 @@ export default function SearchScreen({ route, navigation }) {
                 <SlidersHorizontal size={14} color={COLORS.textPrimary} />
               </View>
             </View>
-            <FlatList
+            {loading ? (
+              <ScrollView showsVerticalScrollIndicator={false}><ProductGridSkeleton /></ScrollView>
+            ) : <FlatList
               data={products}
               key={`grid-search-${numColumns}`}
               numColumns={numColumns}
@@ -647,7 +644,7 @@ export default function SearchScreen({ route, navigation }) {
               onEndReachedThreshold={0.5}
               ListFooterComponent={
                 loadingMore ? (
-                  <ActivityIndicator size="small" color={activeColor} style={{ margin: SPACING.md }} />
+                  <ProductGridSkeleton count={numColumns} horizontalPadding={0} topPadding={0} label="Loading more search results" />
                 ) : null
               }
               ListEmptyComponent={<Text style={styles.empty}>No products found</Text>}
@@ -662,12 +659,14 @@ export default function SearchScreen({ route, navigation }) {
                   />
                 </View>
               )}
-            />
+            />}
           </>
         )
       )}
 
-      {!searchError && query.trim().length >= 2 && !loading && mode === 'stores' && (
+      {!searchError && query.trim().length >= 2 && mode === 'stores' && (loading ? (
+        <ScrollView showsVerticalScrollIndicator={false}><StoreListSkeleton /></ScrollView>
+      ) : (
         <FlatList
           data={stores}
           contentContainerStyle={{ padding: SPACING.lg }}
@@ -680,7 +679,7 @@ export default function SearchScreen({ route, navigation }) {
           onEndReachedThreshold={0.5}
           ListFooterComponent={
             loadingMore ? (
-              <ActivityIndicator size="small" color={activeColor} style={{ margin: SPACING.md }} />
+              <StoreListSkeleton count={1} padding={0} />
             ) : null
           }
           ListEmptyComponent={<Text style={styles.empty}>No stores found</Text>}
@@ -697,7 +696,7 @@ export default function SearchScreen({ route, navigation }) {
             />
           )}
         />
-      )}
+      ))}
 
       {/* Sort Modal */}
       </View>

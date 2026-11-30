@@ -7,6 +7,7 @@ import { selectActiveColor } from '../../store/slices/themeSlice';
 import { selectStore, resetToAdminStore } from '../../store/slices/storeContextSlice';
 import { fetchCatalogProducts } from '../../lib/productHelpers';
 import ProductCard from '../../components/ProductCard';
+import { SkeletonBlock, SkeletonLine, SkeletonRegion } from '../../components/Skeleton';
 import ProductGridSkeleton from '../../components/ProductGridSkeleton';
 import { withTimeout } from '../../lib/fetchWithTimeout';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
@@ -39,6 +40,7 @@ export default function StoreDetailScreen({ route, navigation }) {
     async function fetchStore() {
       const { data, error } = await supabase.from('stores').select('*').eq('id', storeId).single();
       if (error) throw error;
+      if (active) setStore(data);
       const resolvedName = name || data?.name || 'Store';
       const resolvedSectionId = sectionId || data?.section_id;
       const storeContext = { id: storeId, name: resolvedName, sectionId: resolvedSectionId };
@@ -46,16 +48,19 @@ export default function StoreDetailScreen({ route, navigation }) {
         storeContext: { ...storeContext, isAdminStore: false },
         sectionId: resolvedSectionId,
       });
-      return { store: data, storeContext, items };
+      return { storeContext, items };
     }
 
     withTimeout(fetchStore()).then((result) => {
       if (!active) return;
-      setStore(result.store);
       setProducts(result.items);
       dispatch(selectStore(result.storeContext));
     }).catch(() => {
-      if (active) setLoadError('Unable to load this store.');
+      if (active) {
+        active = false;
+        setLoadError('Unable to load this store.');
+        setLoading(false);
+      }
     }).finally(() => {
       if (active) setLoading(false);
     });
@@ -70,6 +75,16 @@ export default function StoreDetailScreen({ route, navigation }) {
   return (
     <View style={styles.container}>
       {/* Store header */}
+      {!store && loading && (
+        <SkeletonRegion label="Loading store information" style={[styles.storeHeader, { borderBottomColor: COLORS.borderLight }]}>
+          <View style={{ gap: SPACING.sm }}>
+            <SkeletonLine width={name ? Math.min(name.length * 10, 210) : '57%'} height={16} lineHeight={28} />
+            <SkeletonLine width="68%" height={9} lineHeight={16} />
+            <SkeletonBlock width={106} height={24} radius={RADIUS.full} style={{ alignSelf: 'center' }} />
+            <SkeletonBlock width={105} height={36} radius={RADIUS.md} style={{ marginTop: SPACING.xs }} />
+          </View>
+        </SkeletonRegion>
+      )}
       {store && (
         <View style={[styles.storeHeader, { borderBottomColor: activeColor + '30' }]}>
           <Text style={styles.storeName}>{store.name}</Text>

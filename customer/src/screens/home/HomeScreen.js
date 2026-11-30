@@ -47,12 +47,13 @@ import { selectActiveStore, fetchAdminStoreInfo } from '../../store/slices/store
 import ActiveStoreBanner from '../../components/ActiveStoreBanner';
 import ProductsServicesToggle, { useCatalogMode } from '../../components/ProductsServicesToggle';
 import LocationSelector from '../../components/LocationSelector';
-import HomeBanner from '../../components/HomeBanner';
+import HomeBanner, { HomeBannerSkeleton } from '../../components/HomeBanner';
 import DesktopFooter from '../../components/DesktopFooter';
 import ProductCard from '../../components/ProductCard';
-import ServiceTile from '../../components/ServiceTile';
+import ServiceTile, { ServiceTileSkeleton } from '../../components/ServiceTile';
 import ImageWithFallback from '../../components/ImageWithFallback';
-import { ProductRailSkeleton, CategoryRailSkeleton, BannerSkeleton } from '../../components/ProductGridSkeleton';
+import { ProductCardSkeleton, ProductRailSkeleton } from '../../components/ProductGridSkeleton';
+import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
 import { COLORS, SPACING, FONTS } from '../../constants/theme';
 import { getCategoryIcon } from '../../lib/categoryIcons';
 import { fetchCatalogProducts, sortByIdOrder } from '../../lib/productHelpers';
@@ -192,13 +193,20 @@ export default function HomeScreen({ navigation }) {
 
   // Multi-category homepage state
   const [loading, setLoading] = useState(true);
+  const catalogLoading = useSelector((state) => state.theme.loading);
+  const [hasMainContent, setHasMainContent] = useState(false);
+  const [loadingCategoryProducts, setLoadingCategoryProducts] = useState(true);
+  const [loadingBrands, setLoadingBrands] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [banners, setBanners] = useState([]);
   const [activeBannerIndex, setActiveBannerIndex] = useState(0);
   const [bestDeals, setBestDeals] = useState([]);
   const [popularProducts, setPopularProducts] = useState([]);
-  const [recommendations, setRecommendations] = useState([]);
+  const recommendationKey = userId ? `${userId}:${activeStore.id || ''}:${activeStore.isAdminStore}` : null;
+  const [recommendationResult, setRecommendationResult] = useState(null);
+  const currentRecommendations = recommendationResult?.key === recommendationKey ? recommendationResult : null;
+  const recommendations = currentRecommendations?.items || [];
   const [newArrivals, setNewArrivals] = useState([]);
   const [categoryProductsMap, setCategoryProductsMap] = useState({}); // sectionId -> products[]
   const [categorySubcatsMap, setCategorySubcatsMap] = useState({}); // sectionId -> L2 categories[]
@@ -208,13 +216,12 @@ export default function HomeScreen({ navigation }) {
 
   useFocusEffect(useCallback(() => {
     let active = true;
-    setRecommendations([]);
     if (!userId || servicesMode) return;
     async function loadRecommendations() {
       const { data: orders, error } = await supabase.from('orders')
         .select('section_id').eq('customer_id', userId).eq('status', 'delivered')
         .order('created_at', { ascending: false }).limit(15);
-      if (error || !active) return;
+      if (error || !active) return [];
       const sectionIds = [...new Set((orders || []).map(order => order.section_id).filter(Boolean))].slice(0, 3);
       const items = await Promise.all(sectionIds.map(async (sectionId) => {
         const { data, error: recommendationError } = await supabase.rpc('get_recommendations', {
@@ -225,11 +232,16 @@ export default function HomeScreen({ navigation }) {
         const products = await fetchCatalogProducts({ storeContext: activeStore, sectionId, productIds });
         return sortByIdOrder(products.filter(product => product.section_id === sectionId), productIds);
       }));
-      if (active) setRecommendations(items.flat());
+      return items.flat();
     }
-    loadRecommendations().catch(() => {});
+    withTimeout(loadRecommendations()).then((items) => {
+      if (active) setRecommendationResult({ key: recommendationKey, items });
+    }).catch(() => {
+      if (active) setRecommendationResult((current) => current?.key === recommendationKey
+        ? current : { key: recommendationKey, items: [] });
+    });
     return () => { active = false; };
-  }, [userId, servicesMode, activeStore]));
+  }, [userId, servicesMode, activeStore, recommendationKey]));
 
   // In-memory cache to guarantee instant subsequent loads
   const homeCacheRef = useRef(null);
@@ -271,6 +283,9 @@ export default function HomeScreen({ navigation }) {
       setCategorySubcatsMap(cached.categorySubcatsMap);
       setPopularSubcategories(cached.popularSubcategories);
       setFeaturedBrands(cached.featuredBrands);
+      setHasMainContent(true);
+      setLoadingCategoryProducts(false);
+      setLoadingBrands(false);
       setLoading(false);
       return;
     }
@@ -278,6 +293,8 @@ export default function HomeScreen({ navigation }) {
     let mainContentLoaded = false;
     try {
       setLoading(true);
+      setLoadingCategoryProducts(true);
+      setLoadingBrands(true);
 
       // Parallel batch 1: general discovery sections
       const [bannersRes, dealsRes, popRes, newRes, subcatsRes] = await withTimeout(
@@ -347,6 +364,7 @@ export default function HomeScreen({ navigation }) {
       setCategorySubcatsMap(subcatsBySec);
       setPopularSubcategories(popSubList);
       mainContentLoaded = true;
+      setHasMainContent(true);
       setLoading(false);
       setRefreshing(false);
 
@@ -370,6 +388,7 @@ export default function HomeScreen({ navigation }) {
       }
       if (requestId !== homeRequestRef.current) return;
       setCategoryProductsMap(secProdMap);
+      setLoadingCategoryProducts(false);
 
       // Parallel batch 3: Featured Brands from real database records
       const { data: brandProducts } = await withTimeout(supabase
@@ -413,6 +432,8 @@ export default function HomeScreen({ navigation }) {
     } finally {
       if (requestId === homeRequestRef.current) {
         setLoading(false);
+        setLoadingCategoryProducts(false);
+        setLoadingBrands(false);
         setRefreshing(false);
       }
     }
@@ -494,7 +515,23 @@ export default function HomeScreen({ navigation }) {
     ];
 
     const displayBanners = banners && banners.length > 0 ? banners : defaultHeroBanners;
+    const showSkeleton = loading && !hasMainContent;
     const heroW = isDesktop && displayBanners.length > 1 ? Math.floor((innerWidth - 20) / 2) : innerWidth;
+
+    if (showSkeleton) {
+      return (
+        <SkeletonRegion label="Loading promotions" style={styles.carouselContainer}>
+          <View style={{ flexDirection: 'row', overflow: 'hidden', paddingHorizontal: pagePadding, gap: isDesktop ? 20 : SPACING.md }}>
+            <HomeBannerSkeleton width={heroW} />
+            <HomeBannerSkeleton width={heroW} />
+          </View>
+          <View style={styles.dotsRow}>
+            <SkeletonBlock width={18} height={6} radius={3} />
+            <SkeletonBlock width={6} height={6} radius={3} />
+          </View>
+        </SkeletonRegion>
+      );
+    }
 
     return (
       <View style={styles.carouselContainer}>
@@ -553,7 +590,7 @@ export default function HomeScreen({ navigation }) {
   // Section 4: Shop by Category — ALL 7 L1 Categories
   const renderShopByCategoryL1 = () => {
     // 7 cards per row on large desktop, 4 on tablet, 2 on mobile
-    const l1Cols = isDesktop ? Math.min(activeProductSections.length, 7) : isTablet ? 4 : 2;
+    const l1Cols = isDesktop ? Math.min(activeProductSections.length || 7, 7) : isTablet ? 4 : 2;
     const l1CardWidth = Math.floor((innerWidth - cardGap * (l1Cols - 1)) / l1Cols);
 
     return (
@@ -574,6 +611,21 @@ export default function HomeScreen({ navigation }) {
           </TouchableOpacity>
         </View>
 
+        {activeProductSections.length === 0 && catalogLoading && (
+          <SkeletonRegion label="Loading departments">
+            <View style={[styles.l1CategoryGrid, { gap: cardGap }]}>
+              <SkeletonRows count={l1Cols} renderRow={() => (
+                <View style={[styles.l1Card, { width: l1CardWidth }]}>
+                  <SkeletonBlock style={styles.l1ImageContainer} />
+                  <View style={styles.l1CardInfo}>
+                    <SkeletonLine width="65%" height={9} lineHeight={16} style={{ width: '100%', alignItems: 'center' }} />
+                    <SkeletonBlock width={38} height={8} style={{ marginTop: 5, marginBottom: 7 }} />
+                  </View>
+                </View>
+              )} />
+            </View>
+          </SkeletonRegion>
+        )}
         <View style={[styles.l1CategoryGrid, { gap: cardGap }]}>
           {activeProductSections.map((sec) => {
             const meta = L1_CATEGORY_METADATA[sec.name] || {
@@ -626,7 +678,22 @@ export default function HomeScreen({ navigation }) {
   };
 
   // Section 5: Best Deals For You (Cross-category discounted products)
+  const renderRailPlaceholder = (title, subtitle, badge = false) => (
+    <View style={styles.sectionBlock}>
+      <View style={[styles.sectionHeaderRow, { paddingHorizontal: pagePadding }]}>
+        <View>
+          {badge && <SkeletonLine width={95} lineHeight={20} height={8} style={{ marginBottom: 3 }} />}
+          <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop]}>{title}</Text>
+          {subtitle && <Text style={styles.sectionSub}>{subtitle}</Text>}
+        </View>
+        <SkeletonBlock width={55} height={13} />
+      </View>
+      <ProductRailSkeleton cardWidth={productCardWidth} label={`Loading ${title.toLowerCase()}`} badge={badge} />
+    </View>
+  );
+
   const renderBestDealsRail = () => {
+    if (loading && !hasMainContent) return renderRailPlaceholder('Best Deals for You', 'Discounted picks across every category', true);
     if (bestDeals.length === 0) return null;
 
     return (
@@ -675,7 +742,23 @@ export default function HomeScreen({ navigation }) {
     );
   };
 
-  const renderRecommendations = () => recommendations.length > 0 && (
+  const renderRecommendations = () => recommendationKey && !currentRecommendations ? (
+    <View style={styles.sectionBlock}>
+      <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop, { paddingHorizontal: pagePadding, marginBottom: SPACING.md }]}>
+        Recommended for you
+      </Text>
+      <SkeletonRegion label="Loading recommendations">
+        <View style={{ flexDirection: 'row', overflow: 'hidden', paddingHorizontal: pagePadding, gap: cardGap }}>
+          <SkeletonRows count={Math.ceil(innerWidth / (productCardWidth + cardGap)) + 1} renderRow={() => (
+            <View style={{ width: productCardWidth }}>
+              <SkeletonLine width="55%" style={styles.sectionSub} />
+              <ProductCardSkeleton roomy={wide} />
+            </View>
+          )} />
+        </View>
+      </SkeletonRegion>
+    </View>
+  ) : recommendations.length > 0 && (
     <View style={styles.sectionBlock}>
       <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop, { paddingHorizontal: pagePadding, marginBottom: SPACING.md }]}>
         Recommended for you
@@ -695,6 +778,7 @@ export default function HomeScreen({ navigation }) {
 
   // Section 6: Popular Products Across All Categories
   const renderPopularProducts = () => {
+    if (loading && !hasMainContent) return renderRailPlaceholder('Popular Products', 'Trending across all categories', true);
     if (popularProducts.length === 0) return null;
 
     return (
@@ -748,7 +832,7 @@ export default function HomeScreen({ navigation }) {
     return activeProductSections.map((sec) => {
       const prods = categoryProductsMap[sec.id] || [];
       const subcats = categorySubcatsMap[sec.id] || [];
-      if (prods.length === 0) return null;
+      if (prods.length === 0 && !loadingCategoryProducts) return null;
 
       const meta = L1_CATEGORY_METADATA[sec.name] || {
         themeColor: sec.theme_color || '#07843D',
@@ -806,7 +890,9 @@ export default function HomeScreen({ navigation }) {
           )}
 
           {/* Product Rail for this L1 Category */}
-          <ScrollView
+          {prods.length === 0 ? (
+            <ProductRailSkeleton cardWidth={productCardWidth} label={`Loading ${sec.name}`} />
+          ) : <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={{ paddingHorizontal: pagePadding, gap: cardGap }}
@@ -822,7 +908,7 @@ export default function HomeScreen({ navigation }) {
                 />
               </View>
             ))}
-          </ScrollView>
+          </ScrollView>}
         </View>
       );
     });
@@ -830,9 +916,8 @@ export default function HomeScreen({ navigation }) {
 
   // Section 8: Popular L2 Subcategories
   const renderPopularSubcategories = () => {
-    if (popularSubcategories.length === 0) return null;
-
     const subCardWidth = isDesktop ? 120 : isTablet ? 110 : 96;
+    if (popularSubcategories.length === 0 && !(loading && !hasMainContent)) return null;
 
     return (
       <View style={styles.sectionBlock}>
@@ -860,6 +945,18 @@ export default function HomeScreen({ navigation }) {
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={{ paddingHorizontal: pagePadding, gap: 14 }}
         >
+          {popularSubcategories.length === 0 && (
+            <SkeletonRegion label="Loading popular subcategories">
+              <View style={{ flexDirection: 'row', gap: cardGap }}>
+                <SkeletonRows count={Math.ceil(innerWidth / (subCardWidth + cardGap)) + 1} renderRow={() => (
+                  <View style={[styles.popSubCard, { width: subCardWidth }]}>
+                    <SkeletonBlock style={styles.popSubImageWrapper} />
+                    <SkeletonLine width="74%" height={9} style={{ width: '100%', alignItems: 'center' }} />
+                  </View>
+                )} />
+              </View>
+            </SkeletonRegion>
+          )}
           {popularSubcategories.map((sub) => {
             const Icon = getCategoryIcon(sub.name);
             return (
@@ -897,6 +994,7 @@ export default function HomeScreen({ navigation }) {
 
   // Section 9: New Arrivals
   const renderNewArrivals = () => {
+    if (loading && !hasMainContent) return renderRailPlaceholder('New Arrivals', 'Freshly added to the catalog', true);
     if (newArrivals.length === 0) return null;
 
     return (
@@ -947,7 +1045,7 @@ export default function HomeScreen({ navigation }) {
 
   // Section 10: Featured Brands (real DB brands)
   const renderFeaturedBrands = () => {
-    if (featuredBrands.length === 0) return null;
+    if (featuredBrands.length === 0 && !loadingBrands) return null;
 
     return (
       <View style={styles.sectionBlock}>
@@ -967,6 +1065,19 @@ export default function HomeScreen({ navigation }) {
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={{ paddingHorizontal: pagePadding, gap: 12 }}
         >
+          {!featuredBrands.length && loadingBrands && (
+            <SkeletonRegion label="Loading featured brands">
+              <View style={{ flexDirection: 'row', gap: 12 }}>
+                <SkeletonRows count={wide ? 6 : 4} renderRow={() => (
+                  <View style={styles.brandCard}>
+                    <SkeletonBlock style={styles.brandIconCircle} />
+                    <SkeletonLine width={58} height={9} style={{ marginTop: 6 }} />
+                    <SkeletonLine width={44} height={8} lineHeight={16} />
+                  </View>
+                )} />
+              </View>
+            </SkeletonRegion>
+          )}
           {featuredBrands.map((b) => (
             <TouchableOpacity
               key={b.name}
@@ -1022,6 +1133,17 @@ export default function HomeScreen({ navigation }) {
           </Text>
 
           <View style={[styles.servicesGrid, { gap: cardGap, marginTop: 16 }]}>
+            {!serviceCategories.length && catalogLoading && (
+              <SkeletonRegion label="Loading service categories" style={{ width: '100%' }}>
+                <View style={[styles.servicesGrid, { gap: cardGap }]}>
+                  <SkeletonRows count={2} renderRow={() => (
+                    <View style={{ width: wide ? Math.floor((innerWidth - cardGap) / 2) : '100%' }}>
+                      <ServiceTileSkeleton />
+                    </View>
+                  )} />
+                </View>
+              </SkeletonRegion>
+            )}
             {serviceCategories.map((svc) => (
               <View
                 key={svc.id}
@@ -1163,86 +1285,74 @@ export default function HomeScreen({ navigation }) {
 
         {!showDesktopHeader && <ActiveStoreBanner />}
 
-        {loading && !refreshing && !servicesMode ? (
-          <View style={{ paddingTop: SPACING.lg }}>
-            <BannerSkeleton />
-            <View style={{ height: 20 }} />
-            <CategoryRailSkeleton count={6} />
-            <View style={{ height: 20 }} />
-            <ProductRailSkeleton count={isDesktop ? 6 : 4} cardWidth={productCardWidth} />
-          </View>
+        {!servicesMode && loadError && (
+          <TouchableOpacity accessibilityRole="button" onPress={() => fetchHomepageData(true)}
+            style={{ paddingHorizontal: pagePadding, paddingVertical: SPACING.lg }}>
+            <Text style={styles.viewAllText}>Unable to load the catalog. Retry</Text>
+          </TouchableOpacity>
+        )}
+        {servicesMode ? (
+          renderServicesMode()
         ) : (
           <>
-            {!servicesMode && loadError && (
-              <TouchableOpacity accessibilityRole="button" onPress={() => fetchHomepageData(true)}
-                style={{ paddingHorizontal: pagePadding, paddingVertical: SPACING.lg }}>
-                <Text style={styles.viewAllText}>Unable to load the catalog. Retry</Text>
-              </TouchableOpacity>
-            )}
-            {servicesMode ? (
-              renderServicesMode()
-            ) : (
-              <>
-                {/* SECTION 3: Hero Banner */}
-                {renderHeroBanner()}
+            {/* SECTION 3: Hero Banner */}
+            {renderHeroBanner()}
 
-                {renderTrustRow()}
+            {renderTrustRow()}
 
-                {/* SECTION 4: Shop by Category — ALL 7 L1 Categories */}
-                {renderShopByCategoryL1()}
+            {/* SECTION 4: Shop by Category — ALL 7 L1 Categories */}
+            {renderShopByCategoryL1()}
 
-                {/* SECTION 5: Best Deals for You */}
-                {renderBestDealsRail()}
+            {/* SECTION 5: Best Deals for You */}
+            {renderBestDealsRail()}
 
-                {/* SECTION 6: Popular Products Across All Categories */}
-                {renderPopularProducts()}
-                {renderRecommendations()}
+            {/* SECTION 6: Popular Products Across All Categories */}
+            {renderPopularProducts()}
+            {renderRecommendations()}
 
-                {/* SECTION 7: Shop by Main Category — Separate Sections for EVERY L1 Category */}
-                {renderL1CategorySections()}
+            {/* SECTION 7: Shop by Main Category — Separate Sections for EVERY L1 Category */}
+            {renderL1CategorySections()}
 
-                {/* SECTION 8: Popular Subcategories */}
-                {renderPopularSubcategories()}
+            {/* SECTION 8: Popular Subcategories */}
+            {renderPopularSubcategories()}
 
-                {/* SECTION 9: New Arrivals */}
-                {renderNewArrivals()}
+            {/* SECTION 9: New Arrivals */}
+            {renderNewArrivals()}
 
-                {/* SECTION 10: Featured Brands */}
-                {renderFeaturedBrands()}
+            {/* SECTION 10: Featured Brands */}
+            {renderFeaturedBrands()}
 
-                {/* Services CTA Banner (Products mode) */}
-                <View style={{ paddingHorizontal: pagePadding, marginTop: 16, marginBottom: 20 }}>
-                  <LinearGradient
-                    colors={['#FFE8D6', '#FFF6EE']}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 1 }}
-                    style={styles.svcCta}
-                  >
-                    <View style={styles.svcCtaIcon}>
-                      <Wrench size={32} color={COLORS.service} strokeWidth={2} />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.svcCtaTitle}>Need Home Repairs or Servicing?</Text>
-                      <Text style={styles.svcCtaSub}>
-                        Book trusted local professionals for plumbing, electricians, cleaning & appliances.
-                      </Text>
-                    </View>
-                    <TouchableOpacity
-                      style={styles.svcCtaBtn}
-                      onPress={() => setMode('services')}
-                      activeOpacity={0.85}
-                    >
-                      <Text style={styles.svcCtaBtnText}>Browse Services</Text>
-                      <ArrowRight size={16} color="#FFFFFF" />
-                    </TouchableOpacity>
-                  </LinearGradient>
+            {/* Services CTA Banner (Products mode) */}
+            <View style={{ paddingHorizontal: pagePadding, marginTop: 16, marginBottom: 20 }}>
+              <LinearGradient
+                colors={['#FFE8D6', '#FFF6EE']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.svcCta}
+              >
+                <View style={styles.svcCtaIcon}>
+                  <Wrench size={32} color={COLORS.service} strokeWidth={2} />
                 </View>
-              </>
-            )}
-
-            {showFooter && <DesktopFooter />}
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.svcCtaTitle}>Need Home Repairs or Servicing?</Text>
+                  <Text style={styles.svcCtaSub}>
+                    Book trusted local professionals for plumbing, electricians, cleaning & appliances.
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.svcCtaBtn}
+                  onPress={() => setMode('services')}
+                  activeOpacity={0.85}
+                >
+                  <Text style={styles.svcCtaBtnText}>Browse Services</Text>
+                  <ArrowRight size={16} color="#FFFFFF" />
+                </TouchableOpacity>
+              </LinearGradient>
+            </View>
           </>
         )}
+
+        {showFooter && <DesktopFooter />}
       </ScrollView>
 
       {!showDesktopHeader && compactHeader && (

@@ -1,3 +1,5 @@
+import { SkeletonRegion } from '../../components/Skeleton';
+import OrderSummarySkeleton from '../../components/OrderSummarySkeleton';
 import React, { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, ScrollView } from 'react-native';
 import { showAlert } from '../../lib/alert';
@@ -222,7 +224,9 @@ export default function PaymentScreen({ route, navigation }) {
 
           <View style={styles.summaryCard}>
             {loadingSummary ? (
-              <ActivityIndicator color={activeColor} style={{ paddingVertical: SPACING.lg }} />
+              <SkeletonRegion label="Loading payment summary">
+                <OrderSummarySkeleton layout={styles} totalLabel="Amount to Pay" />
+              </SkeletonRegion>
             ) : summaryError ? (
               <View style={{ gap: SPACING.md, paddingVertical: SPACING.md }}>
                 <Text accessibilityRole="alert" style={styles.trustDesc}>{summaryError}</Text>

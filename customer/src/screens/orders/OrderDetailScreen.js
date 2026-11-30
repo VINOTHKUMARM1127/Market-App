@@ -1,9 +1,10 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
-import { View, Text, ScrollView, StyleSheet, ActivityIndicator, TouchableOpacity, RefreshControl } from 'react-native';
+import { View, Text, ScrollView, StyleSheet, TouchableOpacity, RefreshControl } from 'react-native';
 import { useSelector } from 'react-redux';
 import supabase from '../../lib/supabase';
 import { selectActiveColor } from '../../store/slices/themeSlice';
-import StatusTimeline from '../../components/StatusTimeline';
+import StatusTimeline, { StatusTimelineSkeleton } from '../../components/StatusTimeline';
+import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
 import { Truck } from 'lucide-react-native';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
@@ -72,7 +73,39 @@ export default function OrderDetailScreen({ route, navigation }) {
       <Text accessibilityRole="alert" style={styles.error}>Could not load order details. Tap to retry.</Text>
     </TouchableOpacity>
   );
-  if (loading) return <View style={styles.center}><ActivityIndicator size="large" color={activeColor} /></View>;
+  if (loading && !order) return (
+    <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
+      <SkeletonRegion label="Loading order details">
+        <View style={styles.header}>
+          <SkeletonLine width={128} height={18} lineHeight={32} />
+          <SkeletonLine width={162} lineHeight={16} style={{ marginTop: 4 }} />
+        </View>
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Order Status</Text>
+          <StatusTimelineSkeleton />
+        </View>
+        <SkeletonBlock height={48} radius={RADIUS.md} style={{ marginBottom: SPACING.xxl }} />
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Items</Text>
+          <SkeletonRows count={2} renderRow={() => (
+            <View style={styles.item}>
+              <View style={styles.itemInfo}><SkeletonLine width="60%" /><SkeletonLine width={24} lineHeight={16} /></View>
+              <SkeletonLine width={49} />
+            </View>
+          )} />
+        </View>
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Summary</Text>
+          <SkeletonRows count={4} renderRow={(index) => (
+            <View style={[styles.row, index === 3 && styles.totalRow]}>
+              <SkeletonLine width={index === 2 ? 80 : 55} />
+              <SkeletonLine width={index === 3 ? 63 : 45} height={index === 3 ? 14 : 10} />
+            </View>
+          )} />
+        </View>
+      </SkeletonRegion>
+    </ScrollView>
+  );
   if (!order) return <View style={styles.center}>{retry || <Text style={styles.error}>Order not found</Text>}</View>;
 
   const grandTotal = Number(order.total || 0) + Number(order.delivery_charge || 0) + Number(order.platform_fee || 0);

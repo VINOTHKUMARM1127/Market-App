@@ -5,7 +5,6 @@ import {
   ScrollView,
   TouchableOpacity,
   StyleSheet,
-  ActivityIndicator,
   Platform,
   RefreshControl,
   Image,
@@ -17,7 +16,8 @@ import supabase from '../../lib/supabase';
 import { selectSections, selectGroups, setActiveSection } from '../../store/slices/themeSlice';
 import { selectWishlistIdSet, toggleWishlist } from '../../store/slices/wishlistSlice';
 import ProductCard from '../../components/ProductCard';
-import { ProductRailSkeleton, CategoryRailSkeleton } from '../../components/ProductGridSkeleton';
+import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
+import { ProductRailSkeleton } from '../../components/ProductGridSkeleton';
 import DesktopFooter from '../../components/DesktopFooter';
 import ImageWithFallback from '../../components/ImageWithFallback';
 import ActiveStoreBanner from '../../components/ActiveStoreBanner';
@@ -56,35 +56,31 @@ export default function CategoryScreen({ route, navigation }) {
   const sectionName = currentSection?.name || initialName || 'Category';
   const sectionColor = currentSection?.theme_color || '#07843D';
 
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
+  const [failure, setFailure] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [l2Categories, setL2Categories] = useState([]);
-  const [l3Map, setL3Map] = useState({}); // l2Id -> array of L3 categories
-  const [deals, setDeals] = useState([]);
-  const [l2ProductsMap, setL2ProductsMap] = useState({}); // l2Id -> array of products
+  const [categoryResult, setCategoryResult] = useState(null);
 
   // Cache to avoid refetching on every tab switch
   const categoryCacheRef = useRef(new Map());
   const sectionRequestRef = useRef(0);
+  const current = categoryResult?.sectionId === sectionId
+    ? categoryResult?.data : categoryCacheRef.current.get(sectionId);
+  const { l2Categories = [], l3Map = {}, deals = [], l2ProductsMap = {} } = current || {};
+  const loadError = failure?.sectionId === sectionId ? failure?.message : null;
+  const loading = !current && !loadError;
 
   const fetchCategoryData = useCallback(async (isRefresh = false) => {
     const requestId = ++sectionRequestRef.current;
-    setLoadError(null);
+    setFailure(null);
     if (!sectionId) {
-      setLoadError('Select a category to browse products.');
-      setLoading(false);
+      setFailure({ sectionId, message: 'Select a category to browse products.' });
       setRefreshing(false);
       return;
     }
 
     if (!isRefresh && categoryCacheRef.current.has(sectionId)) {
       const cached = categoryCacheRef.current.get(sectionId);
-      setL2Categories(cached.l2Categories);
-      setL3Map(cached.l3Map);
-      setDeals(cached.deals);
-      setL2ProductsMap(cached.l2ProductsMap);
-      setLoading(false);
+      setCategoryResult({ sectionId, data: cached });
       return;
     }
 
@@ -156,20 +152,15 @@ export default function CategoryScreen({ route, navigation }) {
       return { l2Categories: l2List, l3Map: mapL3, deals: dealsData || [], l2ProductsMap: prodMap };
     }
 
-    setLoading(true);
     try {
       const result = await withTimeout(loadCategory());
       if (requestId !== sectionRequestRef.current) return;
-      setL2Categories(result.l2Categories);
-      setL3Map(result.l3Map);
-      setDeals(result.deals);
-      setL2ProductsMap(result.l2ProductsMap);
       categoryCacheRef.current.set(sectionId, result);
+      setCategoryResult({ sectionId, data: result });
     } catch (err) {
-      if (requestId === sectionRequestRef.current) setLoadError('Unable to load this category.');
+      if (requestId === sectionRequestRef.current) setFailure({ sectionId, message: 'Unable to load this category.' });
     } finally {
       if (requestId === sectionRequestRef.current) {
-        setLoading(false);
         setRefreshing(false);
       }
     }
@@ -241,13 +232,7 @@ export default function CategoryScreen({ route, navigation }) {
 
       <ActiveStoreBanner />
 
-      {loading && !refreshing ? (
-        <ScrollView contentContainerStyle={{ paddingTop: SPACING.lg }}>
-          <CategoryRailSkeleton count={6} />
-          <View style={{ height: 20 }} />
-          <ProductRailSkeleton count={isDesktop ? 6 : 4} cardWidth={productCardWidth} />
-        </ScrollView>
-      ) : loadError ? (
+      {loadError && !current ? (
         <View style={{ padding: pagePadding, gap: SPACING.sm }}>
           <Text style={styles.sectionTitle}>{loadError}</Text>
           <TouchableOpacity accessibilityRole="button" onPress={() => sectionId
@@ -282,6 +267,7 @@ export default function CategoryScreen({ route, navigation }) {
                       handleL2Press(l2Categories[0]);
                     }
                   }}
+                  disabled={l2Categories.length === 0}
                   activeOpacity={0.85}
                 >
                   <Text style={[styles.heroCtaText, { color: sectionColor }]}>Browse All Products</Text>
@@ -292,7 +278,10 @@ export default function CategoryScreen({ route, navigation }) {
           </View>
 
           {/* 2. Shop by Subcategory (L2) */}
-          {l2Categories.length > 0 && (
+          {loadError && <TouchableOpacity onPress={() => fetchCategoryData(true)} accessibilityRole="button">
+            <Text accessibilityRole="alert" style={{ paddingHorizontal: pagePadding, color: COLORS.danger }}>{loadError} Tap to retry.</Text>
+          </TouchableOpacity>}
+          {(l2Categories.length > 0 || loading) && (
             <View style={[styles.sectionBlock, { paddingHorizontal: pagePadding }]}>
               <View style={styles.sectionHeaderRow}>
                 <Text style={[styles.blockHeading, isDesktop && styles.blockHeadingDesktop]}>
@@ -307,6 +296,19 @@ export default function CategoryScreen({ route, navigation }) {
                 </TouchableOpacity>
               </View>
 
+              {loading && l2Categories.length === 0 && (
+                <SkeletonRegion label="Loading subcategories">
+                  <View style={[styles.l2Grid, { gap: cardGap }]}>
+                    <SkeletonRows count={l2CardCols} renderRow={() => (
+                      <View style={[styles.l2Card, { width: l2CardWidth }]}>
+                        <SkeletonBlock style={styles.l2ImageWrapper} />
+                        <SkeletonLine width="68%" height={9} lineHeight={16} style={{ width: '100%', alignItems: 'center' }} />
+                        <SkeletonLine width="40%" height={7} style={{ width: '100%', alignItems: 'center', marginTop: 2 }} />
+                      </View>
+                    )} />
+                  </View>
+                </SkeletonRegion>
+              )}
               <View style={[styles.l2Grid, { gap: cardGap }]}>
                 {l2Categories.map((l2) => {
                   const Icon = getCategoryIcon(l2.name);
@@ -348,7 +350,7 @@ export default function CategoryScreen({ route, navigation }) {
           )}
 
           {/* 3. Best Deals in Category */}
-          {deals.length > 0 && (
+          {(deals.length > 0 || (loading && l2Categories.length === 0)) && (
             <View style={styles.sectionBlock}>
               <View style={[styles.sectionHeaderRow, { paddingHorizontal: pagePadding }]}>
                 <View>
@@ -369,6 +371,7 @@ export default function CategoryScreen({ route, navigation }) {
                 </TouchableOpacity>
               </View>
 
+              {deals.length === 0 && <ProductRailSkeleton cardWidth={productCardWidth} label="Loading category deals" badge />}
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}

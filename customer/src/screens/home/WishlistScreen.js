@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
-import { View, Text, FlatList, StyleSheet, ScrollView, Platform } from 'react-native';
+import { View, Text, FlatList, StyleSheet, ScrollView, Platform, TouchableOpacity } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
 import { useFocusEffect } from '@react-navigation/native';
 import { selectActiveColor } from '../../store/slices/themeSlice';
@@ -24,11 +24,13 @@ export default function WishlistScreen({ navigation }) {
   const wishlistIdSet = useSelector(selectWishlistIdSet);
   const removedIds = useSelector(selectWishlistRemovedIds);
   const hasFetched = useSelector(selectWishlistHasFetched);
+  const wishlistError = useSelector((state) => state.wishlist.error);
 
   const { numColumns, productGridCardWidth, pagePadding, cardGap } = useResponsiveLayout();
 
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [productsError, setProductsError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [hasLoadedAtLeastOnce, setHasLoadedAtLeastOnce] = useState(false);
 
@@ -50,6 +52,7 @@ export default function WishlistScreen({ navigation }) {
     const currentStore = activeStoreRef.current;
     
     if (showLoader) setLoading(true);
+    setProductsError(false);
     
     const reqId = ++requestIdRef.current;
 
@@ -77,6 +80,7 @@ export default function WishlistScreen({ navigation }) {
     } catch (err) {
       console.error('loadProducts error:', err);
       if (reqId === requestIdRef.current) {
+        setProductsError(true);
         setLoading(false);
         setRefreshing(false);
         setHasLoadedAtLeastOnce(true);
@@ -176,7 +180,12 @@ export default function WishlistScreen({ navigation }) {
         maxToRenderPerBatch={6}
         windowSize={5}
         removeClippedSubviews={Platform.OS !== 'web'}
-        ListEmptyComponent={(hasFetched && hasLoadedAtLeastOnce) ? <Text style={styles.empty}>Your wishlist is empty</Text> : null}
+        ListHeaderComponent={wishlistError || productsError ? (
+          <TouchableOpacity accessibilityRole="button" onPress={onRefresh}>
+            <Text accessibilityRole="alert" style={[styles.empty, { color: COLORS.danger }]}>Could not load your wishlist. Tap to retry.</Text>
+          </TouchableOpacity>
+        ) : null}
+        ListEmptyComponent={!wishlistError && !productsError && (hasFetched && hasLoadedAtLeastOnce) ? <Text style={styles.empty}>Your wishlist is empty</Text> : null}
         refreshing={refreshing}
         onRefresh={onRefresh}
         renderItem={({ item, index }) => {

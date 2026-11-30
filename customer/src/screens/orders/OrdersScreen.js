@@ -1,5 +1,6 @@
+import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
-import { View, Text, SectionList, TouchableOpacity, StyleSheet, ActivityIndicator, RefreshControl, Platform } from 'react-native';
+import { View, Text, SectionList, TouchableOpacity, StyleSheet, RefreshControl, Platform } from 'react-native';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { showAlert } from '../../lib/alert';
 import { useSelector, useDispatch } from 'react-redux';
@@ -34,6 +35,7 @@ export default function OrdersScreen({ navigation, route }) {
   const [serviceOrders, setServiceOrders] = useState([]);
   const request = useRef(0);
   const [tabLoading, setTabLoading] = useState({ store: true, service: true });
+  const [tabLoaded, setTabLoaded] = useState({});
   const [refreshing, setRefreshing] = useState(false);
   const [activeTab, setActiveTab] = useState('store');
   const [stage, setStage] = useState('active');
@@ -54,6 +56,7 @@ export default function OrdersScreen({ navigation, route }) {
     setProductOrders([]);
     setServiceOrders([]);
     setLoadErrors({});
+    setTabLoaded({});
     setTabLoading({ store: Boolean(customerId), service: Boolean(customerId) });
     return () => { request.current += 1; };
   }, [customerId]);
@@ -68,7 +71,10 @@ export default function OrdersScreen({ navigation, route }) {
       try {
         const { data, error } = await query;
         if (error) throw error;
-        if (requestId === request.current) onLoad(data || []);
+        if (requestId === request.current) {
+          onLoad(data || []);
+          setTabLoaded((current) => ({ ...current, [tab]: true }));
+        }
       } catch {
         if (requestId === request.current) {
           setLoadErrors((current) => ({ ...current,
@@ -236,6 +242,7 @@ export default function OrdersScreen({ navigation, route }) {
   const activeOrders = tabFiltered.filter(o => !isDone(o));
   const pastOrders = tabFiltered.filter(isDone);
   const accent = activeTab === 'service' ? COLORS.service : COLORS.brand;
+  const showSkeleton = tabLoading[activeTab] && !tabLoaded[activeTab];
   const listData = stage === 'active' ? activeOrders : pastOrders;
   const sections = listData.length > 0 ? [{ title: stage === 'active' ? 'Active' : 'Past', data: listData }] : [];
 
@@ -465,7 +472,7 @@ export default function OrdersScreen({ navigation, route }) {
               </TouchableOpacity>
             </View>
             <View style={styles.stageRow}>
-              {[['active', `Active (${activeOrders.length})`], ['past', `Past (${pastOrders.length})`]].map(([k, label]) => (
+              {[['active', showSkeleton ? 'Active' : `Active (${activeOrders.length})`], ['past', showSkeleton ? 'Past' : `Past (${pastOrders.length})`]].map(([k, label]) => (
                 <TouchableOpacity key={k} onPress={() => setStage(k)} style={[styles.stageChip, stage === k && { borderColor: accent, backgroundColor: accent + '14' }]}>
                   <Text style={[styles.stageText, stage === k && { color: accent }]}>{label}</Text>
                 </TouchableOpacity>
@@ -479,7 +486,7 @@ export default function OrdersScreen({ navigation, route }) {
           </View>
         }
         ListEmptyComponent={
-          tabLoading[activeTab] ? <ActivityIndicator accessibilityLabel="Loading orders" color={accent} /> :
+          showSkeleton ? <OrderListSkeleton service={activeTab === 'service'} active={stage === 'active'} /> :
           loadError ? null : tabFiltered.length === 0 ? (
             <View style={styles.empty}>
               <ClipboardList size={48} color={COLORS.textMuted} />
@@ -498,6 +505,39 @@ export default function OrdersScreen({ navigation, route }) {
       </View>
       </View>
     </RequireLogin>
+  );
+}
+
+function OrderListSkeleton({ service, active }) {
+  return (
+    <SkeletonRegion label={service ? 'Loading service requests' : 'Loading orders'}>
+      <SkeletonRows count={2} renderRow={() => (
+        <View style={styles.card}>
+          <View style={styles.cardHeader}>
+            <View><SkeletonLine width={111} /><SkeletonLine width={88} height={8} style={{ marginTop: 2 }} /></View>
+            <SkeletonBlock width={100} height={28} radius={16} />
+          </View>
+          <View style={styles.cardBody}>
+            <SkeletonBlock style={styles.thumbnail} radius={RADIUS.md} />
+            <View style={styles.cardDetails}>
+              <SkeletonLine width="64%" height={12} />
+              <SkeletonLine width="44%" height={8} style={{ marginTop: 4 }} />
+            </View>
+            {!service && <SkeletonLine width={54} height={14} lineHeight={24} />}
+          </View>
+          {(!service || active) && (
+            <View style={styles.cardFooter}>
+              {active
+                ? <SkeletonBlock width={service ? 130 : 139} height={40} radius={20} style={{ alignSelf: 'flex-end' }} />
+                : <View style={styles.pastActionsRow}>
+                    <SkeletonBlock width={90} height={40} radius={20} />
+                    <SkeletonBlock width={110} height={40} radius={20} />
+                  </View>}
+            </View>
+          )}
+        </View>
+      )} />
+    </SkeletonRegion>
   );
 }
 

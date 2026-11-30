@@ -1,5 +1,7 @@
 import React from 'react';
-import { View, Text, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
+import { View, Text, FlatList, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
+import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
+
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSelector, useDispatch } from 'react-redux';
@@ -117,7 +119,7 @@ export default function CartScreen({ navigation }) {
   );
 
   if (items.length === 0 && (cartError || cartLoading)) {
-    return <View style={styles.emptyContainer}>{cartLoading ? <ActivityIndicator color={activeColor} /> : loadError}</View>;
+    return cartLoading ? <CartSkeleton isDesktop={isDesktop} /> : <View style={styles.emptyContainer}>{loadError}</View>;
   }
 
   if (items.length === 0) {
@@ -259,10 +261,7 @@ export default function CartScreen({ navigation }) {
           </View>
 
           {isCheckingFees ? (
-            <View style={styles.priceLoadingRow}>
-              <ActivityIndicator size="small" color={activeColor} />
-              <Text style={styles.priceNoticeText}>Calculating delivery fees...</Text>
-            </View>
+            <SkeletonRegion label="Calculating delivery fees"><CartPriceSkeleton feesOnly /></SkeletonRegion>
           ) : hasDefaultCoords ? (
             !zoneResult?.in_range ? (
               <Text style={styles.notDeliverableText}>Not deliverable to your address</Text>
@@ -320,6 +319,75 @@ export default function CartScreen({ navigation }) {
         </TouchableOpacity>
         </View>
       </View>
+      </View>
+    </View>
+  );
+}
+
+function CartSkeleton({ isDesktop }) {
+  return (
+    <View style={[styles.container, isDesktop && styles.desktopContainer]}>
+      {isDesktop && <View style={styles.desktopTitleWrap}><Text style={styles.desktopTitle}>Your cart</Text></View>}
+      <SkeletonRegion label="Loading cart information" style={[styles.pathInfo, isDesktop && styles.pathInfoDesktop]}>
+        <SkeletonLine width={155} />
+      </SkeletonRegion>
+      <View style={isDesktop ? styles.desktopRow : styles.mobileRow}>
+        <View style={isDesktop ? styles.desktopColLeft : styles.mobileCol}>
+          <ScrollView contentContainerStyle={{ padding: SPACING.lg }}>
+            <SkeletonRegion label="Loading cart items">
+              <SkeletonRows count={3} renderRow={(index) => (
+                <>
+                  {index !== 0 && <View style={styles.separator} />}
+                  <View style={styles.item}>
+                    <SkeletonBlock style={styles.itemImage} radius={16} />
+                    <View style={styles.itemInfo}>
+                      <SkeletonLine width="88%" />
+                      <SkeletonLine width="40%" lineHeight={16} height={8} />
+                      <SkeletonLine width="53%" height={12} />
+                    </View>
+                    <View style={styles.qControls}>
+                      <SkeletonBlock style={styles.qBtn} radius={12} />
+                      <SkeletonLine width={24} />
+                      <SkeletonBlock style={styles.qBtn} radius={12} />
+                    </View>
+                  </View>
+                </>
+              )} />
+            </SkeletonRegion>
+          </ScrollView>
+        </View>
+        <View style={isDesktop ? styles.desktopColRight : styles.mobileCol}>
+          <View style={styles.footer}>
+            <SkeletonRegion label="Loading cart summary">
+              <SkeletonLine width={64} lineHeight={16} style={{ marginBottom: SPACING.md }} />
+              <View style={styles.priceDetailsCard}>
+                <Text style={styles.priceDetailsTitle}>Price Details</Text>
+                <CartPriceSkeleton />
+              </View>
+              <SkeletonBlock height={54} radius={16} style={{ marginTop: SPACING.md }} />
+            </SkeletonRegion>
+          </View>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function CartPriceSkeleton({ feesOnly = false }) {
+  return (
+    <View style={{ gap: 10 }}>
+      {!feesOnly && <View style={styles.priceRow}>
+        <Text style={styles.priceLabel}>Subtotal</Text><SkeletonLine width={56} />
+      </View>}
+      <View style={styles.priceRow}>
+        <Text style={styles.priceLabel}>Delivery Fee</Text><SkeletonLine width={48} />
+      </View>
+      <View style={styles.priceRow}>
+        <Text style={styles.priceLabel}>Platform Fee</Text><SkeletonLine width={48} />
+      </View>
+      <View style={styles.priceDivider} />
+      <View style={styles.totalRow}>
+        <Text style={styles.totalLabel}>Total</Text><SkeletonLine width={66} height={15} />
       </View>
     </View>
   );
@@ -404,12 +472,6 @@ const styles = StyleSheet.create({
     ...FONTS.medium,
     fontSize: 12,
     color: COLORS.danger,
-    marginTop: 2,
-  },
-  priceLoadingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
     marginTop: 2,
   },
   totalRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },

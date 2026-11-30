@@ -1,3 +1,4 @@
+import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
 import React, { useState, useEffect } from 'react';
 import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, ActivityIndicator, Image } from 'react-native';
 import { showAlert } from '../../lib/alert';
@@ -125,22 +126,29 @@ export default function ReviewScreen({ route, navigation }) {
     }
   }
 
-  if (loading) {
-    return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" color={activeColor} />
-      </View>
-    );
-  }
-
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
       <View style={styles.header}>
         <Text style={styles.title}>Rate Products</Text>
-        <Text style={styles.subtitle}>Order #{orderId.slice(0, 8).toUpperCase()}</Text>
+        <Text style={styles.subtitle}>Order #{orderId?.slice(0, 8).toUpperCase()}</Text>
       </View>
 
-      {reviews.length === 0 ? (
+      {loading ? (
+        <SkeletonRegion label="Loading reviewable products">
+          <SkeletonRows count={initialItems?.length ? Math.min(initialItems.length, 2) : 2} renderRow={(index) => (
+            <View style={styles.card}>
+              {initialItems?.[index]?.product_name ? (
+                <Text style={styles.productName}>{initialItems[index].product_name}</Text>
+              ) : <SkeletonLine width="67%" height={14} lineHeight={24} style={{ marginBottom: SPACING.md }} />}
+              <View style={styles.ratingSection}>
+                <View style={{ flexDirection: 'row', gap: SPACING.sm }}>
+                  <SkeletonRows count={5} renderRow={() => <SkeletonBlock width={32} height={32} radius={9} />} />
+                </View>
+              </View>
+            </View>
+          )} />
+        </SkeletonRegion>
+      ) : reviews.length === 0 ? (
         <Text style={styles.emptyText}>No reviewable products in this order.</Text>
       ) : (
         reviews.map(r => (
@@ -201,7 +209,6 @@ export default function ReviewScreen({ route, navigation }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   scroll: { padding: SPACING.xl, paddingBottom: 100 },
   header: { alignItems: 'center', marginBottom: SPACING.xxl },
   title: { ...FONTS.h2 },

@@ -1,9 +1,10 @@
+import { SkeletonBlock, SkeletonLine, SkeletonRegion } from '../../components/Skeleton';
 import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
 import { showAlert } from '../../lib/alert';
 import { useSelector } from 'react-redux';
 import supabase from '../../lib/supabase';
-import DynamicForm from '../../components/DynamicForm';
+import DynamicForm, { DynamicFormSkeleton } from '../../components/DynamicForm';
 import RequireLogin from '../../components/RequireLogin';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
@@ -105,11 +106,28 @@ export default function ServiceRequestScreen({ route, navigation }) {
     }
   }
 
+  if (!service && serviceLookup === 'loading') {
+    return (
+      <RequireLogin>
+        <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
+          <SkeletonRegion label="Loading service details">
+            <View style={[styles.serviceInfo, { borderLeftColor: COLORS.borderLight }]}>
+              <SkeletonLine width="65%" height={14} lineHeight={24} />
+              <SkeletonLine width="91%" /><SkeletonLine width="59%" />
+            </View>
+          </SkeletonRegion>
+          <DynamicFormSkeleton />
+          <SkeletonRegion label="Loading request action" style={{ marginTop: SPACING.xl }}>
+            <SkeletonBlock height={48} radius={RADIUS.md} />
+          </SkeletonRegion>
+        </ScrollView>
+      </RequireLogin>
+    );
+  }
+
   if (!service) {
     return (
       <View style={styles.center}>
-        {serviceLookup === 'loading' ? <ActivityIndicator accessibilityLabel="Loading service" color={activeColor} /> : (
-          <>
             <Text style={[styles.serviceName, { marginBottom: SPACING.md }]}>
               {serviceLookup === 'error' ? 'Could not load the service' : 'Service not found'}
             </Text>
@@ -120,8 +138,6 @@ export default function ServiceRequestScreen({ route, navigation }) {
             >
               <Text style={styles.submitText}>{serviceLookup === 'error' ? 'Retry' : 'Browse services'}</Text>
             </TouchableOpacity>
-          </>
-        )}
       </View>
     );
   }

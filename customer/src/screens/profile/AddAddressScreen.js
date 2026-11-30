@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
 import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, ActivityIndicator } from 'react-native';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { showAlert } from '../../lib/alert';
@@ -218,12 +219,8 @@ export default function AddAddressScreen({ navigation }) {
       {/* Address */}
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: SPACING.lg, marginBottom: SPACING.sm }}>
         <Text style={[styles.fieldLabel, { marginTop: 0, marginBottom: 0 }]}>Address</Text>
-        <TouchableOpacity accessibilityRole="button" onPress={handleSearchAddress}>
-          {searching ? (
-            <ActivityIndicator size="small" color={activeColor} />
-          ) : (
-            <Text style={{ ...FONTS.medium, color: activeColor, fontSize: 13 }}>Locate on Map</Text>
-          )}
+        <TouchableOpacity accessibilityRole="button" accessibilityState={{ busy: searching }} onPress={handleSearchAddress}>
+          <Text style={{ ...FONTS.medium, color: activeColor, fontSize: 13 }}>Locate on Map</Text>
         </TouchableOpacity>
       </View>
       <View style={{ position: 'relative', zIndex: 10 }}>
@@ -236,6 +233,18 @@ export default function AddAddressScreen({ navigation }) {
           multiline
           accessibilityLabel="Full Address"
         />
+        {searching && suggestions.length === 0 && (
+          <SkeletonRegion label="Loading address suggestions">
+            <View style={styles.suggestionsContainer}>
+              <SkeletonRows count={2} renderRow={(index) => (
+                <View style={styles.suggestionItem}>
+                  <SkeletonBlock width={14} height={14} radius={7} style={{ marginRight: SPACING.sm }} />
+                  <SkeletonLine width={index === 0 ? '83%' : '64%'} style={styles.suggestionText} />
+                </View>
+              )} />
+            </View>
+          </SkeletonRegion>
+        )}
         {suggestions.length > 0 && (
           <View style={styles.suggestionsContainer}>
             {suggestions.map((place) => (

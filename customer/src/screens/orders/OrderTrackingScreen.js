@@ -1,5 +1,6 @@
+import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
 import React, { useEffect, useState, useCallback } from 'react';
-import { View, Text, StyleSheet, ActivityIndicator, Image, TouchableOpacity, ScrollView, Linking, RefreshControl } from 'react-native';
+import { View, Text, StyleSheet, Image, TouchableOpacity, ScrollView, Linking, RefreshControl } from 'react-native';
 import { useSelector } from 'react-redux';
 import supabase from '../../lib/supabase';
 import { selectActiveColor } from '../../store/slices/themeSlice';
@@ -75,8 +76,7 @@ export default function OrderTrackingScreen({ route, navigation }) {
     return () => supabase.removeChannel(channel);
   }, [orderId, fetchData]);
 
-  if (loading) return <View style={styles.center}><ActivityIndicator size="large" color={activeColor} /></View>;
-  if (!order) return (
+  if (!loading && !order) return (
     <View style={styles.center}>
       <Text style={styles.error}>{fetchError || 'Order not found'}</Text>
       <TouchableOpacity onPress={fetchData}><Text>Retry</Text></TouchableOpacity>
@@ -88,7 +88,7 @@ export default function OrderTrackingScreen({ route, navigation }) {
   const deliveryStep = pickupComplete ? 'Out for Delivery' : 'Driver Assigned';
   const deliveryDescription = pickupComplete ? 'Arriving soon' : 'Waiting for pickup';
 
-  const isRazorpay = order.payment_method === 'razorpay';
+  const isRazorpay = order?.payment_method === 'razorpay';
   
   const steps = isRazorpay ? [
     { key: 'pending', title: 'Awaiting Payment', desc: 'Waiting for confirmation' },
@@ -106,7 +106,7 @@ export default function OrderTrackingScreen({ route, navigation }) {
     { key: 'delivered', title: 'Delivered', desc: 'Order complete' }
   ];
 
-  let currentStepIndex = steps.findIndex(s => s.key === order.status);
+  let currentStepIndex = steps.findIndex(s => s.key === order?.status);
   return (
     <View style={styles.container}>
       {/* Header */}
@@ -114,8 +114,8 @@ export default function OrderTrackingScreen({ route, navigation }) {
         <TouchableOpacity style={styles.headerBtn} accessibilityRole="button" accessibilityLabel="Back" onPress={() => navigation.goBack()}>
           <ArrowLeft size={24} color={COLORS.textPrimary} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Tracking #{order.id.slice(0, 8).toUpperCase()}</Text>
-        <TouchableOpacity style={styles.headerBtn} accessibilityRole="button" accessibilityLabel="Refresh tracking" onPress={onRefresh} disabled={refreshing}>
+        <Text style={styles.headerTitle}>Tracking #{(order?.id || orderId || '').slice(0, 8).toUpperCase()}</Text>
+        <TouchableOpacity style={styles.headerBtn} accessibilityRole="button" accessibilityLabel="Refresh tracking" onPress={onRefresh} disabled={refreshing || loading}>
           <RefreshCw size={20} color={activeColor} />
         </TouchableOpacity>
         <TouchableOpacity style={styles.headerBtn} accessibilityRole="button" accessibilityLabel="Support" onPress={() => navigation.navigate('ProfileTab', { screen: 'Support' })}>
@@ -127,6 +127,28 @@ export default function OrderTrackingScreen({ route, navigation }) {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={activeColor} />}
       >
         
+        {loading ? (
+          <SkeletonRegion label="Loading delivery tracking">
+            <SkeletonBlock style={[styles.mapContainer, isDesktop ? styles.mapContainerDesktop : isTablet ? styles.mapContainerTablet : null]} radius={0} />
+            <View style={styles.trackerSection}>
+              <Text style={styles.trackerTitle}>Order Status</Text>
+              <View style={styles.stepperContainer}>
+                <SkeletonRows count={steps.length} renderRow={(index) => (
+                  <View style={styles.stepRow}>
+                    <View style={styles.stepIconCol}>
+                      <SkeletonBlock width={28} height={28} radius={14} />
+                      {index < steps.length - 1 && <View style={[styles.stepLine, { backgroundColor: COLORS.borderLight }]} />}
+                    </View>
+                    <View style={styles.stepContentCol}>
+                      <SkeletonLine width={120 - (index % 3) * 15} height={11} />
+                      {index === 0 && <SkeletonLine width={140} height={8} />}
+                    </View>
+                  </View>
+                )} />
+              </View>
+            </View>
+          </SkeletonRegion>
+        ) : <>
         {/* Map Header */}
         <View style={[styles.mapContainer, isDesktop ? styles.mapContainerDesktop : isTablet ? styles.mapContainerTablet : null]}>
           {order?.delivery_lat && order?.delivery_lng ? (
@@ -275,6 +297,7 @@ export default function OrderTrackingScreen({ route, navigation }) {
         </View>
         )}
 
+        </>}
       </ScrollView>
     </View>
   );

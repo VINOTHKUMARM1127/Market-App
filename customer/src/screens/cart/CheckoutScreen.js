@@ -1,5 +1,7 @@
+import { SkeletonBlock, SkeletonLine, SkeletonRegion } from '../../components/Skeleton';
 import React, { useState, useCallback, useRef } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, Pressable, StyleSheet, ActivityIndicator, Image, Platform } from 'react-native';
+import { withTimeout } from '../../lib/fetchWithTimeout';
 import { showAlert } from '../../lib/alert';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSelector, useDispatch } from 'react-redux';
@@ -61,6 +63,9 @@ export default function CheckoutScreen({ navigation }) {
 
   const { checkZone, checking, result: zoneResult, error: zoneError, resetZone } = useDeliveryZone();
   const [addresses, setAddresses] = useState([]);
+  const [addressResult, setAddressResult] = useState(null);
+  const addressRequest = useRef(0);
+  const addressLoading = Boolean(profile?.id && addressResult?.userId !== profile.id);
   const [selectedAddress, setSelectedAddress] = useState(null);
   const [paymentMethod, setPaymentMethod] = useState('razorpay');
   const [submitting, setSubmitting] = useState(false);
@@ -115,12 +120,20 @@ export default function CheckoutScreen({ navigation }) {
 
   const fetchAddresses = useCallback(async () => {
     if (!profile?.id) return;
-    const { data: addr } = await supabase
+    const requestId = ++addressRequest.current;
+    setAddressResult((current) => current?.error ? null : current);
+    const { data: addr, error } = await withTimeout(supabase
       .from('addresses')
       .select('*')
       .eq('user_id', profile.id)
-      .order('is_default', { ascending: false });
-    
+      .order('is_default', { ascending: false })).catch((error) => ({ error }));
+
+    if (requestId !== addressRequest.current) return;
+    if (error) {
+      setAddressResult({ userId: profile.id, error: true });
+      return;
+    }
+    setAddressResult({ userId: profile.id });
     setAddresses(addr || []);
     
     if (addr?.length > 0) {
@@ -145,7 +158,10 @@ export default function CheckoutScreen({ navigation }) {
     }
   }, [profile?.id]);
 
-  useFocusEffect(useCallback(() => { fetchAddresses(); }, [fetchAddresses]));
+  useFocusEffect(useCallback(() => {
+    fetchAddresses();
+    return () => { addressRequest.current += 1; };
+  }, [fetchAddresses]));
 
   const orderGroups = paymentMethod === 'razorpay'
     ? [itemsBySection[selectedSectionIdx] || itemsBySection[0]].filter(Boolean)
@@ -289,7 +305,24 @@ export default function CheckoutScreen({ navigation }) {
         {/* Address Selection (Bento Style) */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Delivery Details</Text>
-          {addresses.length === 0 ? (
+          {addressResult?.error && (
+            <TouchableOpacity accessibilityRole="button" onPress={fetchAddresses}>
+              <Text accessibilityRole="alert" style={styles.zoneErrorText}>Could not load addresses. Tap to retry.</Text>
+            </TouchableOpacity>
+          )}
+          {addressLoading && addresses.length === 0 ? (
+            <SkeletonRegion label="Loading delivery addresses">
+              <View style={styles.addressCard}>
+                <SkeletonBlock style={styles.mapHeader} radius={0} />
+                <View style={styles.addressContent}>
+                  <SkeletonLine width="28%" style={{ marginBottom: 4 }} />
+                  <SkeletonLine width="73%" />
+                  <SkeletonLine width="45%" style={{ marginBottom: 8 }} />
+                  <SkeletonLine width="62%" lineHeight={16} height={8} />
+                </View>
+              </View>
+            </SkeletonRegion>
+          ) : addressResult?.error && addresses.length === 0 ? null : addresses.length === 0 ? (
             <TouchableOpacity
               style={styles.addAddressBtn}
               onPress={() => navigation.navigate('AddAddress')}
@@ -370,7 +403,6 @@ export default function CheckoutScreen({ navigation }) {
         </View>
 
         {/* Delivery zone check result — rule 4.3 */}
-        {checking && <ActivityIndicator color={activeColor} style={{ padding: SPACING.xl }} />}
         {zoneError && <Text accessibilityRole="alert" style={{ color: COLORS.danger }}>{zoneError}</Text>}
         {zoneResult?.in_range && !pricingAvailable && (
           <Text accessibilityRole="alert" style={styles.zoneErrorText}>Delivery pricing is unavailable for this address. Select another address or contact support.</Text>
@@ -581,9 +613,11 @@ export default function CheckoutScreen({ navigation }) {
               </View>
               <View style={styles.summaryTotalRow}>
                 <Text style={styles.summaryTotalLabel}>Delivery Fee</Text>
-                <Text style={styles.summaryTotalLabel}>
+                {checking ? (
+                  <SkeletonRegion label="Checking delivery fee"><SkeletonLine width={50} /></SkeletonRegion>
+                ) : <Text style={styles.summaryTotalLabel}>
                   {feeStatus || `₹${deliveryCharge.toLocaleString('en-IN')}`}
-                </Text>
+                </Text>}
               </View>
               <View style={styles.summaryTotalRow}>
                 <Text style={styles.summaryTotalLabel}>
@@ -591,9 +625,11 @@ export default function CheckoutScreen({ navigation }) {
                     ? `Platform Fee (${platformFeePercent}%)`
                     : 'Platform Fee'}
                 </Text>
-                <Text style={styles.summaryTotalLabel}>
+                {checking ? (
+                  <SkeletonRegion label="Checking platform fee"><SkeletonLine width={50} /></SkeletonRegion>
+                ) : <Text style={styles.summaryTotalLabel}>
                   {feeStatus || `₹${platformFee.toLocaleString('en-IN')}`}
-                </Text>
+                </Text>}
               </View>
             </View>
           </View>

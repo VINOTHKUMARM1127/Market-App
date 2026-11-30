@@ -1,5 +1,6 @@
+import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from './Skeleton';
 import React, { useState, useEffect } from 'react';
-import { View, Text, TextInput, Switch, StyleSheet } from 'react-native';
+import { View, Text, TextInput, Switch, StyleSheet, TouchableOpacity } from 'react-native';
 import supabase from '../lib/supabase';
 import { COLORS, SPACING, RADIUS, FONTS } from '../constants/theme';
 
@@ -9,30 +10,39 @@ import { COLORS, SPACING, RADIUS, FONTS } from '../constants/theme';
  * No hardcoded field list — rule 4.5.
  */
 export default function DynamicForm({ formName, values, onChange, themeColor, hiddenFields = [] }) {
-  const [fields, setFields] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [result, setResult] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  const current = result?.formName === formName && result.attempt === attempt ? result : null;
 
   useEffect(() => {
+    let active = true;
     async function load() {
-      const { data } = await supabase
-        .from('form_field_config')
-        .select('*')
-        .eq('form_name', formName)
-        .eq('is_visible', true)
-        .order('sort_order');
-      setFields(data || []);
-      setLoading(false);
+      try {
+        const { data, error } = await supabase
+          .from('form_field_config')
+          .select('*')
+          .eq('form_name', formName)
+          .eq('is_visible', true)
+          .order('sort_order');
+        if (active) setResult({ formName, attempt, fields: data || [], error: Boolean(error) });
+      } catch {
+        if (active) setResult({ formName, attempt, fields: [], error: true });
+      }
     }
     load();
-  }, [formName]);
+    return () => { active = false; };
+  }, [formName, attempt]);
 
-  if (loading) {
-    return <Text style={styles.loading}>Loading form...</Text>;
-  }
+  if (!current) return <DynamicFormSkeleton />;
+  if (current.error) return (
+    <TouchableOpacity accessibilityRole="button" onPress={() => setAttempt(attempt + 1)}>
+      <Text accessibilityRole="alert" style={styles.error}>Could not load the form. Tap to retry.</Text>
+    </TouchableOpacity>
+  );
 
   return (
     <View style={styles.container}>
-      {fields.filter((field) => !hiddenFields.includes(field.field_name)).map((field) => (
+      {current.fields.filter((field) => !hiddenFields.includes(field.field_name)).map((field) => (
         <View key={field.id} style={styles.fieldGroup}>
           <Text style={styles.label}>
             {field.field_label}
@@ -42,6 +52,21 @@ export default function DynamicForm({ formName, values, onChange, themeColor, hi
         </View>
       ))}
     </View>
+  );
+}
+
+export function DynamicFormSkeleton() {
+  return (
+    <SkeletonRegion label="Loading form fields">
+      <View style={styles.container}>
+        <SkeletonRows count={3} renderRow={(index) => (
+          <View style={styles.fieldGroup}>
+            <SkeletonLine width={index === 1 ? 103 : 77} />
+            <SkeletonBlock height={44} radius={RADIUS.md} />
+          </View>
+        )} />
+      </View>
+    </SkeletonRegion>
   );
 }
 
@@ -163,9 +188,5 @@ const styles = StyleSheet.create({
     minHeight: 80,
     textAlignVertical: 'top',
   },
-  loading: {
-    ...FONTS.caption,
-    textAlign: 'center',
-    padding: SPACING.xl,
-  },
+  error: { ...FONTS.caption, color: COLORS.danger, paddingVertical: SPACING.lg },
 });

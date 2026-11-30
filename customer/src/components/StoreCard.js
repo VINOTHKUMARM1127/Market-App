@@ -1,3 +1,4 @@
+import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from './Skeleton';
 import React from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { Store, Package } from 'lucide-react-native';
@@ -41,6 +42,30 @@ export default function StoreCard({ store, onPress, index = 0 }) {
         </Animated.View>
       </Pressable>
     </Animated.View>
+  );
+}
+
+export function StoreCardSkeleton() {
+  return (
+    <View style={styles.card}>
+      <SkeletonBlock width={77} height={24} style={styles.badge} />
+      <View style={styles.content}>
+        <SkeletonLine width="44%" height={13} lineHeight={28} />
+        <SkeletonLine width="72%" height={9} lineHeight={16} style={{ marginBottom: SPACING.sm }} />
+        <View style={[styles.meta, { gap: 4 }]}>
+          <SkeletonBlock width={14} height={14} />
+          <SkeletonLine width={78} height={8} lineHeight={16} />
+        </View>
+      </View>
+    </View>
+  );
+}
+
+export function StoreListSkeleton({ count = 3, padding = SPACING.lg }) {
+  return (
+    <SkeletonRegion label="Loading stores" style={{ padding }}>
+      <SkeletonRows count={count} renderRow={() => <StoreCardSkeleton />} />
+    </SkeletonRegion>
   );
 }
 

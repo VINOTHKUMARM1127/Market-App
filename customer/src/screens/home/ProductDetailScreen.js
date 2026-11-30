@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator, Platform } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import { useDispatch, useSelector } from 'react-redux';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { showAlert } from '../../lib/alert';
@@ -12,6 +12,8 @@ import supabase from '../../lib/supabase';
 import { MapPin, Package, AlertTriangle, Heart, Star, Info, ChevronDown, ChevronUp, Truck, Wrench, Car } from 'lucide-react-native';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import DesktopFooter from '../../components/DesktopFooter';
+import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
+import { ProductCardSkeleton } from '../../components/ProductGridSkeleton';
 import ProductCard from '../../components/ProductCard';
 import useRequireAuth from '../../hooks/useRequireAuth';
 
@@ -57,6 +59,7 @@ export default function ProductDetailScreen({ route, navigation }) {
   const reviewsLoading = reviewState?.key !== productKey;
   const reviewsFailed = !reviewsLoading && reviewState.error;
   const ratingData = !reviewsLoading ? reviewState.rating : null;
+  const similarLoading = Boolean(productSectionId && similar?.key !== productKey);
   const similarProducts = similar?.key === productKey ? similar.items : [];
   const reviewCount = Number(ratingData?.review_count ?? reviews.length);
   const isWishlisted = Boolean(product && wishlistIdSet.has(product.id));
@@ -174,16 +177,14 @@ export default function ProductDetailScreen({ route, navigation }) {
       limit: 7,
     }).then((items) => {
       if (active) setSimilar({ key: productKey, items: items.filter((item) => item.id !== product.id).slice(0, 6) });
+    }).catch(() => {
+      if (active) setSimilar({ key: productKey, items: [] });
     });
     return () => { active = false; };
   }, [product?.id, product?.category_id, productSectionId, productKey, storeId]);
 
   if (productLoading) {
-    return (
-      <View style={[styles.container, { justifyContent: 'center', alignItems: 'center' }]}>
-        <ActivityIndicator size="large" color={activeColor} />
-      </View>
-    );
+    return <ProductDetailSkeleton isDesktop={isDesktop} pagePadding={pagePadding} preview={params.product} />;
   }
 
   if (!product) {
@@ -499,7 +500,16 @@ export default function ProductDetailScreen({ route, navigation }) {
         <View style={[styles.section, isDesktop && styles.fullWidthSection]}>
           <Text style={styles.sectionTitle}>Customer Reviews</Text>
           {reviewsLoading ? (
-            <Text style={styles.reviewsEmpty}>Loading reviews...</Text>
+            <SkeletonRegion label="Loading product reviews">
+              <View style={styles.reviewCard}>
+                <View style={styles.reviewCardHeader}>
+                  <SkeletonLine width="40%" />
+                  <SkeletonBlock width={40} height={24} />
+                </View>
+                <SkeletonLine width="83%" />
+                <SkeletonLine width="28%" height={8} />
+              </View>
+            </SkeletonRegion>
           ) : reviewsFailed ? (
             <Text style={styles.reviewsEmpty}>Reviews are unavailable right now.</Text>
           ) : reviews.length === 0 ? (
@@ -530,11 +540,22 @@ export default function ProductDetailScreen({ route, navigation }) {
         </View>
 
         {/* Similar Products - Full Width Below Product */}
-        {similarProducts.length > 0 && (
+        {(similarLoading || similarProducts.length > 0) && (
           <View style={[styles.section, isDesktop && styles.fullWidthSection]}>
             <View style={styles.similarHeader}>
               <Text style={styles.sectionTitle}>Similar Products</Text>
             </View>
+            {similarLoading && (
+              <SkeletonRegion label="Loading similar products">
+                <View style={styles.productGridWrapper}>
+                  <SkeletonRows count={gridCols} renderRow={() => (
+                    <View style={{ width: `${100 / gridCols}%`, padding: SPACING.sm }}>
+                      <ProductCardSkeleton roomy={isDesktop || isTablet} />
+                    </View>
+                  )} />
+                </View>
+              </SkeletonRegion>
+            )}
             <View style={styles.productGridWrapper}>
               {similarProducts.map((item, index) => (
                 <View key={item.id} style={{ width: `${100 / gridCols}%`, padding: SPACING.sm }}>
@@ -595,6 +616,95 @@ export default function ProductDetailScreen({ route, navigation }) {
           </TouchableOpacity>
         )}
       </View>
+    </View>
+  );
+}
+
+function ProductDetailSkeleton({ isDesktop, pagePadding, preview }) {
+  const photoCount = Array.isArray(preview?.images) ? preview.images.filter(Boolean).length : 0;
+  const renderTitlePrice = () => (
+    <View style={!isDesktop ? styles.titlePriceSection : undefined}>
+      <SkeletonLine width="80%" height={isDesktop ? 28 : 16} lineHeight={isDesktop ? 46 : 32}
+        style={{ marginBottom: isDesktop ? 8 : 4 }} />
+      {(!preview || preview.brand) && <SkeletonLine width="34%" height={9} style={{ marginBottom: isDesktop ? 12 : 0 }} />}
+      <View style={styles.priceRow}>
+        <SkeletonLine width={85} height={20} lineHeight={34} />
+        {Number(preview?.mrp) > Number(preview?.price) && <SkeletonLine width={45} height={9} />}
+      </View>
+      <SkeletonLine width={120} height={8} />
+    </View>
+  );
+
+  return (
+    <View style={styles.container}>
+      <ScrollView showsVerticalScrollIndicator={false}
+        contentContainerStyle={[{ paddingBottom: 100 }, isDesktop && styles.desktopScrollContainer]}>
+        <SkeletonRegion label="Loading product details" style={{ width: '100%', maxWidth: isDesktop ? 1344 : undefined }}>
+          <View style={isDesktop ? styles.desktopRow : undefined}>
+            <View style={isDesktop ? styles.desktopColLeft : undefined}>
+              <View style={styles.heroSection}>
+                <SkeletonBlock style={styles.imageContainer} />
+                <View style={styles.actionTopRight}><SkeletonBlock width={40} height={40} radius={20} /></View>
+                {photoCount > 1 && (
+                  <View style={[styles.photos, { flexDirection: 'row', overflow: 'hidden' }]}>
+                    <SkeletonRows count={Math.min(photoCount, 5)} renderRow={() => <SkeletonBlock style={styles.photo} />} />
+                  </View>
+                )}
+                {!isDesktop && renderTitlePrice()}
+                <View style={styles.ratingRow}><SkeletonBlock width={110} height={28} radius={RADIUS.md} /></View>
+              </View>
+            </View>
+            <View style={isDesktop ? styles.desktopColRight : undefined}>
+              <View style={styles.section}>
+                {isDesktop && renderTitlePrice()}
+                <View style={styles.weightSection}>
+                  <SkeletonLine width={125} style={{ marginBottom: SPACING.md }} />
+                  <View style={[styles.weightScroll, { flexDirection: 'row' }]}>
+                    <SkeletonBlock width={80} height={56} radius={RADIUS.lg} />
+                  </View>
+                </View>
+                <View style={styles.guaranteeBox}>
+                  <SkeletonBlock width={20} height={20} radius={7} />
+                  <View style={styles.guaranteeTextCol}>
+                    <SkeletonLine width="55%" />
+                    <SkeletonLine width="82%" height={8} />
+                  </View>
+                </View>
+              </View>
+              <View style={styles.section}>
+                <View style={styles.accordionHeader}>
+                  <SkeletonLine width={135} height={12} />
+                  <SkeletonBlock width={20} height={20} radius={7} />
+                </View>
+              </View>
+              <View style={styles.section}>
+                <SkeletonLine width={110} height={12} style={{ marginBottom: SPACING.md }} />
+                <View style={styles.deliveryCard}>
+                  <View style={styles.deliveryCardBody}>
+                    <SkeletonBlock width={20} height={20} radius={7} />
+                    <View style={{ flex: 1 }}>
+                      <SkeletonLine width="53%" />
+                      <SkeletonLine width="75%" height={8} />
+                    </View>
+                  </View>
+                </View>
+              </View>
+            </View>
+          </View>
+        </SkeletonRegion>
+      </ScrollView>
+      <SkeletonRegion label="Loading product price and actions"
+        style={[styles.bottomBar, isDesktop && { paddingHorizontal: pagePadding }]} contentStyle={{ width: '100%' }}>
+        <View style={{
+          flexDirection: 'row', alignItems: 'center', width: '100%',
+          ...(isDesktop ? { justifyContent: 'flex-end', gap: 24 } : {}),
+        }}>
+          <View style={isDesktop ? { minWidth: 140 } : styles.bottomPriceCol}>
+            <SkeletonLine width={68} height={16} lineHeight={24} />
+          </View>
+          <SkeletonBlock style={isDesktop ? { width: 340 } : { flex: 2 }} height={48} radius={RADIUS.lg} />
+        </View>
+      </SkeletonRegion>
     </View>
   );
 }

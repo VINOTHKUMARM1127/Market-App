@@ -1,3 +1,4 @@
+import { SkeletonBlock, SkeletonLine } from './Skeleton';
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform, Pressable } from 'react-native';
 import Animated, { useSharedValue, useAnimatedStyle, withSpring, withTiming } from 'react-native-reanimated';
@@ -108,6 +109,23 @@ export default function ServiceTile({ service, onPress }) {
         </View>
       </Animated.View>
     </Pressable>
+  );
+}
+
+export function ServiceTileSkeleton() {
+  return (
+    <View style={styles.card}>
+      <SkeletonBlock style={styles.imageContainer} radius={0} />
+      <View style={styles.content}>
+        <View style={styles.headerRow}>
+          <SkeletonLine width="100%" height={13} lineHeight={24} style={{ flex: 0.65 }} />
+          <SkeletonBlock width={67} height={28} />
+        </View>
+        <SkeletonLine width="85%" />
+        <SkeletonLine width="61%" style={{ marginBottom: SPACING.lg }} />
+        <SkeletonBlock height={44} radius={RADIUS.lg} />
+      </View>
+    </View>
   );
 }
 

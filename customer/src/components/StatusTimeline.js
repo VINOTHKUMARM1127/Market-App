@@ -3,6 +3,9 @@ import { View, Text, StyleSheet } from 'react-native';
 import { XCircle } from 'lucide-react-native';
 import { COLORS, SPACING, FONTS } from '../constants/theme';
 
+import { SkeletonBlock, SkeletonLine, SkeletonRows } from './Skeleton';
+
+const STATUS_STEPS = ['pending', 'confirmed', 'processing', 'ready', 'out_for_delivery', 'delivered'];
 const STATUS_MAP = {
   pending: { color: '#f59e0b', label: 'Pending' },
   confirmed: { color: '#3b82f6', label: 'Confirmed' },
@@ -14,7 +17,7 @@ const STATUS_MAP = {
 };
 
 export default function StatusTimeline({ history, currentStatus }) {
-  const steps = ['pending', 'confirmed', 'processing', 'ready', 'out_for_delivery', 'delivered'];
+  const steps = STATUS_STEPS;
   const currentIndex = steps.indexOf(currentStatus);
 
   if (currentStatus === 'cancelled') {
@@ -68,6 +71,22 @@ export default function StatusTimeline({ history, currentStatus }) {
           </View>
         );
       })}
+    </View>
+  );
+}
+
+export function StatusTimelineSkeleton() {
+  return (
+    <View style={styles.container}>
+      <SkeletonRows count={STATUS_STEPS.length} renderRow={(index) => (
+        <View style={styles.step}>
+          <View style={styles.dotLine}>
+            <SkeletonBlock width={12} height={12} radius={6} />
+            {index < STATUS_STEPS.length - 1 && <View style={styles.line} />}
+          </View>
+          <View style={styles.stepContent}><SkeletonLine width={110 - (index % 3) * 15} /></View>
+        </View>
+      )} />
     </View>
   );
 }

@@ -1,5 +1,6 @@
+import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
 import React, { useEffect, useState } from 'react';
-import { View, Text, FlatList, StyleSheet, ActivityIndicator, TouchableOpacity } from 'react-native';
+import { View, Text, FlatList, StyleSheet, TouchableOpacity } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronRight, Wrench } from 'lucide-react-native';
 import supabase from '../../lib/supabase';
@@ -69,14 +70,6 @@ export default function ServiceSubcategoryScreen({ route, navigation }) {
     navigation.navigate('ServiceRequest', { serviceId: sub.id });
   };
 
-  if (loading) {
-    return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" color={COLORS.service} />
-      </View>
-    );
-  }
-
   return (
     <GradientScreen services>
       <View style={[styles.container, { paddingTop: insets.top > 0 ? 8 : 16 }]}>
@@ -102,7 +95,22 @@ export default function ServiceSubcategoryScreen({ route, navigation }) {
             alignSelf: 'center',
           }}
           columnWrapperStyle={numColumns > 1 ? { gap: SPACING.lg } : undefined}
-          ListEmptyComponent={error ? null : (
+          ListEmptyComponent={loading ? (
+            <SkeletonRegion label="Loading service specialists">
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: SPACING.lg }}>
+                <SkeletonRows count={Math.max(3, numColumns * 2)} renderRow={() => (
+                  <View style={[styles.card, { width: cardW, marginBottom: SPACING.md }]}>
+                    <SkeletonBlock style={styles.cardIconBox} />
+                    <View style={styles.cardContent}>
+                      <SkeletonLine width="62%" height={11} />
+                      <SkeletonLine width="91%" height={8} lineHeight={16} style={{ marginTop: 2 }} />
+                    </View>
+                    <SkeletonBlock width={18} height={18} style={styles.arrowBox} />
+                  </View>
+                )} />
+              </View>
+            </SkeletonRegion>
+          ) : error ? null : (
             <View style={styles.emptyContainer}>
               <Wrench size={40} color={COLORS.textSecondary} />
               <Text style={styles.emptyText}>No service specialists listed under this category yet.</Text>
@@ -145,12 +153,6 @@ export default function ServiceSubcategoryScreen({ route, navigation }) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-  },
-  center: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: COLORS.bg,
   },
   headerContainer: {
     marginBottom: SPACING.lg,

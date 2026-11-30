@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
-import { View, Text, FlatList, StyleSheet, ActivityIndicator, TouchableOpacity, ScrollView, Platform } from 'react-native';
+import { View, Text, FlatList, StyleSheet, TouchableOpacity, ScrollView, Platform } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
 import supabase from '../../lib/supabase';
 import {
@@ -61,7 +61,8 @@ export default function ProductListScreen({ route, navigation }) {
   const l2Id = categoryInfo?.id || initialCategoryId;
   const l3Id = subcategoryId || categoryInfo?.legacySubcategoryId || null;
   const [rail, setRail] = useState(null);
-  const l3List = rail?.categoryId === l2Id ? rail.items : [];
+  const catalogSubcategories = currentSection?.categories?.find((entry) => entry.id === l2Id)?.subcategories;
+  const l3List = catalogSubcategories?.length ? catalogSubcategories : (rail && rail.categoryId === l2Id ? rail.items : []);
   const currentCategoryId = l3Id || l2Id;
   const currentTitle = l3List.find((entry) => entry.id === l3Id)?.name || categoryInfo?.name || initialTitle;
 
@@ -91,19 +92,14 @@ export default function ProductListScreen({ route, navigation }) {
   }, [initialCategoryId]);
 
   useEffect(() => {
-    if (!l2Id) return;
+    if (!l2Id || catalogSubcategories?.length) return;
     let active = true;
-    const catalogEntry = currentSection?.categories?.find((entry) => entry.id === l2Id);
-    if (catalogEntry?.subcategories?.length) {
-      setRail({ categoryId: l2Id, items: catalogEntry.subcategories });
-      return;
-    }
     supabase.from('categories').select('id, name, image_url').eq('parent_id', l2Id)
       .eq('is_active', true).order('sort_order').then(({ data }) => {
         if (active) setRail({ categoryId: l2Id, items: data || [] });
       });
     return () => { active = false; };
-  }, [l2Id, currentSection]);
+  }, [l2Id, catalogSubcategories]);
 
   function handleSelectL3(entry) {
     if (!entry) {
@@ -355,7 +351,7 @@ export default function ProductListScreen({ route, navigation }) {
 
         {loading && !refreshing ? (
           <ScrollView style={styles.gridBody} showsVerticalScrollIndicator={false}>
-            <ProductGridSkeleton count={cols * 2} cardWidth={cardWidth} horizontalPadding={gridPadding} />
+            <ProductGridSkeleton count={cols * 2} cardWidth={cardWidth} horizontalPadding={gridPadding} bottomPadding={24} />
           </ScrollView>
         ) : error?.pageIndex === 0 ? (
           <View style={styles.center}>
@@ -382,7 +378,7 @@ export default function ProductListScreen({ route, navigation }) {
             onRefresh={onRefresh}
             onEndReached={onLoadMore}
             onEndReachedThreshold={0.5}
-            ListFooterComponent={loadingMore ? <ActivityIndicator size="small" color={accent} style={{ margin: SPACING.md }} /> : error ? (
+            ListFooterComponent={loadingMore ? <ProductGridSkeleton count={cols} cardWidth={cardWidth} horizontalPadding={0} topPadding={0} label="Loading more products" /> : error ? (
               <TouchableOpacity style={styles.pageRetry} onPress={() => fetchProducts(error.pageIndex)}>
                 <Text style={[styles.empty, { color: COLORS.danger }]}>{error.message} Tap to retry.</Text>
               </TouchableOpacity>
