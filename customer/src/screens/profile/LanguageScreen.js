@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React from 'react';
+import { useLanguage, setLanguage } from '../../lib/language';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { useSelector } from 'react-redux';
 import { selectActiveColor } from '../../store/slices/themeSlice';
@@ -6,7 +7,7 @@ import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
 export default function LanguageScreen() {
   const activeColor = useSelector(selectActiveColor);
-  const [selected, setSelected] = useState('en');
+  const { selected, t } = useLanguage();
 
   const languages = [
     { code: 'en', name: 'English', native: 'English' },
@@ -16,14 +17,14 @@ export default function LanguageScreen() {
 
   return (
     <View style={styles.container}>
-      <Text style={styles.title}>Select Language</Text>
+      <Text style={styles.title}>{t('Select Language')}</Text>
 
       <View style={styles.list}>
         {languages.map((lang) => (
           <TouchableOpacity
             key={lang.code}
             style={[styles.card, selected === lang.code && { borderColor: activeColor }]}
-            onPress={() => setSelected(lang.code)}
+            onPress={() => setLanguage(lang.code)}
             activeOpacity={0.7}
           >
             <View style={styles.info}>
@@ -38,7 +39,8 @@ export default function LanguageScreen() {
       </View>
 
       <Text style={styles.note}>
-        Note: Multi-language support structure is in place. App content will be localized in a future update.
+        {selected === 'ta' ? 'வழிசெலுத்தலும் சுயவிவரமும் தமிழில் கிடைக்கும். சில பகுதிகள் ஆங்கிலத்தில் உள்ளன.'
+          : 'Tamil is available for navigation and profile controls. Some screens remain in English.'}
       </Text>
     </View>
   );

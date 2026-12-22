@@ -1,3 +1,4 @@
+import { readPages } from '../../lib/pages';
 import { useState, useEffect } from 'react';
 import supabase from '../../lib/supabase';
 import { Skeleton, EmptyState } from '../../components/ui/States';
@@ -8,28 +9,26 @@ export default function DeliveryPerformance() {
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => { fetch(); }, []);
-
-  async function fetch() {
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    async function load(active) {
+      const partners = await readPages(() => supabase.rpc('delivery_performance', {}, { count: 'exact' })
+        .order('completed', { ascending: false }).order('id'));
+      if (active()) setData(partners.map(p => ({ ...p, completedOrders: p.completed, totalAssigned: p.assigned })));
+    }
+    let cancelled = false;
+    setFailed(false);
     setLoading(true);
-    const [partnersRes, assignmentsRes] = await Promise.all([
-      supabase.from('delivery_partners').select('id, name, kyc_status, verified'),
-      supabase.from('delivery_assignments').select('partner_id, status')
-    ]);
+    load(() => !cancelled)
+      .catch(() => { if (!cancelled) setFailed(true); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [attempt]);
 
-    const partners = partnersRes.data || [];
-    const assignments = assignmentsRes.data || [];
-
-    const stats = partners.map((p) => {
-      const pAssign = assignments.filter((a) => a.partner_id === p.id);
-      const completed = pAssign.filter((a) => a.status === 'delivered').length;
-      const total = pAssign.length;
-      return { ...p, completedOrders: completed, totalAssigned: total };
-    }).sort((a, b) => b.completedOrders - a.completedOrders);
-
-    setData(stats);
-    setLoading(false);
-  }
+  if (failed) return <div role="alert">Could not load this report. <button className="btn-secondary"
+    onClick={() => setAttempt(n => n + 1)}>Retry</button></div>;
+  if (loading) return <Skeleton className="h-[350px] w-full" />;
 
   return (
     <div className="space-y-6 animate-fade-in">

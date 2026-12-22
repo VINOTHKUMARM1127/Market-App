@@ -5,11 +5,11 @@ import { SkeletonKpiCard, Skeleton } from '../../components/ui/States';
 import { StatusBadge } from '../../components/shared/StatusBadge';
 import {
   ShoppingCart, DollarSign, Store, Clock,
-  TrendingUp, Users, Truck, Package, ArrowUpRight
+  Users, Truck, Package, ArrowUpRight
 } from 'lucide-react';
 import {
-  LineChart, Line, BarChart, Bar, PieChart, Pie, Cell,
-  ResponsiveContainer, XAxis, YAxis, CartesianGrid, Tooltip, Legend
+  LineChart, Line, BarChart, Bar, Cell,
+  ResponsiveContainer, XAxis, YAxis, CartesianGrid, Tooltip
 } from 'recharts';
 import { format, subDays, startOfDay, endOfDay } from 'date-fns';
 
@@ -34,6 +34,7 @@ async function loadDeliveredRevenue() {
 
 export default function Dashboard() {
   const { isSuperAdmin } = useAuth();
+  const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [kpis, setKpis] = useState({
     todayOrders: 0,
@@ -54,6 +55,7 @@ export default function Dashboard() {
   }, []);
 
   async function fetchDashboardData() {
+    setFailed(false);
     setLoading(true);
     try {
       const today = new Date();
@@ -79,7 +81,7 @@ export default function Dashboard() {
           .gte('created_at', todayStart)
           .lte('created_at', todayEnd),
         // Keep the dashboard's existing delivered-merchandise revenue definition.
-        loadDeliveredRevenue().catch(() => null),
+        loadDeliveredRevenue(),
         // Pending store approvals
         supabase
           .from('stores')
@@ -120,6 +122,8 @@ export default function Dashboard() {
           .is('delivery_assignments.id', null),
       ]);
 
+      for (const result of [ordersToday, pendingStores, pendingDelivery, activeStores, customers,
+        deliveryPartners, providerRequests, needsDriver]) if (result.error) throw result.error;
       setKpis({
         todayOrders: ordersToday.count || 0,
         totalRevenue: revenue?.total ?? null,
@@ -138,12 +142,13 @@ export default function Dashboard() {
         const dayStart = startOfDay(day).toISOString();
         const dayEnd = endOfDay(day).toISOString();
 
-        const { count } = await supabase
+        const { count, error } = await supabase
           .from('orders')
           .select('id', { count: 'exact', head: true })
           .gte('created_at', dayStart)
           .lte('created_at', dayEnd);
 
+        if (error) throw error;
         trendData.push({
           date: format(day, 'MMM dd'),
           orders: count || 0,
@@ -154,7 +159,7 @@ export default function Dashboard() {
       // Revenue by section
       const { data: sections } = await supabase
         .from('sections')
-        .select('id, name');
+        .select('id, name').throwOnError();
 
       if (sections && revenue) {
         setRevBySection(sections.map(section => ({
@@ -167,16 +172,19 @@ export default function Dashboard() {
         .from('order_status_history')
         .select('*, orders(id, total, status)')
         .order('created_at', { ascending: false })
-        .limit(10);
+        .limit(10).throwOnError();
 
       setRecentActivity(activity || []);
     } catch (err) {
+      setFailed(true);
       console.error('Dashboard data fetch error:', err);
     } finally {
       setLoading(false);
     }
   }
 
+  if (failed) return <div role="alert">Could not load the dashboard. <button className="btn-secondary"
+    onClick={fetchDashboardData}>Retry</button></div>;
   if (loading) {
     return (
       <div className="space-y-6 animate-fade-in">
@@ -370,7 +378,7 @@ export default function Dashboard() {
             {recentActivity.length === 0 ? (
               <p className="text-sm text-slate-500 text-center py-8">No recent activity</p>
             ) : (
-              recentActivity.map((item, i) => (
+              recentActivity.map((item) => (
                 <div
                   key={item.id}
                   className="flex items-center gap-4 p-3 rounded-xl hover:bg-slate-50 transition-colors"

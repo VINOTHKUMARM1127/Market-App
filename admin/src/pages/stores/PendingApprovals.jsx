@@ -1,12 +1,22 @@
 import { useState, useEffect } from 'react';
 import supabase from '../../lib/supabase';
-import { StatusBadge, SectionBadge } from '../../components/shared/StatusBadge';
 import { SkeletonTable, EmptyState } from '../../components/ui/States';
 import Modal from '../../components/ui/Modal';
-import { Store, CheckCircle2, XCircle, Loader2, AlertTriangle, MapPin } from 'lucide-react';
+import { Store, CheckCircle2, XCircle, Loader2, AlertTriangle } from 'lucide-react';
 import { format } from 'date-fns';
 
 export default function PendingApprovals() {
+  const [unsent, setUnsent] = useState([]);
+  async function sendDecision(id) {
+    try {
+      const { data, error } = await supabase.functions.invoke('store-decision-email', { body: { store_id: id } });
+      if (error || !data?.sent) throw new Error();
+      setUnsent(prev => prev.filter(value => value !== id));
+    } catch {
+      setUnsent(prev => [...new Set([...prev, id])]);
+    }
+  }
+  const [failure, setFailure] = useState(null);
   const [stores, setStores] = useState([]);
   const [loading, setLoading] = useState(true);
   const [rejectModal, setRejectModal] = useState(false);
@@ -17,6 +27,7 @@ export default function PendingApprovals() {
   useEffect(() => { fetchPending(); }, []);
 
   async function fetchPending() {
+    setFailure(null);
     setLoading(true);
     const { data, error } = await supabase
       .from('stores')
@@ -24,19 +35,21 @@ export default function PendingApprovals() {
       .eq('status', 'pending')
       .eq('is_admin_store', false)
       .order('created_at', { ascending: true });
-    setStores(data || []);
+    if (error) setFailure('Could not load pending stores.');
+    else setStores(data || []);
     setLoading(false);
   }
 
   async function approveStore(storeId) {
+    setFailure(null);
     setProcessing(true);
     try {
-      const { error } = await supabase.from('stores').update({ status: 'approved' }).eq('id', storeId);
+      const { error } = await supabase.from('stores').update({ status: 'approved' }).eq('id', storeId).eq('status', 'pending').select('id').single();
       if (error) throw error;
-      // TODO: Send approval email via Resend Edge Function
+      await sendDecision(storeId);
       fetchPending();
-    } catch (err) {
-      console.error('Failed to approve:', err);
+    } catch {
+      setFailure('Could not approve this store. Refresh and try again.');
     } finally {
       setProcessing(false);
     }
@@ -44,19 +57,20 @@ export default function PendingApprovals() {
 
   async function rejectStore() {
     if (!selectedStore || !rejectReason.trim()) return;
+    setFailure(null);
     setProcessing(true);
     try {
       const { error } = await supabase.from('stores').update({
         status: 'rejected',
         rejection_reason: rejectReason,
-      }).eq('id', selectedStore.id);
+      }).eq('id', selectedStore.id).eq('status', 'pending').select('id').single();
       if (error) throw error;
-      // TODO: Send rejection email via Resend Edge Function
+      await sendDecision(selectedStore.id);
       setRejectModal(false);
       setRejectReason('');
       fetchPending();
-    } catch (err) {
-      console.error('Failed to reject:', err);
+    } catch {
+      setFailure('Could not reject this store. Refresh and try again.');
     } finally {
       setProcessing(false);
     }
@@ -71,8 +85,11 @@ export default function PendingApprovals() {
         <p className="text-sm text-slate-500 mt-1">{stores.length} pending approval{stores.length !== 1 ? 's' : ''}</p>
       </div>
 
+      {unsent.map(id => <div key={id} role="alert">Decision saved for store {id.slice(0,8)}. Email delivery is unconfirmed.
+        <button className="btn-secondary" onClick={() => sendDecision(id)}>Retry email</button></div>)}
+      {failure && <div role="alert">{failure} <button onClick={fetchPending}>Refresh</button></div>}
       <div className="glass-card overflow-hidden">
-        {stores.length === 0 ? (
+        {failure && !stores.length ? null : stores.length === 0 ? (
           <EmptyState icon={Store} title="No pending approvals" description="All stores have been reviewed." />
         ) : (
           <div className="divide-y divide-white/[0.04]">
@@ -121,6 +138,7 @@ export default function PendingApprovals() {
 
       <Modal isOpen={rejectModal} onClose={() => setRejectModal(false)} title="Reject Store">
         <div className="space-y-4">
+          {failure && <p role="alert">{failure}</p>}
           <p className="text-sm text-slate-600">Rejecting: <span className="font-medium text-slate-800">{selectedStore?.name}</span></p>
           <div>
             <label className="input-label">Reason (required)</label>

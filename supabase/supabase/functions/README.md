@@ -14,23 +14,24 @@ These Deno handlers live under the Supabase CLI project's function directory. Su
 
 ## Function inventory
 
-The default function URL is `https://YOUR_PROJECT_REF.supabase.co/functions/v1/FUNCTION_NAME`. The table describes tracked code. **Active** means the hosted inventory listed a function with that name on 26 November 2026. It does not establish matching deployed source.
+The default function URL is `https://YOUR_PROJECT_REF.supabase.co/functions/v1/FUNCTION_NAME`. The table describes tracked code. **Active** means the hosted inventory listed a function with that name on 22 December 2026. It does not establish matching deployed source.
 
 | Function | Input or caller | Authorization and behavior | Hosted inventory |
 | --- | --- | --- | --- |
 | [create-razorpay-order](create-razorpay-order/index.ts) | Customer POST with `order_id` | Verifies bearer user and order ownership, calculates the amount from the saved order, uses a gateway lease and returns checkout data | Active |
 | [verify-razorpay-payment](verify-razorpay-payment/index.ts) | Customer POST with app order and Razorpay order, payment and signature fields | Validates caller and ownership, verifies signature and provider payment state, and calls the capture RPC | Active |
-| [razorpay-webhook](razorpay-webhook/index.ts) | Razorpay POST with its signature header | Verifies an HMAC over the original request body. Capture/failure events use payment RPCs. Tracked code recognizes exact capture replays. | Active |
+| [razorpay-webhook](razorpay-webhook/index.ts) | Razorpay POST with its signature header | Verifies an HMAC over the original request body. Captures use a payment RPC. Failed attempts leave the order available for retries. Tracked code recognizes exact capture replays. | Active |
 | [process-refund](process-refund/index.ts) | Admin POST with `order_id` and optional `reason` | Checks the caller's administrator role before requesting a Razorpay refund and recording state | Active |
-| [reconcile-razorpay-payments](reconcile-razorpay-payments/index.ts) | Scheduled maintenance handler | Reads stale pending payments and compares gateway state. The handler lacks a separate caller check. Require authenticated scheduler ingress and review before deployment. | Absent |
+| [reconcile-razorpay-payments](reconcile-razorpay-payments/index.ts) | Scheduled maintenance handler | Claims a one-time job ticket, checks recent pending payments and confirms matching captures. | Active |
 | [cloudflare-upload](cloudflare-upload/index.ts) | Authenticated POST with file information, folder and optional existing key | Returns a presigned R2 PUT and object key. Public URL is omitted for KYC uploads. | Active |
 | [cloudflare-delete](cloudflare-delete/index.ts) | Authenticated POST with `urls` | Checks caller and object deletion eligibility before removing allowed R2 objects | Active |
-| [kyc-doc-url](kyc-doc-url/index.ts) | Admin POST with `key` | Checks the `super_admin` role and returns a signed private read URL for KYC | Absent |
+| [kyc-doc-url](kyc-doc-url/index.ts) | Admin POST with `key` | Checks the `super_admin` role and returns a signed private read URL for KYC | Active |
 | [create-staff-account](create-staff-account/index.ts) | Admin POST with account and role information | Checks `super_admin`, supports staff role creation and telecalling access assignments | Active |
-| [delete-account](delete-account/index.ts) | Authenticated Customer POST | Uses the caller's own session, calls the anonymization RPC, then bans the Auth user and attempts session revocation | Absent |
-| [send-push-notification](send-push-notification/index.ts) | Notifications webhooks containing `record` | Resolves the recipient's push tokens and calls Expo. The handler lacks a separate caller check. Secure and test ingress before enabling. | Absent |
+| [delete-account](delete-account/index.ts) | Authenticated Customer POST | Uses the caller's own session, calls the anonymization RPC, then bans the Auth user and attempts session revocation | Active |
+| [send-push-notification](send-push-notification/index.ts) | Notification insert trigger | Claims a one-time job ticket, reads the saved notification and calls Expo. | Active |
+| [store-decision-email](store-decision-email/index.ts) | Admin POST with store_id | Reads saved decisions and owner email. Requires a Resend API key and verified sender. | Active |
 
-[config.toml](../config.toml) disables the gateway JWT check for create-order, verify-payment, delete-account and webhook. The first three validate the caller inside the handler. The webhook verifies Razorpay's signature. Maintain and test these checks when deploying. Other functions need target-specific gateway settings. Do not globally disable authentication to resolve a delivery or scheduling problem.
+[config.toml](../config.toml) identifies handlers with internal authorization. They validate a user session, Razorpay signature or one-use job ticket. See [release notes](../../../RELEASE.md) for setup.
 
 ## Payment lifecycle
 

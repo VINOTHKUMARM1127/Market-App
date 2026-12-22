@@ -47,11 +47,21 @@ Deno.serve(async (req) => {
   }
 
   const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { auth });
+  const { data: valid, error: validationError } = await admin.rpc("validate_gateway_checkout", {
+    p_order_id: orderId,
+  });
+  if (validationError || !valid) {
+    const reason = validationError?.code === "22023" ? validationError.message :
+      "This order cannot be paid now. Check its status and delivery address.";
+    return json({ error: reason }, 409, headers);
+  }
   const findPending = () => admin.from("payments")
     .select("gateway_order_id, amount")
     .eq("order_id", orderId).eq("method", "razorpay").eq("status", "pending")
     .order("created_at", { ascending: false }).limit(1).maybeSingle();
-  const checkout = (gatewayOrderId: string, paise: number) => json({
+  const checkout = (gatewayOrderId: string, paise: number) => paise !== amount
+    ? json({ error: "Pending payment amount changed. Contact support." }, 409, headers)
+    : json({
     key_id: RAZORPAY_KEY_ID,
     razorpay_order_id: gatewayOrderId,
     amount: paise,
@@ -84,7 +94,7 @@ Deno.serve(async (req) => {
     }
 
     const gatewayOrder = await response.json();
-    if (typeof gatewayOrder.id !== "string" || !gatewayOrder.id.startsWith("order_")) {
+    if (typeof gatewayOrder.id !== "string" || !gatewayOrder.id.startsWith("order_") || gatewayOrder.amount !== amount || gatewayOrder.currency !== "INR") {
       return json({ error: "Razorpay returned an invalid order." }, 502, headers);
     }
     const { data: saved, error: saveError } = await admin.rpc("finish_gateway_order", {

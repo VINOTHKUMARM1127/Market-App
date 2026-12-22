@@ -1,3 +1,4 @@
+import { matchesCapture } from "../_shared/capture.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { json, requiredEnv } from "../_shared/customer-http.ts";
 
@@ -67,23 +68,20 @@ Deno.serve(async (req) => {
     });
     const { data: pending, error: lookupError } = await admin
       .from("payments")
-      .select("order_id")
+      .select("order_id, amount")
       .eq("method", "razorpay")
       .eq("gateway_order_id", gatewayOrderId)
       .eq("status", "pending")
       .maybeSingle();
     if (lookupError) return unavailable();
 
-    if (event === "payment.failed") {
-      if (!pending) return accepted();
-      const { error } = await admin.rpc("fail_razorpay_payment", {
-        p_order_id: pending.order_id,
-        p_gateway_order_id: gatewayOrderId,
-      });
-      return error ? unavailable() : accepted();
-    }
+    // A failed attempt can be followed by a successful retry on the same gateway order.
+    if (event === "payment.failed") return accepted();
 
     if (pending) {
+      if (!matchesCapture(payment, gatewayOrderId, Number(pending.amount))) {
+        return json({ error: "Capture does not match payment" }, 409, headers);
+      }
       const { error } = await admin.rpc("confirm_razorpay_payment", {
         p_order_id: pending.order_id,
         p_gateway_order_id: gatewayOrderId,

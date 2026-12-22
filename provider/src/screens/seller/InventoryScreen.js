@@ -60,34 +60,50 @@ export default function InventoryScreen({ navigation }) {
   }
 
   // --- Edit price ---
-  function openEditPrice(item) {
-    setEditingItem(item);
-    setEditPriceInput(String(item.price));
-    setStockInput(item.stock_quantity == null ? '' : String(item.stock_quantity));
+  function openEditPrice(item, variant = null) {
+    const row = variant ? item.packs?.find(p => p.variant_id === variant.id) : item;
+    setEditingItem({ ...item, variant, original: row });
+    setEditPriceInput(row ? String(row.price) : '');
+    setStockInput(row?.stock_quantity == null ? '' : String(row.stock_quantity));
     setEditModalVisible(true);
   }
 
   async function handleEditPriceSubmit() {
     if (saving || !editingItem) return;
     const parsedPrice = Number(editPriceInput);
-    if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
+    if (!/^\d+(\.\d{1,2})?$/.test(editPriceInput.trim()) || !Number.isFinite(parsedPrice) || parsedPrice <= 0) {
       Alert.alert('Invalid Price', 'Please enter a valid number greater than 0.');
       return;
     }
 
     const stock = stockInput.trim() === '' ? null : Number(stockInput);
-    if (stock !== null && (!Number.isSafeInteger(stock) || stock < 0)) {
+    if ((editingItem.variant && stock === null) || (stock !== null && (!Number.isSafeInteger(stock) || stock < 0))) {
       Alert.alert('Invalid Stock', 'Enter a whole number of available units.');
       return;
     }
     setSaving(true);
     try {
-      const changes = { price: parsedPrice };
-      if (inventorySupportsStock) changes.stock_quantity = stock;
-      const { error } = await withTimeout(supabase.from('store_products').update(changes)
-        .eq('id', editingItem.id).eq('store_id', store.id).select('id').single());
-
-      if (error) throw error;
+      const changes = { price: parsedPrice, stock_quantity: stock };
+      const { variant, original } = editingItem;
+      let query;
+      if (!variant) {
+        query = supabase.from('store_products').update(changes)
+          .eq('id', editingItem.id).eq('store_id', store.id).eq('price', original.price);
+        query = original.stock_quantity == null ? query.is('stock_quantity', null) : query.eq('stock_quantity', original.stock_quantity);
+      } else if (original) {
+        query = supabase.from('store_variant_inventory').update(changes)
+          .eq('store_product_id', editingItem.id).eq('variant_id', variant.id)
+          .eq('stock_quantity', original.stock_quantity).eq('price', original.price);
+      } else {
+        query = supabase.from('store_variant_inventory').insert({
+          store_product_id: editingItem.id, variant_id: variant.id, ...changes,
+        });
+      }
+      const { error } = await withTimeout(query.select('price').single());
+      if (error) {
+        refresh();
+        throw new Error('Could not save. Close this form and check the latest price and stock before trying again.');
+      }
 
       setEditModalVisible(false);
       setEditingItem(null);
@@ -140,6 +156,11 @@ export default function InventoryScreen({ navigation }) {
   const renderItem = ({ item }) => {
     const product = item.product || {};
     const imageUrl = product.images?.[0];
+    const variants = (product.variants || []).filter(v => v.is_active).sort((a,b) => a.sort_order - b.sort_order);
+    const configured = Boolean(item.packs?.length);
+    const inStock = item.is_available && (configured
+      ? variants.some(v => item.packs.some(p => p.variant_id === v.id && p.stock_quantity > 0))
+      : item.stock_quantity !== 0);
     
     return (
       <View style={[styles.card, !item.is_available && styles.cardInactive]}>
@@ -147,17 +168,27 @@ export default function InventoryScreen({ navigation }) {
         
         <View style={styles.details}>
           <Text style={styles.name} numberOfLines={2}>{product.name}</Text>
+          {!configured && <>
           <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Edit ${product.name || 'product'}`} onPress={() => openEditPrice(item)} activeOpacity={0.6} style={styles.priceRow}>
             <Text style={styles.price}>₹{parseFloat(item.price).toLocaleString('en-IN')}</Text>
             <Pencil color={COLORS.brand} size={14} style={{ marginLeft: 4 }} />
           </TouchableOpacity>
           <Text style={styles.unit}>{product.unit}{item.stock_quantity != null ? ` · ${item.stock_quantity} available` : ''}</Text>
+          </>}
+          {variants.map(variant => {
+            const pack = item.packs?.find(p => p.variant_id === variant.id);
+            return <TouchableOpacity key={variant.id} accessibilityRole="button"
+              onPress={() => openEditPrice(item, variant)} style={{ paddingVertical: 8 }}>
+              <Text style={styles.price}>{variant.label} · {pack ? '₹' + Number(pack.price).toLocaleString('en-IN') : 'Set price'}</Text>
+              <Text style={styles.unit}>{pack ? pack.stock_quantity + ' available · Edit' : 'Configure separate stock'}</Text>
+            </TouchableOpacity>;
+          })}
         </View>
         
         <View style={styles.actions}>
           <View style={styles.actionsTop}>
-            <Text style={[styles.statusText, item.is_available && item.stock_quantity !== 0 ? styles.statusActive : styles.statusInactive]}>
-              {item.is_available && item.stock_quantity !== 0 ? 'In Stock' : 'Out of Stock'}
+            <Text style={[styles.statusText, inStock ? styles.statusActive : styles.statusInactive]}>
+              {inStock ? 'In Stock' : 'Out of Stock'}
             </Text>
             <Switch
               accessibilityLabel={`Availability for ${product.name || 'product'}`}
@@ -244,10 +275,14 @@ export default function InventoryScreen({ navigation }) {
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>{inventorySupportsStock ? 'Edit Price and Stock' : 'Edit Price'}</Text>
             <Text style={styles.modalSubtitle}>
-              Update price for {editingItem?.product?.name || 'this product'}
-              {editingItem?.product?.unit ? ` (per ${editingItem.product.unit})` : ''}:
+              {editingItem?.variant ? editingItem.variant.label + ' · ' : ''}Update price for {editingItem?.product?.name || 'this product'}
+              {!editingItem?.variant && editingItem?.product?.unit ? ` (per ${editingItem.product.unit})` : ''}:
             </Text>
 
+            {editingItem?.variant && <Text style={styles.modalSubtitle}>
+              Only configured variants with stock can be sold after the first save. The base stock is kept separate.
+              Set stock to 0 to stop selling this variant.
+            </Text>}
             <TextInput
               style={styles.modalInput}
               placeholder="e.g. 120"
@@ -263,7 +298,7 @@ export default function InventoryScreen({ navigation }) {
             {inventorySupportsStock && <TextInput
               style={styles.modalInput}
               accessibilityLabel="Stock quantity"
-              placeholder="Stock quantity (optional)"
+              placeholder={editingItem?.variant ? 'Stock quantity (required)' : 'Stock quantity (optional)'}
               placeholderTextColor={COLORS.textMuted}
               keyboardType="number-pad"
               value={stockInput}

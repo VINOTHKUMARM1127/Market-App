@@ -1,3 +1,4 @@
+import { useLanguage } from '../lib/language';
 import React from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { View, Platform } from 'react-native';
@@ -59,6 +60,7 @@ function TabIcon({ name, focused, color }) {
 import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 
 export default function MainTabs() {
+  const { t } = useLanguage();
   const dispatch = useDispatch();
   const { session } = useSelector((state) => state.auth);
   const activeColor = useSelector(selectActiveColor);
@@ -93,7 +95,7 @@ export default function MainTabs() {
       <Tab.Screen
         name="HomeTab"
         component={HomeStack}
-        options={{ tabBarLabel: 'Home' }}
+        options={{ tabBarLabel: t('Home') }}
         listeners={({ navigation }) => ({
           tabPress: () => navigation.navigate('HomeTab', { screen: 'Home' }),
         })}
@@ -101,13 +103,13 @@ export default function MainTabs() {
       <Tab.Screen
         name="CategoriesTab"
         component={CategoriesStack}
-        options={{ tabBarLabel: 'Categories' }}
+        options={{ tabBarLabel: t('Categories') }}
       />
       <Tab.Screen
         name="CartTab"
         component={CartStack}
         options={{
-          tabBarLabel: 'Cart',
+          tabBarLabel: t('Cart'),
           tabBarBadge: cartCount > 0 ? cartCount : undefined,
         }}
         listeners={({ navigation }) => ({
@@ -118,7 +120,7 @@ export default function MainTabs() {
         name="OrdersTab"
         component={OrdersStack}
         options={{
-          tabBarLabel: 'Orders',
+          tabBarLabel: t('Orders'),
         }}
         listeners={({ navigation }) => ({
           tabPress: (e) => {
@@ -134,7 +136,7 @@ export default function MainTabs() {
       <Tab.Screen
         name="ProfileTab"
         component={ProfileStack}
-        options={{ tabBarLabel: 'Profile' }}
+        options={{ tabBarLabel: t('Profile') }}
         listeners={() => ({
           tabPress: (e) => {
             if (!session) {

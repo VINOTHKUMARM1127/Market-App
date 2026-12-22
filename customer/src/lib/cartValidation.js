@@ -19,8 +19,8 @@ export async function validateCartItems(items, storeId) {
     // Batch: single query for all items in this store
     const productIds = items.map(i => i.productId);
     const { data, error } = await supabase
-      .from('store_products')
-      .select('product_id, is_available, price, products!inner(is_active)')
+      .from('store_catalog')
+      .select('product_id, is_available, price, stock_quantity, variants, variant_pricing, products!inner(is_active)')
       .eq('store_id', storeId)
       .in('product_id', productIds)
       .eq('products.is_active', true);
@@ -29,7 +29,10 @@ export async function validateCartItems(items, storeId) {
     const availableMap = new Map((data || []).map(d => [d.product_id, d]));
     for (const item of items) {
       const sp = availableMap.get(item.productId);
-      if (!sp || !sp.is_available || sp.price === null) {
+      const pack = sp?.variants?.find(v => v.id === item.variantId);
+      const selected = sp?.variant_pricing ? pack : item.variantId ? null : sp;
+      if (!sp?.is_available || !selected || selected.price == null ||
+          (selected.stock_quantity != null && selected.stock_quantity < item.quantity)) {
         unavailableIds.push(item.id);
         messages.push(`"${item.productName}" is no longer available.`);
       }

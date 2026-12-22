@@ -1,3 +1,4 @@
+import { earningLabel } from '../../lib/earnings';
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
@@ -132,7 +133,7 @@ export default function AcceptOrderScreen({ route, navigation }) {
       <ScrollView contentContainerStyle={styles.scroll}>
         <View style={styles.summaryCard}>
           <Text style={styles.summaryLabel}>Delivery Earning</Text>
-          <Text style={styles.summaryValue}>₹{parseFloat(orderInfo.delivery_partner_earning || orderInfo.delivery_charge || 0).toLocaleString('en-IN')}</Text>
+          <Text style={styles.summaryValue}>{earningLabel(orderInfo)}</Text>
           <View style={styles.distanceDetails}>
             <View style={styles.distanceBadge}>
               <Text style={styles.distanceText}>Pickup: {parseFloat(orderInfo.distance_km || 0).toFixed(1)} km</Text>

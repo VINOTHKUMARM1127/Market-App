@@ -1,3 +1,4 @@
+import { useLanguage } from '../../lib/language';
 import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
 import React, { useState, useCallback } from 'react';
 import {
@@ -51,6 +52,7 @@ import Animated, {
 
 
 export default function ProfileScreen({ navigation }) {
+  const { t } = useLanguage();
   const dispatch = useDispatch();
   const { isDesktop, showFooter } = useResponsiveLayout();
   const { profile, user, error: profileError } = useSelector((state) => state.auth);
@@ -208,7 +210,7 @@ export default function ProfileScreen({ navigation }) {
             activeOpacity={0.7}
           >
             <Edit3 size={14} color={activeColor} />
-            <Text style={[styles.editBadgeText, { color: activeColor }]}>Edit</Text>
+            <Text style={[styles.editBadgeText, { color: activeColor }]}>{t('Edit')}</Text>
           </TouchableOpacity>
         </View>
       </Animated.View>
@@ -224,7 +226,7 @@ export default function ProfileScreen({ navigation }) {
           entering={FadeInDown.duration(300).springify()}
           style={styles.editCard}
         >
-          <Text style={styles.editTitle}>Edit Profile</Text>
+          <Text style={styles.editTitle}>{t('Edit Profile')}</Text>
 
           <View style={styles.inputGroup}>
             <Text style={styles.inputLabel}>Full Name</Text>
@@ -261,7 +263,7 @@ export default function ProfileScreen({ navigation }) {
               onPress={() => setEditing(false)}
               activeOpacity={0.7}
             >
-              <Text style={styles.cancelText}>Cancel</Text>
+              <Text style={styles.cancelText}>{t('Cancel')}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={[styles.saveBtn, { backgroundColor: activeColor }]}
@@ -272,7 +274,7 @@ export default function ProfileScreen({ navigation }) {
               {saving ? (
                 <ActivityIndicator color={COLORS.white} size="small" />
               ) : (
-                <Text style={styles.saveText}>Save Changes</Text>
+                <Text style={styles.saveText}>{t('Save Changes')}</Text>
               )}
             </TouchableOpacity>
           </View>
@@ -283,7 +285,7 @@ export default function ProfileScreen({ navigation }) {
       <View style={isDesktop ? styles.deskRight : undefined}>
       {/* ──── Quick Actions ──── */}
       <Animated.View entering={FadeInDown.delay(100).duration(400)}>
-        <Text style={styles.sectionTitle}>My Activity</Text>
+        <Text style={styles.sectionTitle}>{t('My Activity')}</Text>
         <View style={styles.quickActionsRow}>
           <TouchableOpacity
             style={styles.quickAction}
@@ -293,7 +295,7 @@ export default function ProfileScreen({ navigation }) {
             <View style={[styles.quickActionIcon, { backgroundColor: '#E8F5E9' }]}>
               <ShoppingBag size={22} color={activeColor} />
             </View>
-            <Text style={styles.quickActionLabel}>Orders</Text>
+            <Text style={styles.quickActionLabel}>{t('Orders')}</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -304,7 +306,7 @@ export default function ProfileScreen({ navigation }) {
             <View style={[styles.quickActionIcon, { backgroundColor: '#FCE4EC' }]}>
               <Heart size={22} color="#E91E63" />
             </View>
-            <Text style={styles.quickActionLabel}>Wishlist</Text>
+            <Text style={styles.quickActionLabel}>{t('Wishlist')}</Text>
             {wishlistIds.length > 0 && (
               <View style={[styles.quickActionBadge, { backgroundColor: activeColor }]}>
                 <Text style={styles.quickActionBadgeText}>{wishlistIds.length}</Text>
@@ -320,7 +322,7 @@ export default function ProfileScreen({ navigation }) {
             <View style={[styles.quickActionIcon, { backgroundColor: '#E3F2FD' }]}>
               <MapPin size={22} color="#1976D2" />
             </View>
-            <Text style={styles.quickActionLabel}>Addresses</Text>
+            <Text style={styles.quickActionLabel}>{t('Addresses')}</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -331,37 +333,37 @@ export default function ProfileScreen({ navigation }) {
             <View style={[styles.quickActionIcon, { backgroundColor: '#FFF3E0' }]}>
               <Star size={22} color="#F57C00" />
             </View>
-            <Text style={styles.quickActionLabel}>Reviews</Text>
+            <Text style={styles.quickActionLabel}>{t('Reviews')}</Text>
           </TouchableOpacity>
         </View>
       </Animated.View>
 
       {/* ──── Menu Section ──── */}
       <Animated.View entering={FadeInDown.delay(200).duration(400)}>
-        <Text style={styles.sectionTitle}>Settings</Text>
+        <Text style={styles.sectionTitle}>{t('Settings')}</Text>
         <View style={styles.menuCard}>
           <MenuItem
             icon={<Bell size={20} color={activeColor} />}
-            label="Notifications"
+            label={t('Notifications')}
             onPress={() => navigation.navigate('OrdersTab', { screen: 'Notifications' })}
           />
           <View style={styles.menuDivider} />
           <MenuItem
             icon={<MessageSquare size={20} color={activeColor} />}
-            label="Help & Support"
+            label={t('Help & Support')}
             onPress={() => navigation.navigate('Support')}
           />
           <View style={styles.menuDivider} />
           <MenuItem
             icon={<Globe size={20} color={activeColor} />}
-            label="Language"
+            label={t('Language')}
             onPress={() => navigation.navigate('Language')}
           />
           <View style={styles.menuDivider} />
           <MenuItem
             icon={<Shield size={20} color={activeColor} />}
-            label="Privacy & Security"
-            subtitle="Manage your data preferences"
+            label={t('Privacy & Security')}
+            subtitle={t('Manage your data preferences')}
             onPress={() => navigation.navigate('PrivacySecurity')}
           />
         </View>
@@ -375,7 +377,7 @@ export default function ProfileScreen({ navigation }) {
           activeOpacity={0.7}
         >
           <LogOut size={20} color={COLORS.danger} />
-          <Text style={styles.logoutText}>Log Out</Text>
+          <Text style={styles.logoutText}>{t('Log Out')}</Text>
         </TouchableOpacity>
       </Animated.View>
 

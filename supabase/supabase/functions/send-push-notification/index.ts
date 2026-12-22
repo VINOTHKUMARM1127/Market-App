@@ -1,33 +1,14 @@
-import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { claimJob } from "../_shared/edge-job.ts";
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-}
-
-serve(async (req) => {
-  // Handle CORS preflight
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders })
-  }
-
+Deno.serve(async (req) => {
+  const job = await claimJob(req, "send-push-notification");
+  if (job instanceof Response) return job;
+  const { admin: supabaseClient, notificationId } = job;
+  const corsHeaders = { "Cache-Control": "no-store" };
   try {
-    const payload = await req.json()
-    const notification = payload.record // Assuming this is called via Supabase DB webhook on the notifications table
-
-    if (!notification || !notification.user_id || (!notification.title && !notification.body)) {
-      return new Response(JSON.stringify({ error: 'Invalid payload' }), {
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        status: 400,
-      })
-    }
-
-    // Initialize Supabase client with Service Role to read all push tokens
-    const supabaseClient = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
-    )
+    const { data: notification, error } = await supabaseClient.from("notifications")
+      .select("id, user_id, title, body, metadata, type").eq("id", notificationId).single();
+    if (error || !notification) return new Response(null, { status: 404 });
 
     // Fetch tokens for the user
     const { data: tokens, error: tokensError } = await supabaseClient
@@ -66,12 +47,13 @@ serve(async (req) => {
       body: JSON.stringify(messages),
     })
 
+    if (!expoResponse.ok) return new Response(null, { status: 502 });
     const expoResult = await expoResponse.json()
     
     // Check for unregistered tokens to clean up
-    const tokensToRemove = []
+    const tokensToRemove: string[] = []
     if (expoResult.data) {
-      expoResult.data.forEach((receipt, index) => {
+      expoResult.data.forEach((receipt: { status: string; details?: { error?: string } }, index: number) => {
         if (receipt.status === 'error' && receipt.details && receipt.details.error === 'DeviceNotRegistered') {
           tokensToRemove.push(tokens[index].token)
         }
@@ -91,7 +73,7 @@ serve(async (req) => {
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
     )
   } catch (error) {
-    return new Response(JSON.stringify({ error: error.message }), {
+    return new Response(JSON.stringify({ error: 'Push delivery failed' }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       status: 500,
     })

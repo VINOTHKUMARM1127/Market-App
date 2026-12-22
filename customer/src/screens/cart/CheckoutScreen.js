@@ -163,6 +163,16 @@ export default function CheckoutScreen({ navigation }) {
     return () => { addressRequest.current += 1; };
   }, [fetchAddresses]));
 
+  const [minimum, setMinimum] = useState(null);
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    supabase.from('app_settings').select('value').eq('key','min_order_amount').single()
+      .then(({ data }) => {
+        if (active) setMinimum(Number.isFinite(data?.value) && data.value >= 0 ? data.value : null);
+      });
+    return () => { active = false; };
+  }, []));
+
   const orderGroups = paymentMethod === 'razorpay'
     ? [itemsBySection[selectedSectionIdx] || itemsBySection[0]].filter(Boolean)
     : itemsBySection;
@@ -180,7 +190,8 @@ export default function CheckoutScreen({ navigation }) {
   const platformFee = orderGroups.reduce((total, group) =>
     total + Math.round(group.subtotal * platformFeePercent) / 100, 0);
   const grandTotal = subtotal + deliveryCharge + platformFee;
-  const canCheckout = Boolean(profile?.id && pricingAvailable && selectedAddress &&
+  const belowMinimum = minimum != null && Math.round(subtotal * 100) < Math.round(minimum * 100);
+  const canCheckout = Boolean(!belowMinimum && profile?.id && pricingAvailable && selectedAddress &&
     orderGroups.length && !checking && !checkingVerification && !submitting &&
     (paymentMethod !== 'cod' || liveIsVerified));
 
@@ -203,6 +214,7 @@ export default function CheckoutScreen({ navigation }) {
         items: group.items.map((item) => ({
           product_id: item.productId,
           variant_id: item.variantId || null,
+          quoted_unit_price: item.unitPrice,
           quantity: item.quantity,
         })).sort((a, b) => (a.product_id + a.variant_id).localeCompare(b.product_id + b.variant_id)),
       })).sort((a, b) => String(a.section_id).localeCompare(String(b.section_id)));
@@ -253,6 +265,9 @@ export default function CheckoutScreen({ navigation }) {
 
   const placeOrderPanel = (
       <View style={[styles.footer, isDesktop && styles.footerDesktop]}>
+        {belowMinimum && <Text accessibilityRole="alert" style={{ color: COLORS.danger, marginBottom: 8 }}>
+          Minimum item subtotal is ₹{minimum.toLocaleString('en-IN')}. Delivery and fees are excluded.
+        </Text>}
         <View style={styles.footerContent}>
           <View style={styles.footerTotalCol}>
             <Text style={styles.footerTotalLabel}>Total Amount</Text>

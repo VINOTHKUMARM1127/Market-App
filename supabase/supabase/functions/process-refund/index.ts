@@ -37,7 +37,7 @@ Deno.serve(async (req) => {
     });
   }
 
-  const { order_id, reason } = body;
+  const { order_id } = body;
   if (!order_id) {
     return new Response(JSON.stringify({ error: "order_id is required" }), {
       status: 400,
@@ -65,7 +65,7 @@ Deno.serve(async (req) => {
 
   const { data: payment } = await adminClient
     .from("payments")
-    .select("gateway_ref, amount")
+    .select("id, gateway_ref, amount")
     .eq("order_id", order_id)
     .eq("method", "razorpay")
     .eq("status", "captured")
@@ -83,6 +83,7 @@ Deno.serve(async (req) => {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        "X-Refund-Idempotency": payment.id,
         Authorization: "Basic " + btoa(`${RAZORPAY_KEY_ID}:${RAZORPAY_KEY_SECRET}`),
       },
       body: JSON.stringify({ amount: Math.round(Number(payment.amount) * 100), receipt: order_id }),
@@ -97,9 +98,14 @@ Deno.serve(async (req) => {
       });
     }
 
-    const { error: refundErr } = await adminClient.rpc("admin_mark_refunded", {
-      p_order_id: order_id,
-      p_note: reason || "Processed via Razorpay",
+    const refund = await rzpResponse.json();
+    if (!refund.id || refund.payment_id !== payment.gateway_ref || refund.currency !== "INR" ||
+        refund.amount !== Math.round(Number(payment.amount) * 100) || refund.status !== "processed") {
+      return Response.json({ error: "Refund not confirmed. Check Razorpay before retrying." },
+        { status: 409, headers: CORS_HEADERS });
+    }
+    const { error: refundErr } = await adminClient.rpc("record_razorpay_refund", {
+      p_payment_id: payment.id, p_gateway_refund_id: refund.id, p_actor: user.id,
     });
 
     if (refundErr) {

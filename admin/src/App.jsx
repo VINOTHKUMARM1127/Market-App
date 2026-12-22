@@ -1,3 +1,4 @@
+import StaffSetup from './pages/telecalling/StaffSetup';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ToastProvider } from './components/ui/Toast';
@@ -70,6 +71,7 @@ function AppRoutes() {
 
   return (
     <Routes>
+      <Route path="/staff-setup" element={<StaffSetup />} />
       {/* Auth */}
       <Route
         path="/login"

@@ -1,0 +1,10 @@
+{
+  "name": "door2life-regression",
+  "private": true,
+  "scripts": {
+    "test": "node --test clients.test.mjs && node backend.cjs && node variants.cjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.4"
+  }
+}

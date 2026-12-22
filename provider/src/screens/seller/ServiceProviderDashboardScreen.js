@@ -1,11 +1,13 @@
+import AppointmentPicker, { Calendar } from '../../components/AppointmentPicker';
 import React, { useCallback, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, RefreshControl, TextInput, TouchableOpacity } from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
+import { View, Text, StyleSheet, ScrollView, RefreshControl, Linking, TouchableOpacity } from 'react-native';
+import { useLiveList } from '../../lib/useLiveList';
+import { readPages } from '../../lib/pages';
 import { useSelector } from 'react-redux';
 import RefreshButton from '../../components/RefreshButton';
 import ScreenStatus from '../../components/ScreenStatus';
 import { withTimeout } from '../../lib/fetchWithTimeout';
-import { format, isValid, parse } from 'date-fns';
+import { format, isValid, addHours, startOfHour } from 'date-fns';
 import supabase from '../../lib/supabase';
 import { Alert } from '../../lib/alert';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
@@ -14,6 +16,10 @@ export default function ServiceProviderDashboardScreen() {
   const { serviceProvider } = useSelector((state) => state.auth);
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
+  const latest = React.useRef(0);
+  const [day, setDay] = useState(new Date());
+  const [defaultTime] = useState(() => addHours(startOfHour(new Date()), 2));
+  const [filter, setFilter] = useState('All');
   const [jobs, setJobs] = useState([]);
   const [appointments, setAppointments] = useState({});
   const [busy, setBusy] = useState(null);
@@ -24,18 +30,20 @@ export default function ServiceProviderDashboardScreen() {
 
   const loadDashboard = useCallback(async () => {
     if (!serviceProvider?.id) return;
+    const id = ++latest.current;
     setLoading(true);
     setCategoryError(null);
     setJobError(null);
 
     const [categoriesResult, jobsResult] = await Promise.allSettled([
       withTimeout(supabase.from('service_provider_categories').select('category:categories(name)').eq('provider_id', serviceProvider.id)),
-      withTimeout(supabase.from('service_requests')
-        .select('id, status, provider_response, preferred_time, scheduled_at, address, phone, notes, category:categories(name)')
-        .eq('provider_id', serviceProvider.id).order('created_at', { ascending: false })),
+      readPages(() => supabase.from('service_requests')
+        .select('id,status,provider_response,preferred_time,scheduled_at,address,phone,notes,category:categories(name)', { count: 'exact' })
+        .eq('provider_id', serviceProvider.id).order('created_at', { ascending: false }).order('id'), 50),
     ]);
+    if (latest.current !== id) return;
     const categoryFailure = categoriesResult.status === 'rejected' ? categoriesResult.reason : categoriesResult.value.error;
-    const jobFailure = jobsResult.status === 'rejected' ? jobsResult.reason : jobsResult.value.error;
+    const jobFailure = jobsResult.status === 'rejected' ? jobsResult.reason : null;
     const legacy = ['42703', 'PGRST204'].includes(jobFailure?.code) &&
       /provider_response|scheduled_at/.test(jobFailure?.message);
 
@@ -43,26 +51,36 @@ export default function ServiceProviderDashboardScreen() {
     else setCategories((categoriesResult.value.data || []).map((row) => row.category?.name).filter(Boolean));
     setRequiresUpdate(legacy);
     if (jobFailure && !legacy) setJobError(jobFailure.message);
-    if (!jobFailure) setJobs(jobsResult.value.data || []);
+    if (!jobFailure) setJobs(jobsResult.value);
     setLoading(false);
   }, [serviceProvider?.id]);
 
-  useFocusEffect(useCallback(() => {
-    loadDashboard();
-  }, [loadDashboard]));
+  useLiveList('service_requests', 'provider_id', serviceProvider?.id, loadDashboard);
+  const visible = jobs.filter(job => {
+    if (filter === 'All') return true;
+    if (filter === 'Pending') return ['pending','contacted'].includes(job.status);
+    if (filter === 'Completed') return job.status === 'completed';
+    if (filter === 'Calendar') return job.status === 'in_progress' && job.scheduled_at && new Date(job.scheduled_at).toDateString() === day.toDateString();
+    if (job.status !== 'in_progress') return false;
+    const upcoming = job.scheduled_at && Date.parse(job.scheduled_at) > Date.now();
+    return filter === 'Accepted' ? upcoming : !upcoming;
+  });
+  if (filter === 'Calendar') visible.sort((a,b) => Date.parse(a.scheduled_at) - Date.parse(b.scheduled_at));
+  const open = url => Linking.openURL(url).catch(() => Alert.alert('Could not open this link'));
 
-  function appointmentText(job) {
+
+  function appointmentDate(job) {
     const time = job.scheduled_at || job.preferred_time;
-    return appointments[job.id] ?? (time ? format(new Date(time), 'dd/MM/yyyy HH:mm') : '');
+    return appointments[job.id] ?? (time ? new Date(time) : defaultTime);
   }
 
   async function updateJob(job, action) {
     if (busy) return;
     let scheduledAt = null;
     if (action === 'accept' || action === 'reschedule') {
-      const date = parse(appointmentText(job).trim(), 'dd/MM/yyyy HH:mm', new Date());
+      const date = appointmentDate(job);
       if (!isValid(date) || date <= new Date()) {
-        setJobActionError({ id: job.id, message: 'Enter a future appointment as DD/MM/YYYY HH:mm.' });
+        setJobActionError({ id: job.id, message: 'Choose a future appointment date and time.' });
         return;
       }
       scheduledAt = date.toISOString();
@@ -132,20 +150,32 @@ export default function ServiceProviderDashboardScreen() {
       </View>
       
       <Text style={styles.sectionTitle}>Service Jobs</Text>
+      <View style={styles.tagsContainer}>
+        {['All','Pending','Accepted','Ongoing','Completed','Calendar'].map(label => (
+          <TouchableOpacity key={label} style={[styles.tag, filter === label && { backgroundColor: COLORS.brand }]}
+            accessibilityRole="button" accessibilityState={{ selected: filter === label }} onPress={() => setFilter(label)}>
+            <Text style={[styles.tagText, filter === label && { color: '#fff' }]}>{label}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+      {filter === 'Calendar' && <Calendar date={day} onPick={setDay}
+        events={jobs.filter(j => j.status === 'in_progress' && j.scheduled_at).map(j => j.scheduled_at)} />}
       {requiresUpdate && <ScreenStatus message="Service jobs require the marketplace database update." />}
       {jobError && <ScreenStatus message={jobError} onRetry={loadDashboard} />}
-      {!requiresUpdate && !jobError && jobs.length === 0 && (
-        loading ? <ScreenStatus loading message="Loading jobs…" /> : <Text style={styles.emptyText}>No assigned jobs yet.</Text>
+      {!requiresUpdate && !jobError && visible.length === 0 && (
+        loading ? <ScreenStatus loading message="Loading jobs…" /> : <Text style={styles.emptyText}>No matching jobs.</Text>
       )}
-      {!requiresUpdate && !jobError && jobs.map((job) => (
+      {!requiresUpdate && !jobError && visible.map((job) => (
         <View key={job.id} style={styles.categoriesCard}>
           <Text style={styles.statusTitle}>{job.category?.name || 'Service request'}</Text>
           <Text style={styles.statusDesc}>{job.status.replace(/_/g, ' ')}</Text>
           {jobActionError?.id === job.id && (
             <Text accessibilityRole="alert" style={styles.errorText}>{jobActionError.message}</Text>
           )}
-          {job.address && <Text style={styles.statusDesc}>{job.address}</Text>}
-          {job.phone && <Text style={styles.statusDesc}>{job.phone}</Text>}
+          {job.address && <Text accessibilityRole="link" style={styles.tagText}
+            onPress={() => open('https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(job.address))}>Map · {job.address}</Text>}
+          {job.phone && <Text accessibilityRole="link" style={styles.tagText}
+            onPress={() => open('tel:' + job.phone.replace(/[^+0-9]/g,''))}>Call · {job.phone}</Text>}
           {job.notes && <Text style={styles.statusDesc}>{job.notes}</Text>}
           {job.scheduled_at && (
             <Text style={styles.statusDesc}>Appointment {format(new Date(job.scheduled_at), 'dd MMM yyyy, HH:mm')}</Text>
@@ -153,15 +183,8 @@ export default function ServiceProviderDashboardScreen() {
           {((job.status === 'contacted' && job.provider_response === 'pending') ||
             (job.status === 'in_progress' && job.provider_response === 'accepted')) && (
             <>
-              <TextInput
-                autoCapitalize="none"
-                accessibilityLabel="Appointment date and time"
-                placeholder="DD/MM/YYYY HH:mm"
-                placeholderTextColor={COLORS.textSecondary}
-                style={styles.appointmentInput}
-                value={appointmentText(job)}
-                onChangeText={(text) => setAppointments((current) => ({ ...current, [job.id]: text }))}
-              />
+              <AppointmentPicker date={appointmentDate(job)}
+                onPick={date => setAppointments(current => ({ ...current, [job.id]: date }))} />
               <View style={styles.tagsContainer}>
                 <TouchableOpacity accessibilityRole="button" disabled={Boolean(busy) || loading} style={styles.tag}
                   onPress={() => updateJob(job, job.status === 'in_progress' ? 'reschedule' : 'accept')}>

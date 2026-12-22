@@ -1,12 +1,14 @@
+import { readPages } from './pages';
 import supabase from './supabase';
 import { withTimeout } from './fetchWithTimeout';
 
 const orderColumns = 'id, store_id, status, total, delivery_charge, platform_fee, payment_method, delivery_address, notes, created_at, order_items(*)';
 
 export async function readOrders(storeId, orderId) {
-  let query = supabase.from('orders').select(orderColumns).eq('store_id', storeId);
-  query = orderId ? query.eq('id', orderId).maybeSingle() : query.order('created_at', { ascending: false });
-  const { data, error } = await withTimeout(query);
+  if (!orderId) return readPages(() => supabase.from('orders').select(orderColumns, { count: 'exact' })
+    .eq('store_id', storeId).order('created_at', { ascending: false }).order('id'), 50);
+  const { data, error } = await withTimeout(supabase.from('orders').select(orderColumns)
+    .eq('store_id', storeId).eq('id', orderId).maybeSingle());
   if (error) throw error;
   return data;
 }

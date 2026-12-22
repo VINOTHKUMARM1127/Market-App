@@ -151,7 +151,7 @@ export default function OrderDetailScreen({ route, navigation }) {
             {order.order_items?.map((item) => (
               <View key={item.id} style={styles.itemRow}>
                 <View style={styles.itemDetails}>
-                  <Text style={styles.itemName}>{item.product_name}</Text>
+                  <Text style={styles.itemName}>{item.product_name}{item.variant_label ? ' · ' + item.variant_label : ''}</Text>
                   <Text style={styles.itemQty}>{item.quantity} x {money(item.unit_price)}</Text>
                 </View>
                 <Text style={styles.itemTotal}>{money(item.total_price)}</Text>

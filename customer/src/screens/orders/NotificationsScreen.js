@@ -12,6 +12,10 @@ import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 export default function NotificationsScreen() {
   const { profile } = useSelector((state) => state.auth);
   const activeColor = useSelector(selectActiveColor);
+  const [more, setMore] = useState(false);
+  const cursor = React.useRef(null);
+  const serial = React.useRef(0);
+  const [paging, setPaging] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const [loadedFor, setLoadedFor] = useState(null);
   const [loadError, setLoadError] = useState(null);
@@ -19,23 +23,33 @@ export default function NotificationsScreen() {
   const userId = profile?.id;
   const [refreshing, setRefreshing] = useState(false);
 
-  const fetchNotifications = useCallback(async () => {
+  const fetchNotifications = useCallback(async (append) => {
     if (!userId) return;
     const requestId = ++request.current;
     setLoadError(null);
     try {
-      const { data, error } = await supabase
-        .from('notifications')
-        .select('*')
-        .eq('user_id', userId)
-        .order('created_at', { ascending: false })
-        .limit(50);
+      const seq = ++serial.current;
+      const after = append === true ? cursor.current : null;
+      setPaging(true);
+      let query = supabase.from('notifications').select('*').eq('user_id', userId)
+        .order('created_at', { ascending: false }).order('id', { ascending: false });
+      if (after) query = query.or('created_at.lt.' + after.created_at +
+        ',and(created_at.eq.' + after.created_at + ',id.lt.' + after.id + ')');
+      const { data: page, error } = await query.limit(51);
+      if (seq !== serial.current) return;
+      setPaging(false);
+      const data = page?.slice(0, 50);
+      if (!error) {
+        cursor.current = data[data.length - 1];
+        setMore(page.length > 50);
+      }
       if (error) throw error;
       if (requestId === request.current) {
-        setNotifications(data || []);
+        setNotifications(previous => after ? [...previous, ...data] : data);
         setLoadedFor(userId);
       }
     } catch {
+      setPaging(false);
       if (requestId === request.current) setLoadError({ userId });
     }
   }, [userId]);
@@ -56,13 +70,17 @@ export default function NotificationsScreen() {
   );
 
   async function markRead(id) {
-    await supabase.from('notifications').update({ is_read: true }).eq('id', id);
+    const { error } = await supabase.from('notifications').update({ is_read: true }).eq('id', id).eq('user_id',userId).select('id').single();
+    if (error) return setLoadError({ userId });
     setNotifications((prev) => prev.map((n) => n.id === id ? { ...n, is_read: true } : n));
   }
 
   return (
     <RequireLogin>
       <FlatList
+        ListFooterComponent={more && !paging ? <TouchableOpacity accessibilityRole="button" onPress={() => fetchNotifications(true)}>
+          <Text style={{ color: COLORS.brand, padding: 16, textAlign: 'center' }}>Load older notifications</Text>
+        </TouchableOpacity> : null}
         style={styles.container}
       data={loadedFor === userId ? notifications : []}
         ListHeaderComponent={errorBanner || null}

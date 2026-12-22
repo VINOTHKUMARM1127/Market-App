@@ -1,3 +1,4 @@
+import { readPages } from '../../lib/pages';
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import supabase from '../../lib/supabase';
 import { withTimeout } from '../../lib/fetchWithTimeout';
@@ -14,29 +15,25 @@ export const fetchOrders = createAsyncThunk('seller/fetchOrders', async ({ store
   (await readOrders(storeId)) || []
 ));
 
-const inventoryColumns = 'id, store_id, product_id, price, is_available, product:products(name, description, images, unit)';
+const inventoryColumns = 'id, store_id, product_id, price, is_available, packs:store_variant_inventory(variant_id, price, stock_quantity), product:products(name, description, images, unit, variants:product_variants(id, label, is_active, sort_order))';
 export const fetchInventory = createAsyncThunk('seller/fetchInventory', async (storeId) => {
-  const inventoryQuery = (columns) => supabase.from('store_products').select(columns)
-    .eq('store_id', storeId).order('created_at', { ascending: false });
-  try {
-    const items = await read(inventoryQuery(inventoryColumns + ', stock_quantity'));
-    return { items: items || [], supportsStock: true };
-  } catch (error) {
-    if (!['42703', 'PGRST204'].includes(error.code) || !error.message?.includes('stock_quantity')) throw error;
-    const items = await read(inventoryQuery(inventoryColumns));
-    return { items: items || [], supportsStock: false };
-  }
+  const items = await readPages(() => supabase.from('store_products')
+    .select(inventoryColumns + ',stock_quantity', { count: 'exact' })
+    .eq('store_id', storeId).order('created_at', { ascending: false }).order('id'));
+  return { items, supportsStock: true };
 });
 
 export const fetchCommission = createAsyncThunk('seller/fetchCommission', async (storeId) => {
-  const [agreement, commissions] = await Promise.all([
+  const [agreement, summary] = await Promise.all([
     read(supabase.from('commission_agreements').select('*').eq('store_id', storeId)
       .eq('status', 'active').order('effective_from', { ascending: false }).limit(1).maybeSingle()),
-    read(supabase.from('commissions').select('amount').eq('store_id', storeId)),
+    read(supabase.rpc('seller_summary', { p_store_id: storeId }).single()),
   ]);
   return {
     agreement,
-    totalCommission: (commissions || []).reduce((sum, commission) => sum + Number(commission.amount || 0), 0),
+    totalCommission: Number(summary.commission),
+    pendingOrders: summary.pending_count, confirmedOrders: summary.confirmed_count,
+    totalRevenue: Number(summary.sales),
   };
 });
 

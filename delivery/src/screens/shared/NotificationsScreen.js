@@ -9,7 +9,12 @@ import { format } from 'date-fns';
 export default function NotificationsScreen({ navigation }) {
   const { profile } = useSelector((state) => state.auth);
   
+  const [more, setMore] = useState(false);
+  const cursor = React.useRef(null);
+  const serial = React.useRef(0);
+  const [paging, setPaging] = useState(false);
   const [notifications, setNotifications] = useState([]);
+  const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -18,18 +23,27 @@ export default function NotificationsScreen({ navigation }) {
     }
   }, [profile?.id]);
 
-  async function loadNotifications() {
+  async function loadNotifications(append) {
     setLoading(true);
+    setFailed(false);
     try {
-      const { data, error } = await supabase
-        .from('notifications')
-        .select('*')
-        .eq('user_id', profile.id)
-        .order('created_at', { ascending: false })
-        .limit(50);
-        
+      const seq = ++serial.current;
+      const after = append === true ? cursor.current : null;
+      setPaging(true);
+      let query = supabase.from('notifications').select('*').eq('user_id', profile.id)
+        .order('created_at', { ascending: false }).order('id', { ascending: false });
+      if (after) query = query.or('created_at.lt.' + after.created_at +
+        ',and(created_at.eq.' + after.created_at + ',id.lt.' + after.id + ')');
+      const { data: page, error } = await query.limit(51);
+      if (seq !== serial.current) return;
+      setPaging(false);
+      const data = page?.slice(0, 50);
+      if (!error) {
+        cursor.current = data[data.length - 1];
+        setMore(page.length > 50);
+      }
       if (error) throw error;
-      setNotifications(data || []);
+      setNotifications(previous => after ? [...previous, ...data] : data);
       
       // Mark as read in the background
       const unreadIds = (data || []).filter(n => !n.is_read).map(n => n.id);
@@ -43,7 +57,8 @@ export default function NotificationsScreen({ navigation }) {
           });
       }
     } catch (err) {
-      Alert.alert('Error', err.message);
+      setPaging(false);
+      setFailed(true);
     } finally {
       setLoading(false);
     }
@@ -69,13 +84,17 @@ export default function NotificationsScreen({ navigation }) {
       </View>
 
       <FlatList
+        ListFooterComponent={more && !paging ? <TouchableOpacity accessibilityRole="button" onPress={() => loadNotifications(true)}>
+          <Text style={{ color: COLORS.brand, padding: 16, textAlign: 'center' }}>Load older notifications</Text>
+        </TouchableOpacity> : null}
+        ListHeaderComponent={failed ? <Text accessibilityRole="button" onPress={loadNotifications}>Could not load notifications. Tap to retry.</Text> : null}
         data={notifications}
         keyExtractor={item => item.id}
         renderItem={renderItem}
         contentContainerStyle={styles.list}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={loadNotifications} tintColor={COLORS.brand} />}
         ListEmptyComponent={
-          loading ? null : (
+          loading || failed ? null : (
             <View style={styles.emptyContainer}>
               <Bell color={COLORS.textMuted} size={48} style={styles.emptyIcon} />
               <Text style={styles.emptyTitle}>No notifications</Text>

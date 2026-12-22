@@ -13,7 +13,24 @@ export const policyTitles = {
   Shipping: 'Shipping policy',
 };
 
+const information = {
+  Privacy: 'Door2Life uses your contact information, address and location to manage orders, find delivery coverage and arrange services. Closing your customer profile retains order and payment records.',
+  Terms: 'Check the store, quantities, delivery address and total before placing an order. Items from different sections can be split into separate orders. Service requests need appointment confirmation.',
+  RefundPolicy: 'For a payment problem, open Help & Support and include the order reference. Keep your payment reference for follow-up. Never share a card PIN or one-time code.',
+  Shipping: 'Availability depends on the selected delivery address. Delivery charges and platform fees are shown at checkout. Check Orders for tracking and only share the delivery code at handoff.',
+};
+
 export default function PolicyScreen({ route }) {
+  const [approved, setApproved] = useState(null);
+  React.useEffect(() => {
+    let active = true;
+    setApproved(null);
+    supabase.from('app_settings').select('value').eq('key', 'policy_' + route.name).maybeSingle()
+      .then(({ data }) => {
+        if (active && typeof data?.value === 'string' && data.value.trim()) setApproved(data.value);
+      });
+    return () => { active = false; };
+  }, [route.name]);
   const signedIn = useSelector((state) => Boolean(state.auth.session));
   const [confirmation, setConfirmation] = useState('');
   const [closing, setClosing] = useState(false);
@@ -44,7 +61,8 @@ export default function PolicyScreen({ route }) {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <Text accessibilityRole="header" style={styles.title}>{policyTitles[route.name]}</Text>
-      <Text style={styles.placeholder}>Placeholder for the owner. Add the approved policy text here.</Text>
+      <Text style={styles.body}>{approved || information[route.name]}</Text>
+      {!approved && <Text style={styles.body}>The full policy is currently unavailable. Contact Help &amp; Support before ordering if you need clarification.</Text>}
       {route.name === 'Privacy' && signedIn && (
         <View style={styles.account}>
           <Text accessibilityRole="header" style={styles.sectionTitle}>Close your account</Text>
@@ -67,7 +85,6 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
   content: { width: '100%', maxWidth: 720, alignSelf: 'center', padding: SPACING.xl, paddingBottom: 100 },
   title: { ...FONTS.h1, marginBottom: SPACING.md, color: COLORS.textPrimary },
-  placeholder: { ...FONTS.regular, color: COLORS.textSecondary },
   account: { marginTop: SPACING.xxl, padding: SPACING.lg, gap: SPACING.md, backgroundColor: COLORS.surface, borderRadius: RADIUS.md, borderWidth: 1, borderColor: COLORS.borderLight },
   sectionTitle: { ...FONTS.h3, color: COLORS.textPrimary },
   body: { ...FONTS.regular, color: COLORS.textSecondary },

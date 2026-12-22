@@ -16,8 +16,10 @@ import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 export default function AddProductScreen({ navigation }) {
   const dispatch = useDispatch();
   const { store } = useSelector((state) => state.auth);
-  const { inventory, inventorySupportsStock } = useSelector((state) => state.seller);
+  const { inventory, inventorySupportsStock, inventoryLoading, errors } = useSelector((state) => state.seller);
   
+  const [page, setPage] = useState(0);
+  const [more, setMore] = useState(false);
   const [search, setSearch] = useState('');
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -45,12 +47,15 @@ export default function AddProductScreen({ navigation }) {
     const timer = setTimeout(async () => {
       try {
         let query = supabase.from('products').select('id, name, description, images, unit')
-          .eq('is_active', true).order('name').limit(50);
+          .eq('is_active', true).order('name').order('id').range(page * 50, page * 50 + 50);
         if (store?.section_id) query = query.eq('section_id', store.section_id);
         if (search.trim()) query = query.ilike('name', `%${search.trim()}%`);
         const { data, error } = await withTimeout(query);
         if (error) throw error;
-        if (active) setProducts(data || []);
+        if (active) {
+          setMore(data.length > 50);
+          setProducts(prev => page ? [...prev, ...data.slice(0, 50)] : data.slice(0, 50));
+        }
       } catch {
         if (active) setCatalogError(true);
       } finally {
@@ -58,9 +63,13 @@ export default function AddProductScreen({ navigation }) {
       }
     }, search.trim() ? 250 : 0);
     return () => { active = false; clearTimeout(timer); };
-  }, [search, store?.section_id, attempt]);
+  }, [search, store?.section_id, attempt, page]);
 
   function promptPriceAndAdd(product) {
+    if (inventoryLoading || errors.inventory || !inventorySupportsStock) {
+      Alert.alert('Inventory unavailable', 'Wait for inventory to load or refresh it before adding products.');
+      return;
+    }
     if (existingProductIds.includes(product.id)) {
       Alert.alert('Already Added', 'This product is already in your inventory.');
       return;
@@ -159,16 +168,19 @@ export default function AddProductScreen({ navigation }) {
           placeholder="Search master catalog..."
           placeholderTextColor={COLORS.textMuted}
           value={search}
-          onChangeText={setSearch}
+          onChangeText={text => { setPage(0); setSearch(text); }}
         />
       </View>
 
       {catalogError ? (
         <ScreenStatus message="Unable to load catalog products." onRetry={() => setAttempt((value) => value + 1)} />
-      ) : loading ? (
+      ) : loading && !page ? (
         <ScreenStatus loading message="Loading catalog products…" />
       ) : (
         <FlatList
+          ListFooterComponent={more ? <TouchableOpacity disabled={loading} onPress={() => setPage(n => n + 1)}>
+            <Text style={{ color: COLORS.brand, padding: 16, textAlign: 'center' }}>{loading ? 'Loading…' : 'Load more products'}</Text>
+          </TouchableOpacity> : null}
           data={products}
           keyExtractor={item => item.id}
           renderItem={renderItem}

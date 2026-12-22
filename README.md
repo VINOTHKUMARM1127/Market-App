@@ -342,10 +342,10 @@ The documentation review on 26 November 2026 ran the Admin build and lint, Custo
 
 The repository contains live web deployments and native build configurations. The documentation review did not certify production readiness.
 
-- The hosted database is behind some migrations on `main`. The pending changes cover checkout minimum enforcement, missing fee reporting, a payment uniqueness index and account closure. The [deployment snapshot](supabase/README.md#hosted-snapshot-on-26-november-2026) identifies the versions.
+- [22 December 2026 release checks and remaining setup](RELEASE.md) supersede the November deployment snapshot.
 - Full hosted Google sign-in, OTP inbox delivery, Razorpay Test Mode and native background tracking need end-to-end checks on their target environments. A launch or export check does not establish those integrations.
-- Some delivery distances lack pricing rules. Set approved rates or explicitly configured free slabs. Policy screens contain placeholder text requiring owner review.
-- Remaining improvements include a reproducible sanitized migration baseline, an automated role-and-payment regression suite, and security hardening of maintenance ingress and storage access. These are recommendations.
+- Some delivery distances lack pricing rules. Set approved rates or explicitly configured free slabs. Policy screens await approved policy text.
+- Run the offline regression suite with `npm test --prefix tests` after installing test dependencies. A portable clean bootstrap and complete external integration testing remain open.
 
 ## Contributing
 

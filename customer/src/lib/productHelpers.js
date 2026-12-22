@@ -174,12 +174,11 @@ export async function fetchCatalogProducts({
     const resolvedCatIds = await resolveCategoryIds(categoryId);
 
     let query = supabase
-      .from('store_products')
-      .select('store_id, product_id, price, mrp, is_available, product:products!inner(id, name, images, section_id, category_id, unit, is_active, created_at, variants:product_variants(id, price, mrp, label, is_default, is_active))')
+      .from('store_catalog')
+      .select('store_id, product_id, price, mrp, is_available, variants, variant_pricing, stock_quantity, product:products!inner(id, name, images, section_id, category_id, unit, is_active, created_at)')
       .eq('store_id', storeContext.id)
       .eq('is_available', true)
-      .eq('product.is_active', true)
-      .eq('product.variants.is_active', true);
+      .eq('product.is_active', true);
 
     if (sectionId) query = query.eq('product.section_id', sectionId);
 
@@ -214,8 +213,8 @@ export async function fetchCatalogProducts({
       query = query.range(from, to);
     } else if (limit) {
       query = query.limit(limit);
-    } else {
-      query = query.limit(50); // Safety cap
+    } else if (!productIds?.length) {
+      query = query.limit(50);
     }
 
     const { data, error } = await query;
@@ -225,6 +224,9 @@ export async function fetchCatalogProducts({
       .filter(sp => sp.price > 0)
       .map(sp => ({
         ...sp.product,
+        variants: sp.variants,
+        variant_pricing: sp.variant_pricing,
+        stock_quantity: sp.stock_quantity,
         store_id: sp.store_id,
         price: sp.price,
         mrp: sp.mrp,
@@ -269,8 +271,8 @@ export async function fetchWishlistProducts({ productIds, storeContext }) {
         for (let i = 0; i < storeProductIds.length; i += 100) {
           const chunk = storeProductIds.slice(i, i + 100);
           const { data: spData, error: spError } = await supabase
-            .from('store_products')
-            .select('product_id, price, mrp, is_available')
+            .from('store_catalog')
+            .select('product_id, price, mrp, is_available, stock_quantity, variants, variant_pricing')
             .eq('store_id', storeContext.id)
             .eq('is_available', true)
             .in('product_id', chunk);
@@ -318,6 +320,9 @@ export async function fetchWishlistProducts({ productIds, storeContext }) {
 
       return {
         ...product,
+        ...(storeId ? { variants: storeAvailability.get(product.id)?.variants || [],
+          variant_pricing: storeAvailability.get(product.id)?.variant_pricing,
+          stock_quantity: storeAvailability.get(product.id)?.stock_quantity } : {}),
         store_id: storeId,
         price,
         mrp,

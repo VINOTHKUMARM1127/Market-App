@@ -79,8 +79,8 @@ export default function ProductDetailScreen({ route, navigation }) {
     async function load() {
       try {
         const query = storeId
-          ? supabase.from('store_products')
-            .select('price, mrp, stock_quantity, is_available, store:stores(name), product:products!inner(*, category:categories(item_type))')
+          ? supabase.from('store_catalog')
+            .select('price, mrp, stock_quantity, variants, variant_pricing, is_available, store:stores(name), product:products!inner(*, category:categories(item_type))')
             .eq('store_id', storeId).eq('product_id', productId).eq('product.is_active', true)
           : supabase.from('products')
             .select('*, category:categories(item_type), variants:product_variants(id, label, price, mrp, is_default, sort_order)')
@@ -95,7 +95,7 @@ export default function ProductDetailScreen({ route, navigation }) {
           return;
         }
 
-        const packs = (row.variants || []).filter((pack) => Number(pack.price) > 0)
+        const packs = ((storeId ? data.variants : row.variants) || []).filter((pack) => Number(pack.price) > 0)
           .sort((a, b) => a.sort_order - b.sort_order);
         const storePrice = storeId ? Number(data.price) : Number(row.default_price ?? row.price);
         const options = packs.length ? packs : [{

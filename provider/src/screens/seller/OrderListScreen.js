@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { View, Text, StyleSheet, FlatList, TouchableOpacity, RefreshControl, ScrollView } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
-import { useFocusEffect } from '@react-navigation/native';
+import { useLiveList } from '../../lib/useLiveList';
 import { isAwaitingPayment, money, orderTotal } from '../../lib/orders';
 import ScreenStatus from '../../components/ScreenStatus';
 import RefreshButton from '../../components/RefreshButton';
@@ -22,7 +22,7 @@ export default function OrderListScreen({ route, navigation }) {
   const refresh = useCallback(() => {
     if (store?.id) dispatch(fetchOrders({ storeId: store.id }));
   }, [dispatch, store?.id]);
-  useFocusEffect(refresh);
+  useLiveList('orders', 'store_id', store?.id, refresh);
   useEffect(() => { setFilter(initialFilter); }, [initialFilter]);
 
   const filteredOrders = orders.filter(o => {

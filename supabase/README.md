@@ -141,7 +141,7 @@ The CLI working directory is this `supabase/` folder, because it contains the ne
 **For frontend development**, the shortest supported path is an existing, authorized test project with the required migrations and functions. Provision test accounts there. Use its URL and public key in each app's `.env.local` and configure Auth mail for your test addresses. See [app setup](../README.md#installation-and-local-development).
 
 > [!WARNING]
-> The raw historical migration directory is not a portable, unmodified clean bootstrap. [013](supabase/migrations/013_create_admin.sql) provisions a privileged historical account. [096](supabase/migrations/096_catalog_groups_and_rpcs.sql) expects catalog IDs from a pre-existing dataset. There are historically ordered function definitions and letter-suffixed files whose CLI handling must be checked. Review and prepare an isolated migration baseline before starting a new stack. Never run a reset against a shared or live project.
+> The raw historical migration directory is not a portable, unmodified clean bootstrap. [013](supabase/migrations/013_create_admin.sql) is now an inert historical seed. [096](supabase/migrations/096_catalog_groups_and_rpcs.sql) expects catalog IDs from a pre-existing dataset. There are historically ordered function definitions and letter-suffixed files whose CLI handling must be checked. Review and prepare an isolated migration baseline before starting a new stack. Never run a reset against a shared or live project.
 
 **For a local backend**, use these CLI commands from an isolated, unlinked workdir containing a reviewed `supabase/config.toml` and a disposable migration baseline.
 
@@ -183,6 +183,8 @@ supabase db push
 ```
 
 Deploy selected functions only after checking their dependencies and authorization settings. Use `supabase functions deploy FUNCTION_NAME` with the intended linked project. See the [function release guide](supabase/functions/README.md#deploy-and-verify) for safe ordering. A Vercel web deploy neither applies SQL migrations nor publishes Edge Functions.
+
+See the [22 December 2026 deployment record](../RELEASE.md) for the current release. The following snapshot is historical.
 
 ### Hosted snapshot on 26 November 2026
 

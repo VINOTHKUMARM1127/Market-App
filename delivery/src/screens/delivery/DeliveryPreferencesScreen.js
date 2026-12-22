@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import useSearchRadius from '../../hooks/useSearchRadius';
+import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Alert, ActivityIndicator, Platform, TextInput } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
 import supabase from '../../lib/supabase';
@@ -11,31 +12,8 @@ export default function DeliveryPreferencesScreen({ navigation }) {
   const dispatch = useDispatch();
   const { deliveryPartner, profile } = useSelector((state) => state.auth);
   
-  const [radius, setRadius] = useState(deliveryPartner?.search_radius_km || 10);
-  const [maxRadius, setMaxRadius] = useState(25); // Default fallback
+  const { radius, setRadius, max: maxRadius, failed, reload } = useSearchRadius(deliveryPartner?.search_radius_km);
   const [loading, setLoading] = useState(false);
-  const [fetchingSettings, setFetchingSettings] = useState(true);
-
-  useEffect(() => {
-    async function loadSettings() {
-      try {
-        const { data, error } = await supabase
-          .from('app_settings')
-          .select('value')
-          .eq('key', 'max_delivery_radius_km')
-          .single();
-        if (!error && data?.value) {
-          setMaxRadius(Number(data.value));
-        }
-      } catch (err) {
-        console.error('Failed to fetch max radius setting', err);
-      } finally {
-        setFetchingSettings(false);
-      }
-    }
-    loadSettings();
-  }, []);
-
   async function handleSave() {
     const numericRadius = Number(radius);
     if (radius === '' || !Number.isFinite(numericRadius) || numericRadius <= 0) {
@@ -74,7 +52,9 @@ export default function DeliveryPreferencesScreen({ navigation }) {
       </View>
 
       <View style={styles.content}>
-        <View style={styles.card}>
+        {!maxRadius ? <View>{failed ? <Text accessibilityRole="button" onPress={reload} style={{ padding: 16, color: COLORS.danger }}>
+          Could not load the maximum search radius. Tap to retry.
+        </Text> : <ActivityIndicator color={COLORS.brand} />}</View> : <View style={styles.card}>
           <Text style={styles.label}>Search Radius</Text>
           <Text style={styles.description}>
             Receive orders within this distance from your current location or pickup point.
@@ -118,12 +98,12 @@ export default function DeliveryPreferencesScreen({ navigation }) {
               />
             </View>
           </View>
-        </View>
+        </View>}
 
         <AnimatedPressable
-          style={[styles.button, (loading || fetchingSettings) && styles.buttonDisabled]}
+          style={[styles.button, (loading || !maxRadius) && styles.buttonDisabled]}
           onPress={handleSave}
-          disabled={loading || fetchingSettings}
+          disabled={loading || !maxRadius}
         >
           {loading ? (
             <ActivityIndicator color={COLORS.black} size="small" />

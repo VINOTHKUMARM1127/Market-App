@@ -103,9 +103,14 @@ export default function CartScreen({ navigation }) {
 
   const hasDefaultCoords = Boolean(profile?.id && defaultAddress?.lat && defaultAddress?.lng);
   const isCheckingFees = Boolean(profile?.id && (loadingAddress || checkingZone));
-  const deliveryCharge = zoneResult?.in_range ? parseFloat(zoneResult.delivery_charge || 0) : 0;
-  const platformFeePercent = zoneResult?.in_range ? parseFloat(zoneResult.platform_fee_percent || 0) : 0;
-  const platformFee = Math.round(total * platformFeePercent) / 100;
+  const priced = zoneResult?.in_range && zoneResult.delivery_charge != null && zoneResult.platform_fee_percent != null;
+  const deliveryCharge = priced ? Number(zoneResult.delivery_charge) * distinctSectionIds.length : 0;
+  const platformFeePercent = priced ? Number(zoneResult.platform_fee_percent) : 0;
+  const platformFee = distinctSectionIds.reduce((fees, id) => {
+    const subtotal = items.filter(item => item.sectionId === id)
+      .reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
+    return fees + Math.round(subtotal * platformFeePercent) / 100;
+  }, 0);
   const grandTotal = total + deliveryCharge + platformFee;
 
   const retryCart = () => { if (user?.id) dispatch(fetchCart(user.id)); };
@@ -265,6 +270,8 @@ export default function CartScreen({ navigation }) {
           ) : hasDefaultCoords ? (
             !zoneResult?.in_range ? (
               <Text style={styles.notDeliverableText}>Not deliverable to your address</Text>
+            ) : !priced ? (
+              <Text style={styles.notDeliverableText}>Delivery pricing unavailable for this address</Text>
             ) : (
               <>
                 <View style={styles.priceRow}>

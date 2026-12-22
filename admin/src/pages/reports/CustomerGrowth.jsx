@@ -1,3 +1,4 @@
+import { readPages } from '../../lib/pages';
 import { useState, useEffect } from 'react';
 import supabase from '../../lib/supabase';
 import { Skeleton } from '../../components/ui/States';
@@ -9,36 +10,48 @@ export default function CustomerGrowth() {
   const [loading, setLoading] = useState(true);
   const [summary, setSummary] = useState({ total: 0, newLast30: 0 });
 
-  useEffect(() => { fetch(); }, []);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    async function load(active) {
+      const today = new Date();
+      const startDate = startOfDay(subDays(today, 29)).toISOString();
 
-  async function fetch() {
-    setLoading(true);
-    const today = new Date();
-    const startDate = startOfDay(subDays(today, 29)).toISOString();
+      const [allRes, recent] = await Promise.all([
+        supabase.from('users').select('id', { count: 'exact', head: true }).eq('role', 'customer'),
+        readPages(() => supabase.from('users').select('created_at', { count: 'exact' }).eq('role', 'customer').gte('created_at', startDate).order('id'))
+      ]);
 
-    const [allRes, recentRes] = await Promise.all([
-      supabase.from('users').select('id', { count: 'exact', head: true }).eq('role', 'customer'),
-      supabase.from('users').select('created_at').eq('role', 'customer').gte('created_at', startDate)
-    ]);
+      if (allRes.error) throw allRes.error;
+      if (!active()) return;
+      const total = allRes.count;
 
-    const total = allRes.count || 0;
-    const recent = recentRes.data || [];
+      const dailyData = {};
+      for (let i = 29; i >= 0; i--) {
+        const d = format(subDays(today, i), 'MMM dd');
+        dailyData[d] = { date: d, newCustomers: 0 };
+      }
 
-    const dailyData = {};
-    for (let i = 29; i >= 0; i--) {
-      const d = format(subDays(today, i), 'MMM dd');
-      dailyData[d] = { date: d, newCustomers: 0 };
+      recent.forEach((u) => {
+        const d = format(new Date(u.created_at), 'MMM dd');
+        if (dailyData[d]) dailyData[d].newCustomers += 1;
+      });
+
+      setData(Object.values(dailyData));
+      setSummary({ total, newLast30: recent.length });
     }
+    let cancelled = false;
+    setFailed(false);
+    setLoading(true);
+    load(() => !cancelled)
+      .catch(() => { if (!cancelled) setFailed(true); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [attempt]);
 
-    recent.forEach((u) => {
-      const d = format(new Date(u.created_at), 'MMM dd');
-      if (dailyData[d]) dailyData[d].newCustomers += 1;
-    });
-
-    setData(Object.values(dailyData));
-    setSummary({ total, newLast30: recent.length });
-    setLoading(false);
-  }
+  if (failed) return <div role="alert">Could not load this report. <button className="btn-secondary"
+    onClick={() => setAttempt(n => n + 1)}>Retry</button></div>;
+  if (loading) return <Skeleton className="h-[350px] w-full" />;
 
   const customTooltipStyle = { backgroundColor: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '10px 14px' };
 

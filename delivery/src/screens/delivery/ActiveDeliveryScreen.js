@@ -1,3 +1,4 @@
+import { earningLabel } from '../../lib/earnings';
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIndicator, Linking } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
@@ -351,7 +352,7 @@ export default function ActiveDeliveryScreen({ navigation }) {
           <View style={styles.card}>
             <Text style={styles.cardText}>Total: ₹{parseFloat(order.total).toLocaleString('en-IN')}</Text>
             <Text style={styles.cardText}>Payment: {(order.payment_method || 'N/A').replace(/_/g, ' ').toUpperCase()}</Text>
-            <Text style={styles.cardText}>Your Earnings: ₹{parseFloat(order.delivery_partner_earning || order.delivery_charge || 0).toLocaleString('en-IN')}</Text>
+            <Text style={styles.cardText}>Your Earnings: {earningLabel(order)}</Text>
           </View>
         </View>
       </ScrollView>

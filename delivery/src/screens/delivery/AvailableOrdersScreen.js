@@ -1,3 +1,5 @@
+import useSearchRadius from '../../hooks/useSearchRadius';
+import { earningLabel } from '../../lib/earnings';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { View, Text, StyleSheet, FlatList, TouchableOpacity, RefreshControl, ActivityIndicator, Alert, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -24,34 +26,7 @@ export default function AvailableOrdersScreen({ navigation }) {
   
   const locating = status === 'requesting_permission' || status === 'locating';
   
-  const [radius, setRadius] = useState(deliveryPartner?.search_radius_km || 10); // km
-  const [maxRadiusKm, setMaxRadiusKm] = useState(25); // Default fallback
-
-  // Sync state if deliveryPartner updates from Preferences screen
-  // Fetch the real max radius ceiling from app_settings
-  useEffect(() => {
-    async function loadMaxRadius() {
-      try {
-        const { data, error } = await supabase
-          .from('app_settings')
-          .select('value')
-          .eq('key', 'max_delivery_radius_km')
-          .single();
-        if (!error && data?.value) {
-          setMaxRadiusKm(Number(data.value));
-        }
-      } catch (err) {
-        console.error('Failed to fetch max radius setting', err);
-      }
-    }
-    loadMaxRadius();
-  }, []);
-
-  useEffect(() => {
-    if (deliveryPartner?.search_radius_km) {
-      setRadius(deliveryPartner.search_radius_km);
-    }
-  }, [deliveryPartner?.search_radius_km]);
+  const { radius, setRadius, max: maxRadiusKm, failed, reload } = useSearchRadius(deliveryPartner?.search_radius_km);
 
   // Build dynamic radius options: base presets + real ceiling + partner's saved radius, deduped & sorted
   const radiusOptions = React.useMemo(() => {
@@ -71,7 +46,7 @@ export default function AvailableOrdersScreen({ navigation }) {
 
   // Fit the map to the circle when coords/radius change, or when map becomes ready
   useEffect(() => {
-    if (coords && coords.latitude && coords.longitude) {
+    if (radius > 0 && Number.isFinite(coords?.latitude) && Number.isFinite(coords?.longitude)) {
       dispatch(fetchNearbyOrders({
         lat: coords.latitude,
         lng: coords.longitude,
@@ -89,7 +64,7 @@ export default function AvailableOrdersScreen({ navigation }) {
 
   const refetchNearby = useCallback(() => {
     const { lat, lng, radiusKm } = nearbyParamsRef.current;
-    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+    if (radiusKm > 0 && Number.isFinite(lat) && Number.isFinite(lng)) {
       dispatch(fetchNearbyOrders({ lat, lng, radiusKm }));
     }
   }, [dispatch]);
@@ -146,11 +121,13 @@ export default function AvailableOrdersScreen({ navigation }) {
     setRadius(r); // Optimistic update
     try {
       const { error } = await supabase.rpc('update_delivery_search_radius', { p_radius_km: r });
-      if (!error && profile?.id) {
+      if (error) throw error;
+      if (profile?.id) {
         dispatch(fetchDeliveryPartner(profile.id));
       }
     } catch (err) {
-      console.error('Failed to persist radius change', err);
+      reload();
+      Alert.alert('Could not save search radius', err.message);
     }
   }
 
@@ -172,7 +149,7 @@ export default function AvailableOrdersScreen({ navigation }) {
       <View style={styles.cardFooter}>
         <View style={{ gap: 2 }}>
           <Text style={styles.totalText}>Order Value: ₹{parseFloat(item.total).toLocaleString('en-IN')}</Text>
-          <Text style={[styles.totalText, { color: COLORS.brand, fontWeight: '700' }]}>Earning: ₹{parseFloat(item.delivery_partner_earning || item.delivery_charge || 0).toLocaleString('en-IN')}</Text>
+          <Text style={[styles.totalText, { color: COLORS.brand, fontWeight: '700' }]}>Earning: {earningLabel(item)}</Text>
         </View>
         <View style={styles.viewRow}>
           <Text style={styles.viewText}>View</Text>
@@ -181,6 +158,10 @@ export default function AvailableOrdersScreen({ navigation }) {
       </View>
     </AnimatedPressable>
   );
+
+  if (!maxRadiusKm) return <View style={styles.emptyContainer}>{failed ? <Text accessibilityRole="button" onPress={reload} style={{ padding: 16, color: COLORS.danger }}>
+          Could not load the maximum search radius. Tap to retry.
+        </Text> : <ActivityIndicator color={COLORS.brand} />}</View>;
 
   if (!deliveryPartner?.location_sharing_active) {
     return (

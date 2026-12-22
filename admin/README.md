@@ -95,4 +95,4 @@ The Vite build is emitted to `dist/`. Use `admin` as Vercel's root directory, se
 - If direct URLs return 404, check the host's SPA rewrite. If login succeeds but data is missing, inspect the profile role, RLS policy and request status.
 - For failures opening KYC files, verify function deployment, R2 settings and key ownership. Use test documents.
 - `lint` is an Oxlint command. This app has no registered automated test script.
-- [create_admin.js](create_admin.js) is a historical provisioning helper with fixed sample credential values. Review it before use and keep it out of the browser. Prefer provisioning the first staff account through trusted Auth administration in a development project.
+- The historical account seed and signup helper are disabled. Provision the first user through trusted Supabase Auth administration and assign their role through a privileged database session. Never place administrative credentials in application code.

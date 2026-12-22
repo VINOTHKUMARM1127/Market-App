@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import supabase from '../../lib/supabase';
 import { Skeleton } from '../../components/ui/States';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
-import { format, subDays, startOfDay, endOfDay } from 'date-fns';
+import { format } from 'date-fns';
 
 const CHART_COLORS = ['#5c7cfa', '#22c55e', '#f59e0b', '#ef4444', '#8b5cf6', '#3b82f6'];
 
@@ -12,46 +12,29 @@ export default function RevenueReport() {
   const [loading, setLoading] = useState(true);
   const [days, setDays] = useState(30);
 
-  useEffect(() => { fetch(); }, [days]);
-
-  async function fetch() {
-    setLoading(true);
-    const today = new Date();
-    const startDate = startOfDay(subDays(today, days - 1)).toISOString();
-
-    const { data: orders } = await supabase
-      .from('orders')
-      .select('total, platform_fee, delivery_charge, created_at')
-      .eq('status', 'delivered')
-      .gte('created_at', startDate);
-
-    let tot = 0; let plat = 0; let del = 0;
-    const dailyData = {};
-
-    for (let i = days - 1; i >= 0; i--) {
-      const d = format(subDays(today, i), 'MMM dd');
-      dailyData[d] = { date: d, revenue: 0, platform_fee: 0, delivery_charge: 0 };
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    async function load(active) {
+      const { data: rows, error } = await supabase.rpc('daily_delivered_revenue', { p_days: days }).order('day');
+      if (error || rows?.length !== days) throw error || new Error('Incomplete revenue report');
+      if (!active()) return;
+      const sum = key => rows.reduce((n, row) => n + Math.round(Number(row[key]) * 100), 0) / 100;
+      setData(rows.map(row => ({ ...row, date: format(new Date(row.day + 'T12:00:00'), 'MMM dd') })));
+      setSummary({ total: sum('revenue'), platformFee: sum('platform_fee'), deliveryCharge: sum('delivery_charge') });
     }
+    let cancelled = false;
+    setFailed(false);
+    setLoading(true);
+    load(() => !cancelled)
+      .catch(() => { if (!cancelled) setFailed(true); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [days, attempt]);
 
-    (orders || []).forEach((o) => {
-      const d = format(new Date(o.created_at), 'MMM dd');
-      const t = parseFloat(o.total || 0);
-      const pf = parseFloat(o.platform_fee || 0);
-      const dc = parseFloat(o.delivery_charge || 0);
-
-      tot += t; plat += pf; del += dc;
-
-      if (dailyData[d]) {
-        dailyData[d].revenue += t;
-        dailyData[d].platform_fee += pf;
-        dailyData[d].delivery_charge += dc;
-      }
-    });
-
-    setData(Object.values(dailyData));
-    setSummary({ total: tot, platformFee: plat, deliveryCharge: del });
-    setLoading(false);
-  }
+  if (failed) return <div role="alert">Could not load this report. <button className="btn-secondary"
+    onClick={() => setAttempt(n => n + 1)}>Retry</button></div>;
+  if (loading) return <Skeleton className="h-[350px] w-full" />;
 
   const customTooltipStyle = { backgroundColor: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '10px 14px' };
 
@@ -66,7 +49,7 @@ export default function RevenueReport() {
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="glass-card p-6">
-          <p className="text-xs text-slate-500 mb-1">Total Gross Revenue</p>
+          <p className="text-xs text-slate-500 mb-1">Delivered merchandise (IST)</p>
           <p className="text-2xl font-bold text-slate-800">₹{summary.total.toLocaleString('en-IN')}</p>
         </div>
         <div className="glass-card p-6">

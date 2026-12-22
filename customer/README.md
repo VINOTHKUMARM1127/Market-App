@@ -111,5 +111,5 @@ Configure Auth's Confirm signup and Magic Link templates to include the numeric 
 - Verify that the OTP email contains a numeric code. Auth may accept a request without proving inbox delivery. Review templates, SMTP and Auth logs for missing mail.
 - If location fails, check browser secure context and permissions, map-provider access, and the delivery pin. The project can have pricing gaps even for addresses inside a zone.
 - If Razorpay fails, check that test/live credentials, webhook secret and deployed function versions match. Never enter a real payment during a smoke test.
-- Account closure and stricter checkout rules require the [tracked backend changes](../supabase/README.md#deployment-and-drift). Policy copy contains placeholders for owner review before publication.
+- Account closure and checkout guards were deployed to Supabase. Full policy copy still requires owner approval. See [release checks](../RELEASE.md).
 - There is no registered automated test command. See the existing [design notes](docs/DESIGN_IMPLEMENTATION_NOTES.md), [web and Android report](docs/web-android-test-report.md) and [web compatibility report](docs/web-compatibility-report.md) for historical checks.

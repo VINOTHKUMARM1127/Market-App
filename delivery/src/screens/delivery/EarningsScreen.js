@@ -1,3 +1,4 @@
+import { earningLabel, deliveryTime } from '../../lib/earnings';
 import React, { useEffect } from 'react';
 import { View, Text, StyleSheet, FlatList, RefreshControl } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
@@ -9,7 +10,7 @@ import { format } from 'date-fns';
 export default function EarningsScreen() {
   const dispatch = useDispatch();
   const { deliveryPartner } = useSelector((state) => state.auth);
-  const { history, historyLoading } = useSelector((state) => state.delivery);
+  const { history, historyLoading, earnings, historyError } = useSelector((state) => state.delivery);
 
   useEffect(() => {
     if (deliveryPartner?.id) {
@@ -23,13 +24,10 @@ export default function EarningsScreen() {
     }
   }
 
-  const totalEarnings = history.reduce((sum, h) => sum + parseFloat(h.order?.delivery_partner_earning || h.order?.delivery_charge || 0), 0);
-  const totalDeliveries = history.length;
-
   const renderItem = ({ item }) => (
     <View style={styles.card}>
       <View style={styles.cardHeader}>
-        <Text style={styles.date}>{format(new Date(item.created_at), 'dd MMM yyyy, hh:mm a')}</Text>
+        <Text style={styles.date}>{item.delivered_at ? format(new Date(item.delivered_at), 'dd MMM yyyy, hh:mm a') : 'Delivery date unavailable'}</Text>
         <View style={styles.badge}>
           <Text style={styles.badgeText}>COMPLETED</Text>
         </View>
@@ -37,11 +35,9 @@ export default function EarningsScreen() {
       <View style={styles.cardBody}>
         <View>
           <Text style={styles.orderId}>Order #{item.order_id?.slice(0, 8) || '—'}</Text>
-          <Text style={styles.duration}>Delivery time: {
-            Math.round((new Date(item.updated_at) - new Date(item.created_at)) / 60000)
-          } mins</Text>
+          <Text style={styles.duration}>Pickup to delivery: {deliveryTime(item)}</Text>
         </View>
-        <Text style={styles.earning}>₹{parseFloat(item.order?.delivery_partner_earning || item.order?.delivery_charge || 0).toLocaleString('en-IN')}</Text>
+        <Text style={styles.earning}>{earningLabel(item.order)}</Text>
       </View>
     </View>
   );
@@ -55,11 +51,11 @@ export default function EarningsScreen() {
       <View style={styles.summaryContainer}>
         <View style={styles.summaryCard}>
           <Text style={styles.summaryLabel}>Total Earnings</Text>
-          <Text style={styles.summaryValue}>₹{totalEarnings.toLocaleString('en-IN')}</Text>
+          <Text style={styles.summaryValue}>{earnings && !historyError ? '₹' + Number(earnings.total_earnings).toLocaleString('en-IN') : '—'}</Text>
         </View>
         <View style={styles.summaryCard}>
           <Text style={styles.summaryLabel}>Total Deliveries</Text>
-          <Text style={styles.summaryValue}>{totalDeliveries}</Text>
+          <Text style={styles.summaryValue}>{historyError ? '—' : earnings?.total_deliveries ?? '—'}</Text>
         </View>
       </View>
 
@@ -69,7 +65,15 @@ export default function EarningsScreen() {
         renderItem={renderItem}
         contentContainerStyle={styles.list}
         refreshControl={<RefreshControl refreshing={historyLoading} onRefresh={refresh} tintColor={COLORS.brand} />}
-        ListEmptyComponent={
+        ListFooterComponent={historyError ? (
+          <Text accessibilityRole="button" onPress={refresh} style={styles.emptyDesc}>{historyError}</Text>
+        ) : !historyLoading && history.length < earnings?.total_deliveries ? (
+          <Text accessibilityRole="button" style={styles.earning}
+            onPress={() => dispatch(fetchDeliveryHistory({ partnerId: deliveryPartner.id, more: true }))}>
+            Load older deliveries
+          </Text>
+        ) : null}
+        ListEmptyComponent={historyError || historyLoading || !earnings ? null :
           <View style={styles.emptyContainer}>
             <Wallet color={COLORS.textMuted} size={48} style={styles.emptyIcon} />
             <Text style={styles.emptyTitle}>No earnings yet</Text>

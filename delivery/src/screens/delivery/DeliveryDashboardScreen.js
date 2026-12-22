@@ -1,3 +1,4 @@
+import { earningLabel } from '../../lib/earnings';
 import React, { useEffect, useState, useCallback } from 'react';
 import { View, Text, StyleSheet, Switch, Alert, ActivityIndicator, TouchableOpacity, RefreshControl, ScrollView, Platform } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
@@ -64,7 +65,7 @@ TaskManager.defineTask(LOCATION_TASK_NAME, async ({ data, error }) => {
 export default function DeliveryDashboardScreen({ navigation }) {
   const dispatch = useDispatch();
   const { deliveryPartner, profile } = useSelector((state) => state.auth);
-  const { activeAssignment, history, activeLoading } = useSelector((state) => state.delivery);
+  const { activeAssignment, earnings, historyError, activeLoading } = useSelector((state) => state.delivery);
   
   const [toggleLoading, setToggleLoading] = useState(false);
   const [locationHint, setLocationHint] = useState(null);
@@ -275,15 +276,6 @@ export default function DeliveryDashboardScreen({ navigation }) {
     }
   }
 
-  const todayHistory = history.filter(h => {
-    const completionDate = h.updated_at ? new Date(h.updated_at) : new Date(h.created_at);
-    return completionDate.toDateString() === new Date().toDateString();
-  });
-
-  const todayEarnings = todayHistory.reduce((sum, h) => 
-    sum + parseFloat(h.order?.delivery_partner_earning || h.order?.delivery_charge || 0), 0
-  );
-
   return (
     <ScrollView 
       style={styles.container} 
@@ -396,7 +388,7 @@ export default function DeliveryDashboardScreen({ navigation }) {
             </View>
             
             <View style={styles.activeFooter}>
-              <Text style={styles.earningLabel}>Earning: <Text style={styles.earningValue}>₹{parseFloat(activeAssignment.order?.delivery_partner_earning || activeAssignment.order?.delivery_charge || 0).toLocaleString('en-IN')}</Text></Text>
+              <Text style={styles.earningLabel}>Earning: <Text style={styles.earningValue}>{earningLabel(activeAssignment.order)}</Text></Text>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <Text style={styles.actionText}>View details</Text>
                 <ChevronRight color={COLORS.brand} size={16} />
@@ -421,13 +413,14 @@ export default function DeliveryDashboardScreen({ navigation }) {
       {/* Today's Summary */}
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Today's Summary</Text>
+        {historyError && <Text accessibilityRole="button" onPress={refresh}>{historyError}</Text>}
         <View style={styles.summaryCards}>
           <View style={styles.summaryCard}>
-            <Text style={styles.summaryValue}>{todayHistory.length}</Text>
+            <Text style={styles.summaryValue}>{historyError ? '—' : earnings?.today_deliveries ?? '—'}</Text>
             <Text style={styles.summaryLabel}>Deliveries</Text>
           </View>
           <View style={styles.summaryCard}>
-            <Text style={styles.summaryValue}>₹{todayEarnings.toLocaleString('en-IN')}</Text>
+            <Text style={styles.summaryValue}>{!historyError && earnings ? '₹' + Number(earnings.today_earnings).toLocaleString('en-IN') : '—'}</Text>
             <Text style={styles.summaryLabel}>Earnings</Text>
           </View>
         </View>

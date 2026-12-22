@@ -35,16 +35,20 @@ export const fetchActiveAssignment = createAsyncThunk(
 // Fetch delivery history (completed)
 export const fetchDeliveryHistory = createAsyncThunk(
   'delivery/fetchDeliveryHistory',
-  async (partnerId) => {
-    const { data, error } = await supabase
-      .from('delivery_assignments')
-      .select('*, order:orders(total, delivery_charge, delivery_partner_earning, created_at)')
-      .eq('partner_id', partnerId)
-      .eq('status', 'delivered')
-      .order('created_at', { ascending: false })
-      .limit(50);
-    if (error) throw error;
-    return data;
+  async (arg, { getState }) => {
+    const { partnerId, more } = typeof arg === 'string' ? { partnerId: arg } : arg;
+    const current = getState().delivery;
+    const offset = more && current.historyOwner === partnerId ? current.history.length : 0;
+    const [rows, summary] = await Promise.all([
+      supabase.from('delivery_assignments')
+        .select('id,order_id,picked_up_at,delivered_at,order:orders(delivery_partner_earning)')
+        .eq('partner_id', partnerId).eq('status', 'delivered')
+        .order('delivered_at', { ascending: false, nullsFirst: false })
+        .order('id').range(offset, offset + 49),
+      supabase.rpc('get_delivery_earnings', { p_partner_id: partnerId }).single(),
+    ]);
+    if (rows.error || summary.error) throw rows.error || summary.error;
+    return { rows: rows.data, summary: summary.data, offset };
   }
 );
 
@@ -59,6 +63,10 @@ const deliverySlice = createSlice({
     activeLoading: false,
     activeError: null,
     historyLoading: false,
+    historyOwner: null,
+    historyRequest: null,
+    historyError: null,
+    earnings: null,
     currentLocation: null,
   },
   reducers: {
@@ -66,9 +74,11 @@ const deliverySlice = createSlice({
       state.currentLocation = action.payload;
     },
     clearDeliveryState(state) {
+      state.nearbyRequest = null;
       state.nearbyOrders = [];
       state.activeAssignment = null;
       state.history = [];
+      state.historyOwner = state.historyRequest = state.historyError = state.earnings = null;
       state.nearbyLoading = false;
       state.nearbyError = null;
       state.activeLoading = false;
@@ -79,16 +89,21 @@ const deliverySlice = createSlice({
   },
   extraReducers: (builder) => {
     builder
-      .addCase(fetchNearbyOrders.pending, (state) => {
+      .addCase(fetchNearbyOrders.pending, (state, action) => {
+        state.nearbyRequest = action.meta.requestId;
+        if (state.lastRadius !== action.meta.arg.radiusKm) state.nearbyOrders = [];
+        state.lastRadius = action.meta.arg.radiusKm;
         state.nearbyLoading = true;
         state.nearbyError = null;
       })
       .addCase(fetchNearbyOrders.fulfilled, (state, action) => {
+        if (state.nearbyRequest !== action.meta.requestId) return;
         state.nearbyOrders = action.payload;
         state.nearbyLoading = false;
         state.nearbyError = null;
       })
       .addCase(fetchNearbyOrders.rejected, (state, action) => {
+        if (state.nearbyRequest !== action.meta.requestId) return;
         state.nearbyLoading = false;
         state.nearbyError = {
           message: action.error?.message || 'Failed to load nearby orders',
@@ -105,12 +120,30 @@ const deliverySlice = createSlice({
         state.activeLoading = false;
         state.activeError = action.error?.message || 'Failed to load active assignment';
       })
-      .addCase(fetchDeliveryHistory.pending, (state) => { state.historyLoading = true; })
+      .addCase(fetchDeliveryHistory.pending, (state, { meta }) => {
+        const partnerId = meta.arg.partnerId ?? meta.arg;
+        if (state.historyOwner !== partnerId) {
+          state.historyOwner = partnerId;
+          state.history = [];
+          state.earnings = null;
+        }
+        state.historyRequest = meta.requestId;
+        state.historyLoading = true;
+        state.historyError = null;
+      })
       .addCase(fetchDeliveryHistory.fulfilled, (state, action) => {
-        state.history = action.payload;
+        if (state.historyRequest !== action.meta.requestId) return;
+        const { offset, rows, summary } = action.payload;
+        const all = offset ? [...state.history, ...rows] : rows;
+        state.history = [...new Map(all.map(row => [row.id, row])).values()];
+        state.earnings = summary;
         state.historyLoading = false;
       })
-      .addCase(fetchDeliveryHistory.rejected, (state) => { state.historyLoading = false; });
+      .addCase(fetchDeliveryHistory.rejected, (state, action) => {
+        if (state.historyRequest !== action.meta.requestId) return;
+        state.historyLoading = false;
+        state.historyError = 'Could not load earnings. Tap to retry.';
+      });
   },
 });
 

@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import supabase from '../../lib/supabase';
 import { SkeletonTable, EmptyState } from '../../components/ui/States';
 import Modal from '../../components/ui/Modal';
-import { Phone, Plus, Trash2, Loader2, Shield } from 'lucide-react';
+import { Phone, Plus, Loader2, Shield } from 'lucide-react';
 
 /**
  * Telecalling staff accounts — rule 4.7.
@@ -10,12 +10,25 @@ import { Phone, Plus, Trash2, Loader2, Shield } from 'lucide-react';
  * Scope enforced by RLS, not just UI.
  */
 export default function StaffAccounts() {
+  const [notice, setNotice] = useState('');
+  const [failure, setFailure] = useState('');
+  async function sendSetup(email) {
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: window.location.origin + '/staff-setup',
+      });
+      if (error) throw error;
+      setNotice('Password setup email requested for ' + email + '.');
+    } catch {
+      setNotice('Account exists, but the setup email failed. Use Send setup link to retry.');
+    }
+  }
   const [staff, setStaff] = useState([]);
   const [loading, setLoading] = useState(true);
   const [categories, setCategories] = useState([]);
   const [showModal, setShowModal] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState({ name: '', email: '', password: '', selectedCategories: [] });
+  const [form, setForm] = useState({ name: '', email: '', selectedCategories: [] });
   const [accessMap, setAccessMap] = useState({});
 
   useEffect(() => {
@@ -41,12 +54,13 @@ export default function StaffAccounts() {
 
   async function createStaff(e) {
     e.preventDefault();
+    setFailure('');
     setSaving(true);
     try {
       const { data, error } = await supabase.functions.invoke('create-staff-account', {
         body: {
           email: form.email,
-          password: form.password,
+          password: crypto.randomUUID() + 'aA1!',
           name: form.name,
           role: 'telecalling',
           selectedCategories: form.selectedCategories,
@@ -56,11 +70,11 @@ export default function StaffAccounts() {
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
 
-      // TODO: Send credentials email via Resend Edge Function
+      await sendSetup(form.email);
       setShowModal(false);
-      setForm({ name: '', email: '', password: '', selectedCategories: [] });
+      setForm({ name: '', email: '', selectedCategories: [] });
       fetch();
-    } catch (err) { console.error('Failed to create:', err); } finally { setSaving(false); }
+    } catch { setFailure('Could not complete staff setup. Check the staff list before retrying.'); } finally { setSaving(false); }
   }
 
   function toggleCategory(catId) {
@@ -82,6 +96,7 @@ export default function StaffAccounts() {
         <button onClick={() => setShowModal(true)} className="btn-primary"><Plus size={16} /> Add Staff</button>
       </div>
 
+      {notice && <div role="status">{notice}</div>}
       <div className="glass-card overflow-hidden">
         {loading ? <SkeletonTable columns={5} rows={5} /> : staff.length === 0 ? <EmptyState icon={Phone} title="No telecalling staff" /> : (
           <div className="divide-y divide-white/[0.04]">
@@ -93,6 +108,7 @@ export default function StaffAccounts() {
                 <div className="flex-1">
                   <p className="text-sm font-medium text-slate-800">{s.name}</p>
                   <p className="text-xs text-slate-500">{s.email}</p>
+                  <button className="btn-secondary" disabled={!s.email} onClick={() => sendSetup(s.email)}>Send setup link</button>
                 </div>
                 <div className="flex flex-wrap gap-1">
                   {(accessMap[s.id] || []).map((a) => (
@@ -112,7 +128,8 @@ export default function StaffAccounts() {
         <form onSubmit={createStaff} className="space-y-4">
           <div><label className="input-label">Name *</label><input className="input" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
           <div><label className="input-label">Email *</label><input className="input" type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
-          <div><label className="input-label">Password *</label><input className="input" type="password" required minLength={6} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></div>
+          <p>Staff will receive a link to set their password.</p>
+          {failure && <p role="alert">{failure}</p>}
           <div>
             <label className="input-label flex items-center gap-2"><Shield size={14} /> Category Scope</label>
             <p className="text-xs text-slate-500 mb-2">Select which categories this user can access. Enforced by RLS.</p>

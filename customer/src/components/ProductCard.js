@@ -44,11 +44,12 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
   const isWeighted = itemType === 'weighted';
 
   const isOwnerStock = !product.store_id; // Owner stock (Path A) doesn't have a specific partner store_id
-  const activeVariants = isOwnerStock ? (product.variants || []).filter(v => v.is_active !== false) : [];
+  const activeVariants = isOwnerStock || product.variant_pricing ? (product.variants || []).filter(v => v.is_active !== false) : [];
   const hasVariants = activeVariants.length > 0;
   const defaultVariant = hasVariants ? (activeVariants.find(v => v.is_default) || activeVariants[0]) : null;
 
-  const validPrice = hasVariants ? (defaultVariant.price != null && !isNaN(parseFloat(defaultVariant.price))) : (product.price != null && !isNaN(parseFloat(product.price)));
+  const inStock = product.is_available !== false && (isOwnerStock || product.stock_quantity !== 0);
+  const validPrice = inStock && (hasVariants ? (defaultVariant.price != null && !isNaN(parseFloat(defaultVariant.price))) : (product.price != null && !isNaN(parseFloat(product.price))));
   const currentPriceNum = hasVariants ? parseFloat(defaultVariant.price) : (validPrice ? parseFloat(product.price) : 0);
   
   const mrpNum = hasVariants ? (defaultVariant.mrp ? parseFloat(defaultVariant.mrp) : null) : (product.mrp ? parseFloat(product.mrp) : null);
@@ -59,7 +60,7 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
   const hasMultipleVariants = hasVariants && activeVariants.length > 1;
   const minPrice = hasMultipleVariants ? Math.min(...activeVariants.map(v => v.price)) : null;
 
-  let price = 'Price unavailable';
+  let price = inStock ? 'Price unavailable' : 'Out of stock';
   if (isService) {
     price = validPrice && currentPriceNum > 0 ? `From ₹${currentPriceNum.toLocaleString('en-IN')}` : 'Consultation';
   } else if (isVehicle) {
@@ -164,7 +165,7 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
                 >
                   <Text style={styles.serviceBtnText}>{isService ? 'Book' : 'Inquire'}</Text>
                 </TouchableOpacity>
-              ) : isWeighted ? (
+              ) : isWeighted || hasMultipleVariants ? (
                 <TouchableOpacity
                   style={[
                     styles.addBtn,

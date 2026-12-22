@@ -72,7 +72,8 @@ Deno.serve(async (req) => {
   }
 
   const { key } = body;
-  if (!key || typeof key !== "string" || !key.startsWith("kyc-docs/")) {
+  if (!key || typeof key !== "string" || !/^kyc-docs\/[a-zA-Z0-9_./-]+$/.test(key) ||
+      key.split("/").some((part) => !part || part === "." || part === "..")) {
     return json({ error: "Invalid or missing key. Key must start with kyc-docs/" }, 400);
   }
 

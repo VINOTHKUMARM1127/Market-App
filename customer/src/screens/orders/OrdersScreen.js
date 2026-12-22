@@ -1,3 +1,4 @@
+import { readPages } from '../../lib/pages';
 import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { View, Text, SectionList, TouchableOpacity, StyleSheet, RefreshControl, Platform } from 'react-native';
@@ -69,8 +70,7 @@ export default function OrdersScreen({ navigation, route }) {
 
     async function loadTab(tab, query, onLoad) {
       try {
-        const { data, error } = await query;
-        if (error) throw error;
+        const data = await readPages(query, 50);
         if (requestId === request.current) {
           onLoad(data || []);
           setTabLoaded((current) => ({ ...current, [tab]: true }));
@@ -87,12 +87,12 @@ export default function OrdersScreen({ navigation, route }) {
     }
 
     await Promise.all([
-      loadTab('store', supabase.from('orders')
-        .select('*, section:sections(name, theme_color), order_items(*), payments(status, method)')
-        .eq('customer_id', customerId).order('created_at', { ascending: false }).limit(50), setProductOrders),
-      loadTab('service', supabase.from('service_requests')
-        .select('*, service:categories!fk_service_requests_category(name, image_url)')
-        .eq('customer_id', customerId).order('created_at', { ascending: false }).limit(50),
+      loadTab('store', () => supabase.from('orders')
+        .select('*, section:sections(name, theme_color), order_items(*), payments(status, method)', { count: 'exact' })
+        .eq('customer_id', customerId).order('created_at', { ascending: false }).order('id'), setProductOrders),
+      loadTab('service', () => supabase.from('service_requests')
+        .select('*, service:categories!fk_service_requests_category(name, image_url)', { count: 'exact' })
+        .eq('customer_id', customerId).order('created_at', { ascending: false }).order('id'),
       (rows) => setServiceOrders(rows.map((row) => ({
         id: row.id,
         created_at: row.created_at,
@@ -196,6 +196,10 @@ export default function OrdersScreen({ navigation, route }) {
     for (const oi of orderItems) {
       const current = productMap.get(oi.product_id);
       if (!current) continue; // Product no longer available
+      if (current.variant_pricing && !current.variants?.some(v => v.id === oi.variant_id)) {
+        showAlert('Select a pack', 'The previous pack is unavailable. Choose an available pack from the store.');
+        continue;
+      }
       const variant = current.variants?.find(v => v.id === oi.variant_id) ||
                       current.variants?.find(v => v.is_default) ||
                       current.variants?.[0];

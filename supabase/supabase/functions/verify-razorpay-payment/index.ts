@@ -1,3 +1,4 @@
+import { matchesCapture } from "../_shared/capture.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const RAZORPAY_KEY_SECRET = Deno.env.get("RAZORPAY_KEY_SECRET")!;
@@ -20,17 +21,11 @@ async function verifySignature(
     new TextEncoder().encode(RAZORPAY_KEY_SECRET),
     { name: "HMAC", hash: "SHA-256" },
     false,
-    ["sign"]
+    ["verify"]
   );
-  const sigBytes = await crypto.subtle.sign(
-    "HMAC",
-    key,
-    new TextEncoder().encode(`${orderId}|${paymentId}`)
-  );
-  const expected = Array.from(new Uint8Array(sigBytes))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-  return expected === signature;
+  if (typeof signature !== "string" || !/^[a-f0-9]{64}$/i.test(signature)) return false;
+  const bytes = Uint8Array.from(signature.match(/../g)!, (pair) => parseInt(pair, 16));
+  return crypto.subtle.verify("HMAC", key, bytes, new TextEncoder().encode(orderId + "|" + paymentId));
 }
 
 Deno.serve(async (req) => {
@@ -81,7 +76,7 @@ Deno.serve(async (req) => {
 
   const { data: order, error: orderErr } = await userClient
     .from("orders")
-    .select("id")
+    .select("id, total, delivery_charge, platform_fee").eq("customer_id", user.id).eq("payment_method", "razorpay")
     .eq("id", order_id)
     .single();
   if (orderErr || !order) {
@@ -121,9 +116,10 @@ Deno.serve(async (req) => {
     }
 
     const rzpPayment = await rzpResponse.json();
-    if (rzpPayment.status !== "captured") {
+    if (rzpPayment.id !== razorpay_payment_id || !matchesCapture(rzpPayment, razorpay_order_id,
+        Number(order.total) + Number(order.delivery_charge) + Number(order.platform_fee))) {
        console.warn(`Payment ${razorpay_payment_id} is not captured, status: ${rzpPayment.status}`);
-       return new Response(JSON.stringify({ error: "Payment is not captured" }), {
+       return new Response(JSON.stringify({ error: "Payment details do not match this order" }), {
           status: 400,
           headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
        });
