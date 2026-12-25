@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../lib/language';
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Image, Platform } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
@@ -15,6 +16,7 @@ const Link = ({ label, onPress }) => (
 
 /** 5-column site footer. Rendered at the end of the scroll content of the main browsing screens (web tablet/desktop only). */
 export default function DesktopFooter() {
+  useCustomerLanguage();
   const { showFooter, isDesktop, pagePadding } = useResponsiveLayout();
   const navigation = useNavigation();
   const dispatch = useDispatch();
@@ -29,7 +31,7 @@ export default function DesktopFooter() {
     dispatch(setActiveSection(s.id));
     navigation.navigate('Main', {
       screen: 'HomeTab',
-      params: { screen: 'Category', params: { sectionId: s.id, name: s.name, id: s.id } },
+      params: { screen: serviceGroupIds.has(s.group_id) ? 'ServiceCategories' : 'Category', params: { sectionId: s.id, name: s.name, id: s.id } },
     });
   };
 
@@ -78,31 +80,32 @@ export default function DesktopFooter() {
               <Image source={require('../../assets/icon.png')} style={styles.logo} />
               <Text style={styles.brand}>Door2Life</Text>
             </View>
-            <Text style={styles.blurb}>Groceries, fashion, electronics and trusted local services — delivered to your door.</Text>
+            <Text style={styles.blurb}>{translate("Groceries, fashion, electronics and trusted local services — delivered to your door.")}</Text>
           </View>
           <View style={styles.col}>
-            <Text style={styles.head}>Shop</Text>
+            <Text style={styles.head}>{translate("Shop")}</Text>
             {productSections.map((s) => <Link key={s.id} label={s.name} onPress={() => openSection(s)} />)}
           </View>
           <View style={styles.col}>
-            <Text style={styles.head}>Services</Text>
+            <Text style={styles.head}>{translate("Services")}</Text>
             {serviceSections.map((s) => <Link key={s.id} label={s.name} onPress={() => openSection(s)} />)}
           </View>
           <View style={styles.col}>
-            <Text style={styles.head}>Account</Text>
-            <Link label="Your orders" onPress={() => openTab('OrdersTab', 'Orders')} />
-            <Link label="Cart" onPress={() => openTab('CartTab', 'Cart')} />
-            <Link label="Wishlist" onPress={() => navigation.navigate('Main', { screen: 'HomeTab', params: { screen: 'Wishlist' } })} />
-            <Link label="Profile" onPress={() => openTab('ProfileTab', 'Profile')} />
+            <Text style={styles.head}>{translate("Account")}</Text>
+            <Link label={translate("Your orders")} onPress={() => openTab('OrdersTab', 'Orders')} />
+            <Link label={translate("Cart")} onPress={() => openTab('CartTab', 'Cart')} />
+            <Link label={translate("Wishlist")} onPress={() => navigation.navigate('Main', { screen: 'HomeTab', params: { screen: 'Wishlist' } })} />
+            <Link label={translate("My Reviews")} onPress={() => openTab('ProfileTab', 'MyReviews')} />
+            <Link label={translate("Profile")} onPress={() => openTab('ProfileTab', 'Profile')} />
           </View>
           <View style={styles.col}>
-            <Text style={styles.head}>Help</Text>
-            <Link label="Contact" onPress={() => openTab('ProfileTab', 'Contact')} />
-            <Link label="Privacy & security" onPress={() => openTab('ProfileTab', 'PrivacySecurity')} />
+            <Text style={styles.head}>{translate("Help")}</Text>
+            <Link label={translate("Contact")} onPress={() => openTab('ProfileTab', 'Contact')} />
+            <Link label={translate("Privacy & security")} onPress={() => openTab('ProfileTab', 'PrivacySecurity')} />
           </View>
         </View>
         <View style={styles.bottom}>
-          <Text style={styles.copy}>© {new Date().getFullYear()} Door2Life. All rights reserved.</Text>
+          <Text style={styles.copy}>© {new Date().getFullYear()} {translate("Door2Life. All rights reserved.")}</Text>
         </View>
       </View>
     </View>

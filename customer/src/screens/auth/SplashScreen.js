@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import React, { useEffect } from 'react';
 import { View, Text, ActivityIndicator, StyleSheet, Image, useWindowDimensions } from 'react-native';
 import Animated, {
@@ -10,6 +11,7 @@ import Animated, {
 import { COLORS, FONTS } from '../../constants/theme';
 
 export default function SplashScreen() {
+  useCustomerLanguage();
   const { width } = useWindowDimensions();
   const halfWidth = width > 0 ? width / 2 : 200;
 
@@ -99,7 +101,7 @@ export default function SplashScreen() {
           resizeMode="contain"
         />
         <Text style={styles.title}>Door to Life</Text>
-        <Text style={styles.subtitle}>Your local market, delivered</Text>
+        <Text style={styles.subtitle}>{translate("Your local market, delivered")}</Text>
       </Animated.View>
 
       {/* Bottom spinner */}

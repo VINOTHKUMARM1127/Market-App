@@ -30,7 +30,9 @@ export function useDeliveryZone() {
       if (rpcError) throw rpcError;
 
       const zoneResult = Array.isArray(data) ? data[0] : data;
-      if (requestId === request.current) setResult(zoneResult);
+      if (!zoneResult) throw Error('Delivery check unavailable');
+      if (requestId !== request.current) return null;
+      setResult(zoneResult);
       return zoneResult;
     } catch (err) {
       if (requestId === request.current) setError(err.message);

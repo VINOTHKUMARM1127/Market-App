@@ -1,3 +1,5 @@
+import { cartAllowed, itemTypeOf, sellableType } from '../../lib/availability';
+import { validateCartItems } from '../../lib/cartValidation';
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import { clearAuth } from './authSlice';
 import supabase from '../../lib/supabase';
@@ -23,7 +25,7 @@ export const fetchCart = createAsyncThunk(
     try {
       const { data, error } = await withTimeout(supabase
         .from('cart_items')
-        .select('*, product:products(name, images, section_id)')
+        .select('*, product:products(name, images, section_id, stock_quantity, category:categories(item_type))')
         .eq('customer_id', userId)
         .order('updated_at', { ascending: false })
         .order('created_at', { ascending: false })
@@ -46,6 +48,8 @@ export const fetchCart = createAsyncThunk(
       // Legacy duplicate rows contain cart snapshots. Keep the newest quantity.
       const uniqueItems = new Map();
       for (const row of data) {
+        const itemType = row.product && itemTypeOf(row.product);
+        if (!sellableType(itemType)) continue;
         const effSecId = row.section_id || row.product?.section_id;
         const secInfo = secMap.get(effSecId);
         const id = getItemId({ productId: row.product_id, variantId: row.variant_id, storeId: row.store_id });
@@ -53,6 +57,8 @@ export const fetchCart = createAsyncThunk(
         uniqueItems.set(id, {
           id,
           productId: row.product_id,
+          itemType,
+          stock_quantity: row.store_id ? null : row.product.stock_quantity,
           productName: row.product?.name || 'Unknown Product',
           quantity: Number(row.quantity),
           unitPrice: Number(row.unit_price),
@@ -87,10 +93,14 @@ export const fetchCart = createAsyncThunk(
 export const addToCartWithSync = createAsyncThunk(
   'cart/addToCartWithSync',
   async ({ userId, item }, { dispatch, getState, rejectWithValue }) => {
-    // Services cannot enter the cart
-    if (item.itemType === 'service') {
-      return rejectWithValue('Service items cannot be added to cart');
-    }
+    const id = getItemId(item);
+    if (!cartAllowed(item, getState().cart.items)) return rejectWithValue('Cannot add this item or quantity.');
+    const basket = () => getState().cart.items.filter(i => i.id !== id && i.productId === item.productId &&
+      (i.storeId || null) === (item.storeId || null));
+    const currentQuantity = () => getState().cart.items.find(i => i.id === id)?.quantity ?? 0;
+    const check = await validateCartItems([...basket(), { ...item, id, quantity: currentQuantity() + (item.quantity ?? 1) }], item.storeId);
+    item = { ...item, stock_quantity: check.limits[id] };
+    if (!check.valid || !cartAllowed(item, getState().cart.items)) return rejectWithValue('Insufficient stock or unavailable product.');
 
     // If store switched, clear old store's items from DB
     const prevStoreId = getState().cart.storeId;
@@ -155,7 +165,11 @@ export const updateQuantityWithSync = createAsyncThunk(
     const item = state.cart.items.find((i) => i.id === id);
     if (!item) return;
 
-    // Optimistic UI update
+    if (quantity > item.quantity) {
+      const check = await validateCartItems(state.cart.items.map(row => row.id === id ? { ...row, quantity } : row), item.storeId);
+      if (check.unavailableIds.includes(id) || getState().cart.items.find(row => row.id === id)?.quantity !== item.quantity)
+        return rejectWithValue('Insufficient stock or quantity changed.');
+    }
     dispatch(updateQuantity({ id, quantity }));
 
     if (!userId) return;
@@ -199,7 +213,7 @@ export const adjustQuantityWithSync = createAsyncThunk(
     const item = state.cart.items.find((i) => i.id === id);
     if (!item) return;
     const newQuantity = item.quantity + delta;
-    return dispatch(updateQuantityWithSync({ userId, id, quantity: newQuantity }));
+    return dispatch(updateQuantityWithSync({ userId, id, quantity: newQuantity })).unwrap();
   }
 );
 
@@ -350,7 +364,7 @@ const cartSlice = createSlice({
   reducers: {
     setCart(state, action) {
       const { items, storeId, storeName, sectionId, groupId, groupName } = action.payload;
-      state.items = items || [];
+      state.items = (items || []).filter(i => sellableType(itemTypeOf(i)));
       state.storeId = storeId || null;
       state.storeName = storeName || null;
       state.sectionId = sectionId || null;
@@ -359,12 +373,12 @@ const cartSlice = createSlice({
     },
     addToCart(state, action) {
       const item = action.payload;
-      if (item.itemType === 'service') {
+      if (!cartAllowed(item, state.items)) {
         return; // Services cannot enter the cart
       }
 
       // Enforce Path A/B: can't mix store_id types
-      if (state.items.length > 0 && state.storeId !== item.storeId) {
+      if (state.items.length > 0 && state.storeId !== (item.storeId || null)) {
         state.items = [];
       }
 
@@ -403,7 +417,8 @@ const cartSlice = createSlice({
           groupId: item.groupId || null,
           groupName: item.groupName || null,
           variantId: item.variantId || null,
-          itemType: item.itemType || 'physical',
+          itemType: itemTypeOf(item),
+          stock_quantity: item.stock_quantity,
         });
       }
     },

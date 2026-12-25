@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
 import React, { useRef, useState, useCallback } from 'react';
 import { View, Text, FlatList, TouchableOpacity, StyleSheet } from 'react-native';
@@ -11,6 +12,7 @@ import { selectActiveColor } from '../../store/slices/themeSlice';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
 export default function AddressesScreen({ navigation }) {
+  useCustomerLanguage();
   const { profile } = useSelector((state) => state.auth);
   const activeColor = useSelector(selectActiveColor);
   const [addresses, setAddresses] = useState([]);
@@ -48,17 +50,15 @@ export default function AddressesScreen({ navigation }) {
   const initialLoading = Boolean(userId && loadedFor !== userId && !failed);
   const errorBanner = failed && (
     <TouchableOpacity accessibilityRole="button" onPress={fetchAddresses}>
-      <Text accessibilityRole="alert" style={{ color: COLORS.danger, marginBottom: SPACING.md }}>
-        Could not load addresses. Tap to retry.
-      </Text>
+      <Text accessibilityRole="alert" style={{ color: COLORS.danger, marginBottom: SPACING.md }}>{translate("Could not load addresses. Tap to retry.")} </Text>
     </TouchableOpacity>
   );
 
   async function handleDelete(id) {
-    showAlert('Delete Address', 'Are you sure?', [
-      { text: 'Cancel', style: 'cancel' },
+    showAlert(translate("Delete Address"), translate("Are you sure?"), [
+      { text: translate("Cancel"), style: 'cancel' },
       {
-        text: 'Delete',
+        text: translate("Delete"),
         style: 'destructive',
         onPress: async () => {
           await supabase.from('addresses').delete().eq('id', id);
@@ -84,7 +84,7 @@ export default function AddressesScreen({ navigation }) {
         keyExtractor={(item) => item.id}
         contentContainerStyle={{ padding: SPACING.lg }}
         ListEmptyComponent={initialLoading ? (
-          <SkeletonRegion label="Loading addresses">
+          <SkeletonRegion label={translate("Loading addresses")}>
             <SkeletonRows count={3} renderRow={() => (
             <View style={styles.card}>
               <View style={styles.cardTop}>
@@ -100,7 +100,7 @@ export default function AddressesScreen({ navigation }) {
         ) : failed ? null :
           <View style={styles.empty}>
             <MapPin size={50} color={COLORS.textMuted} />
-            <Text style={styles.emptyTitle}>No addresses saved</Text>
+            <Text style={styles.emptyTitle}>{translate("No addresses saved")}</Text>
           </View>
         }
         renderItem={({ item }) => (
@@ -108,11 +108,11 @@ export default function AddressesScreen({ navigation }) {
             <View style={styles.cardTop}>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <MapPin size={16} color={COLORS.textPrimary} style={{ marginRight: 6 }} />
-                <Text style={styles.label}>{item.label.toUpperCase()}</Text>
+                <Text style={styles.label}>{translate(item.label.toUpperCase())}</Text>
               </View>
               {item.is_default && (
                 <View style={[styles.defaultBadge, { backgroundColor: activeColor + '20' }]}>
-                  <Text style={[styles.defaultText, { color: activeColor }]}>Default</Text>
+                  <Text style={[styles.defaultText, { color: activeColor }]}>{translate("Default")}</Text>
                 </View>
               )}
             </View>
@@ -120,11 +120,11 @@ export default function AddressesScreen({ navigation }) {
             <View style={styles.actions}>
               {!item.is_default && (
                 <TouchableOpacity onPress={() => handleSetDefault(item.id)}>
-                  <Text style={[styles.actionText, { color: activeColor }]}>Set Default</Text>
+                  <Text style={[styles.actionText, { color: activeColor }]}>{translate("Set Default")}</Text>
                 </TouchableOpacity>
               )}
               <TouchableOpacity onPress={() => handleDelete(item.id)}>
-                <Text style={[styles.actionText, { color: COLORS.danger }]}>Delete</Text>
+                <Text style={[styles.actionText, { color: COLORS.danger }]}>{translate("Delete")}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -136,7 +136,7 @@ export default function AddressesScreen({ navigation }) {
         onPress={() => navigation.navigate('AddAddress')}
         activeOpacity={0.7}
       >
-        <Text style={styles.addBtnText}>+ Add Address</Text>
+        <Text style={styles.addBtnText}>{translate("+ Add Address")}</Text>
       </TouchableOpacity>
       </View>
     </RequireLogin>

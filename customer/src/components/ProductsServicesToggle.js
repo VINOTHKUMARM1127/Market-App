@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../lib/language';
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
@@ -25,11 +26,12 @@ export function useCatalogMode() {
 }
 
 /** Pill segmented control: Products | Services (services use the orange accent). */
-export default function ProductsServicesToggle({ style }) {
+export default function ProductsServicesToggle({ style, onMode }) {
+  useCustomerLanguage();
   const { isServices, setMode } = useCatalogMode();
   const Item = ({ mode, label, Icon, active, accent }) => (
     <TouchableOpacity
-      onPress={() => setMode(mode)}
+      onPress={() => { setMode(mode); onMode?.(mode); }}
       activeOpacity={0.85}
       style={[styles.item, active && { backgroundColor: accent }]}
       accessibilityRole="tab"
@@ -41,8 +43,8 @@ export default function ProductsServicesToggle({ style }) {
   );
   return (
     <View style={[styles.wrap, style]}>
-      <Item mode="products" label="Products" Icon={ShoppingCart} active={!isServices} accent="#07843D" />
-      <Item mode="services" label="Services" Icon={Wrench} active={isServices} accent={COLORS.service} />
+      <Item mode="products" label={translate("Products")} Icon={ShoppingCart} active={!isServices} accent="#07843D" />
+      <Item mode="services" label={translate("Services")} Icon={Wrench} active={isServices} accent={COLORS.service} />
     </View>
   );
 }

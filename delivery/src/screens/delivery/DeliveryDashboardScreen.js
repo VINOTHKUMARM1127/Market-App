@@ -431,7 +431,7 @@ export default function DeliveryDashboardScreen({ navigation }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
-  scroll: { padding: SPACING.lg, paddingBottom: 100 },
+  scroll: { padding: SPACING.lg, paddingBottom: SPACING.xl },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: SPACING.xl },
   greeting: { ...FONTS.caption, fontSize: 14 },
   name: { ...FONTS.h1, fontSize: 24 },

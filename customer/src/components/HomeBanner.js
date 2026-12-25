@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../lib/language';
 import { SkeletonBlock, SkeletonLine } from './Skeleton';
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform, Image } from 'react-native';
@@ -8,11 +9,12 @@ import { thumbnailUrl } from '../lib/imageUtils';
 import { COLORS, FONTS } from '../constants/theme';
 
 export default function HomeBanner({ banner, width, onPress }) {
+  useCustomerLanguage();
   const isWeb = Platform.OS === 'web';
   const hasImage = Boolean(banner?.image_url);
-  const title = banner?.title || 'Fresh Groceries Delivered in Minutes!';
-  const subtitle = banner?.subtitle || banner?.description || 'Up to 30% OFF on daily essentials & fresh produce';
-  const ctaText = banner?.cta_text || 'Shop Now';
+  const title = banner?.title || translate("Fresh Groceries Delivered in Minutes!");
+  const subtitle = banner?.subtitle || banner?.description || translate("Up to 30% OFF on daily essentials & fresh produce");
+  const ctaText = banner?.cta_text || translate('Shop Now');
 
   // If the banner only has an image and is explicitly an image-only banner format (e.g. promotional artwork)
   const isImageOnly = hasImage && !banner?.title;
@@ -58,7 +60,7 @@ export default function HomeBanner({ banner, width, onPress }) {
             <View style={styles.badgeRow}>
               <View style={styles.specialBadge}>
                 <Sparkles size={11} color="#FFDF00" strokeWidth={2.5} />
-                <Text style={styles.specialBadgeText}>SPECIAL OFFER</Text>
+                <Text style={styles.specialBadgeText}>{translate("SPECIAL OFFER")}</Text>
               </View>
             </View>
 

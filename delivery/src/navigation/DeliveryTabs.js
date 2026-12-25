@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useCallback } from 'react';
-import { AppState } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AppState, useWindowDimensions } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useSelector, useDispatch } from 'react-redux';
@@ -70,6 +71,10 @@ function ProfileStack() {
 }
 
 export default function DeliveryTabs() {
+  const insets = useSafeAreaInsets();
+  const { fontScale, width } = useWindowDimensions();
+  const labelSize = Math.min(11 * Math.max(fontScale, 1), (width / 4 - 8) / 4.6);
+  const labelHeight = Math.ceil(labelSize * 1.35);
   const dispatch = useDispatch();
   const { deliveryPartner, profile } = useSelector((state) => state.auth);
   const partnerId = deliveryPartner?.id;
@@ -243,14 +248,21 @@ export default function DeliveryTabs() {
       screenOptions={{
         headerShown: false,
         tabBarLabelPosition: 'below-icon',
+        tabBarItemStyle: { flex: 1, minWidth: 0, justifyContent: 'center' },
+        tabBarIconStyle: { height: 32, minHeight: 32, width: 46, flexShrink: 0, marginBottom: 3 },
+        tabBarAllowFontScaling: false, // fontScale applied to both label and bar height above
+        tabBarHideOnKeyboard: true,
         tabBarStyle: {
+          height: 58 + labelHeight + insets.bottom,
+          paddingBottom: insets.bottom + 6,
+          paddingTop: 6,
           backgroundColor: COLORS.surface,
           borderTopWidth: 0,
           ...SHADOWS.md,
         },
         tabBarActiveTintColor: COLORS.brand,
         tabBarInactiveTintColor: COLORS.textMuted,
-        tabBarLabelStyle: { fontSize: 11, lineHeight: 14, fontWeight: '600' },
+        tabBarLabelStyle: { fontSize: labelSize, lineHeight: labelHeight, textAlign: 'center', fontWeight: '600' },
       }}
     >
       <Tab.Screen

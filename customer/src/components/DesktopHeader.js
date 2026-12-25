@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../lib/language';
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Image, Platform, Pressable, ScrollView } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
@@ -36,6 +37,7 @@ const IconButton = ({ icon: Icon, label, active, accent, badge, onPress }) => {
 };
 
 export default function DesktopHeader({ currentRouteName = 'HomeTab', navigation }) {
+  useCustomerLanguage();
   const dispatch = useDispatch();
   const { isDesktop } = useResponsiveLayout();
   const cartCount = useSelector(selectCartCount);
@@ -117,7 +119,7 @@ export default function DesktopHeader({ currentRouteName = 'HomeTab', navigation
               dispatch(setActiveSection(null));
               go('HomeTab', 'Home');
             }}
-            accessibilityLabel="Door2Life home"
+            accessibilityLabel={translate("Door2Life home")}
           >
             <Image source={require('../../assets/icon.png')} style={styles.logo} resizeMode="cover" />
             {isDesktop && (
@@ -127,18 +129,18 @@ export default function DesktopHeader({ currentRouteName = 'HomeTab', navigation
             )}
           </TouchableOpacity>
 
-          <ProductsServicesToggle style={styles.toggle} />
+          <ProductsServicesToggle onMode={mode => go('HomeTab', mode === 'services' ? 'ServiceCategories' : 'Home')} style={styles.toggle} />
 
           {isDesktop && !servicesMode && (
             <View style={styles.storeLocationGroup}>
               <TouchableOpacity
                 style={[styles.storePill, webCursor]}
                 onPress={() => go('HomeTab', 'Search', { initialMode: 'stores' })}
-                accessibilityLabel="Choose store"
+                accessibilityLabel={translate("Choose store")}
               >
                 <Store size={18} color={COLORS.brand} strokeWidth={2.1} />
                 <View>
-                  <Text style={styles.storeLabel}>Shopping from</Text>
+                  <Text style={styles.storeLabel}>{translate("Shopping from")}</Text>
                   <Text style={styles.storeName} numberOfLines={1}>{activeStore?.name || 'Door2Life'}</Text>
                 </View>
                 <ChevronDown size={14} color={COLORS.textMuted} />
@@ -148,43 +150,43 @@ export default function DesktopHeader({ currentRouteName = 'HomeTab', navigation
 
           <TouchableOpacity
             style={[styles.search, webCursor]}
-            onPress={() => go('HomeTab', 'Search', { sectionId: activeSectionId })}
+            onPress={() => go('HomeTab', servicesMode ? 'ServiceCategories' : 'Search', { sectionId: activeSectionId })}
             activeOpacity={0.85}
-            accessibilityLabel="Search"
+            accessibilityLabel={translate("Search")}
           >
             <Search size={20} color={COLORS.textMuted} />
             <Text style={styles.searchText} numberOfLines={1}>
-              {servicesMode ? 'Search for services...' : 'Search for products, brands and more...'}
+              {servicesMode ? translate("Search for services...") : translate("Search for products, brands and more...")}
             </Text>
           </TouchableOpacity>
 
           <View style={styles.actions}>
-            <IconButton icon={Package} label="Orders" accent={accent} active={currentRouteName === 'OrdersTab' || currentRouteName === 'Orders'}
+            <IconButton icon={Package} label={translate("Orders")} accent={accent} active={currentRouteName === 'OrdersTab' || currentRouteName === 'Orders'}
               onPress={() => requireSession(() => go('OrdersTab', 'Orders'))} />
             {isDesktop && (
-              <IconButton icon={Heart} label="Wishlist" accent={accent} badge={wishlistIds?.length || 0}
+              <IconButton icon={Heart} label={translate("Wishlist")} accent={accent} badge={wishlistIds?.length || 0}
                 active={currentRouteName === 'Wishlist'} onPress={() => requireSession(() => go('HomeTab', 'Wishlist'))} />
             )}
             {isDesktop && session && (
-              <IconButton icon={Bell} label="Notifications" accent={accent}
+              <IconButton icon={Bell} label={translate("Notifications")} accent={accent}
                 onPress={() => go('OrdersTab', 'Notifications')} />
             )}
             {!servicesMode && (
-              <IconButton icon={ShoppingCart} label="Cart" accent={accent} badge={cartCount}
+              <IconButton icon={ShoppingCart} label={translate("Cart")} accent={accent} badge={cartCount}
                 active={currentRouteName === 'CartTab' || currentRouteName === 'Cart'} onPress={() => go('CartTab', 'Cart')} />
             )}
             {session ? (
               <TouchableOpacity
                 style={[styles.avatar, { backgroundColor: accent }, webCursor]}
                 onPress={() => go('ProfileTab', 'Profile')}
-                accessibilityLabel="Profile"
+                accessibilityLabel={translate("Profile")}
               >
                 <Text style={styles.avatarText}>{initial}</Text>
               </TouchableOpacity>
             ) : (
               <TouchableOpacity style={[styles.signIn, { backgroundColor: accent }, webCursor]} onPress={handleSignIn} activeOpacity={0.85}>
                 <User size={17} color="#fff" strokeWidth={2.2} />
-                <Text style={styles.signInText}>Sign in</Text>
+                <Text style={styles.signInText}>{translate("Sign in")}</Text>
               </TouchableOpacity>
             )}
           </View>
@@ -203,12 +205,10 @@ export default function DesktopHeader({ currentRouteName = 'HomeTab', navigation
                 : { backgroundColor: '#F0FDF4', borderWidth: 1, borderColor: '#D1E6D9' }
             ]}
             onPress={() => go('CategoriesTab', 'AllCategories')}
-            accessibilityLabel="All categories"
+            accessibilityLabel={translate("All categories")}
           >
             <LayoutGrid size={16} color={isAllCategoriesRoute || (isHomeRoute && !activeSectionId) ? '#fff' : accent} strokeWidth={2.2} />
-            <Text style={[styles.allBtnText, !(isAllCategoriesRoute || (isHomeRoute && !activeSectionId)) && { color: accent }]}>
-              All categories
-            </Text>
+            <Text style={[styles.allBtnText, !(isAllCategoriesRoute || (isHomeRoute && !activeSectionId)) && { color: accent }]}>{translate("All categories")} </Text>
           </TouchableOpacity>
 
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.catScroll}>
@@ -219,7 +219,7 @@ export default function DesktopHeader({ currentRouteName = 'HomeTab', navigation
                   key={s.id}
                   onPress={() => {
                     dispatch(setActiveSection(s.id));
-                    go('HomeTab', 'Category', { sectionId: s.id, name: s.name, id: s.id });
+                    go('HomeTab', servicesMode ? 'ServiceCategories' : 'Category', { sectionId: s.id, name: s.name, id: s.id });
                   }}
                   style={[styles.catItem, webCursor]}
                   accessibilityRole="link"

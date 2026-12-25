@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../lib/language';
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
@@ -10,7 +11,7 @@ import { useCatalogMode } from './ProductsServicesToggle';
 import { COLORS } from '../constants/theme';
 
 // Give focused actions and transactional screens the full viewport.
-const HIDE_ON = ['ProductDetail', 'Checkout', 'Payment', 'PaymentPending', 'OrderConfirmation', 'ServiceRequest', 'ServiceConfirmation', 'AddAddress', 'Review', 'OrderTracking'];
+const HIDE_ON = ['Cart', 'ProductDetail', 'Checkout', 'Payment', 'PaymentPending', 'OrderConfirmation', 'ServiceRequest', 'ServiceConfirmation', 'AddAddress', 'Review', 'OrderTracking'];
 
 const ITEMS = [
   { key: 'home', label: 'Home', Icon: Home, route: 'HomeTab' },
@@ -22,13 +23,14 @@ const ITEMS = [
 
 /** Rounded floating pill bottom navigation (design: white pill, filled accent for the active tab). */
 export default function FloatingTabBar({ state, navigation }) {
+  useCustomerLanguage();
   const dispatch = useDispatch();
   const insets = useSafeAreaInsets();
   const { session } = useSelector((s) => s.auth);
   const { isServices, serviceGroups, productGroups } = useCatalogMode();
   const focusedRoute = state.routes[state.index]?.name;
   const nestedRoute = getFocusedRouteNameFromRoute(state.routes[state.index]);
-  if (nestedRoute && HIDE_ON.includes(nestedRoute)) return null;
+  if (focusedRoute === 'CartTab' || HIDE_ON.includes(nestedRoute)) return null;
 
   const isActive = (it) => {
     if (it.key === 'services') return focusedRoute === 'HomeTab' && isServices;
@@ -38,11 +40,11 @@ export default function FloatingTabBar({ state, navigation }) {
 
   const onPress = (it) => {
     if (it.key === 'orders' && !session) {
-      dispatch(showLoginPrompt({ message: 'Sign in to view your orders.' }));
+      dispatch(showLoginPrompt({ message: translate("Sign in to view your orders.") }));
       return;
     }
     if (it.key === 'profile' && !session) {
-      dispatch(showLoginPrompt({ message: 'Sign in to view your profile.' }));
+      dispatch(showLoginPrompt({ message: translate("Sign in to view your profile.") }));
       return;
     }
     if (isActive(it) && (it.key === 'home' || it.key === 'services')) {
@@ -55,7 +57,7 @@ export default function FloatingTabBar({ state, navigation }) {
     }
     if (it.key === 'services') {
       if (serviceGroups[0]) dispatch(setActiveGroup(serviceGroups[0].id));
-      navigation.navigate('HomeTab', { screen: 'Home' });
+      navigation.navigate('HomeTab', { screen: 'ServiceCategories' });
       return;
     }
     if (it.key === 'home') {
@@ -79,12 +81,12 @@ export default function FloatingTabBar({ state, navigation }) {
               onPress={() => onPress(it)}
               activeOpacity={0.8}
               accessibilityRole="button"
-              accessibilityLabel={it.label}
+              accessibilityLabel={translate(it.label)}
               accessibilityState={{ selected: active }}
               style={[styles.item, active && { backgroundColor: accent }]}
             >
               <it.Icon size={20} strokeWidth={active ? 2.4 : 2} color={active ? '#fff' : '#65736B'} />
-              {active && <Text style={styles.label}>{it.label}</Text>}
+              {active && <Text style={styles.label}>{translate(it.label)}</Text>}
             </TouchableOpacity>
           );
         })}
@@ -102,9 +104,9 @@ const styles = StyleSheet.create({
     shadowColor: '#14201A', shadowOpacity: 0.12, shadowRadius: 16, shadowOffset: { width: 0, height: 6 }, elevation: 10,
   },
   item: {
-    height: 48, minWidth: 48, paddingHorizontal: 12, borderRadius: 24, flexDirection: 'row',
+    minHeight: 48, minWidth: 40, flexShrink: 1, paddingHorizontal: 8, borderRadius: 24, flexDirection: 'row',
     alignItems: 'center', justifyContent: 'center', gap: 6,
     ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
   },
-  label: { color: '#fff', fontSize: 12, fontWeight: '700' },
+  label: { flexShrink: 1, textAlign: 'center', color: '#fff', fontSize: 12, fontWeight: '700' },
 });

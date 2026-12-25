@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../lib/language';
 import { SkeletonBlock, SkeletonLine } from './Skeleton';
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform, Pressable } from 'react-native';
@@ -9,6 +10,7 @@ import { ArrowRight } from 'lucide-react-native';
 const isWeb = Platform.OS === 'web';
 
 export default function ServiceTile({ service, onPress }) {
+  useCustomerLanguage();
   const [isHovered, setIsHovered] = useState(false);
 
   // Animated values for web hover
@@ -90,7 +92,7 @@ export default function ServiceTile({ service, onPress }) {
           <View style={styles.headerRow}>
             <Text style={styles.title} numberOfLines={1}>{service.name}</Text>
             <View style={styles.badge}>
-              <Text style={styles.badgeText}>Available</Text>
+              <Text style={styles.badgeText}>{translate("Available")}</Text>
             </View>
           </View>
 
@@ -101,7 +103,7 @@ export default function ServiceTile({ service, onPress }) {
           ) : null}
 
           <View style={[styles.actionBtn, isHovered && styles.actionBtnHovered]}>
-            <Text style={styles.actionBtnText}>Request Callback</Text>
+            <Text style={styles.actionBtnText}>{translate("Request Callback")}</Text>
             <Animated.View style={animatedButtonStyle}>
               <ArrowRight size={18} color={COLORS.white} />
             </Animated.View>

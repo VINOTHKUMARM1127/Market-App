@@ -9,11 +9,11 @@ import Animated, {
 import { COLORS } from '../constants/theme';
 
 export default function AnimatedTabIcon({ focused, IconComponent, color }) {
-  const scale = useSharedValue(focused ? 1.15 : 1);
+  const scale = useSharedValue(focused ? 1.08 : 1);
   const opacity = useSharedValue(focused ? 1 : 0);
 
   useEffect(() => {
-    scale.value = withSpring(focused ? 1.15 : 1, { damping: 12, stiffness: 200 });
+    scale.value = withSpring(focused ? 1.08 : 1, { overshootClamping: true, damping: 16, stiffness: 200 });
     opacity.value = withTiming(focused ? 1 : 0, { duration: 200 });
   }, [focused]);
 
@@ -26,7 +26,6 @@ export default function AnimatedTabIcon({ focused, IconComponent, color }) {
   const pillStyle = useAnimatedStyle(() => {
     return {
       opacity: opacity.value,
-      transform: [{ scale: scale.value }],
     };
   });
 
@@ -45,7 +44,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     width: 40,
-    height: 26,
+    height: 32,
   },
   pill: {
     position: 'absolute',

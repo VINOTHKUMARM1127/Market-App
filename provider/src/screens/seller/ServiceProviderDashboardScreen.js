@@ -1,4 +1,5 @@
-import AppointmentPicker, { Calendar } from '../../components/AppointmentPicker';
+import AppointmentPicker, { Calendar } from '../../../../shared/AppointmentPicker';
+import { indiaSlot, appointmentISO, displaySlot } from '../../../../shared/appointment';
 import React, { useCallback, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, RefreshControl, Linking, TouchableOpacity } from 'react-native';
 import { useLiveList } from '../../lib/useLiveList';
@@ -17,7 +18,7 @@ export default function ServiceProviderDashboardScreen() {
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
   const latest = React.useRef(0);
-  const [day, setDay] = useState(new Date());
+  const [day, setDay] = useState(() => indiaSlot().date);
   const [defaultTime] = useState(() => addHours(startOfHour(new Date()), 2));
   const [filter, setFilter] = useState('All');
   const [jobs, setJobs] = useState([]);
@@ -60,7 +61,7 @@ export default function ServiceProviderDashboardScreen() {
     if (filter === 'All') return true;
     if (filter === 'Pending') return ['pending','contacted'].includes(job.status);
     if (filter === 'Completed') return job.status === 'completed';
-    if (filter === 'Calendar') return job.status === 'in_progress' && job.scheduled_at && new Date(job.scheduled_at).toDateString() === day.toDateString();
+    if (filter === 'Calendar') return job.status === 'in_progress' && job.scheduled_at && indiaSlot(job.scheduled_at).date === day;
     if (job.status !== 'in_progress') return false;
     const upcoming = job.scheduled_at && Date.parse(job.scheduled_at) > Date.now();
     return filter === 'Accepted' ? upcoming : !upcoming;
@@ -71,19 +72,21 @@ export default function ServiceProviderDashboardScreen() {
 
   function appointmentDate(job) {
     const time = job.scheduled_at || job.preferred_time;
-    return appointments[job.id] ?? (time ? new Date(time) : defaultTime);
+    return appointments[job.id] ?? indiaSlot(time || defaultTime);
   }
 
   async function updateJob(job, action) {
     if (busy) return;
     let scheduledAt = null;
     if (action === 'accept' || action === 'reschedule') {
-      const date = appointmentDate(job);
-      if (!isValid(date) || date <= new Date()) {
+      try {
+        const { date, time } = appointmentDate(job);
+        scheduledAt = appointmentISO(date, time);
+        if (!scheduledAt) throw Error();
+      } catch {
         setJobActionError({ id: job.id, message: 'Choose a future appointment date and time.' });
         return;
       }
-      scheduledAt = date.toISOString();
     }
 
     setBusy(job.id);
@@ -158,7 +161,7 @@ export default function ServiceProviderDashboardScreen() {
           </TouchableOpacity>
         ))}
       </View>
-      {filter === 'Calendar' && <Calendar date={day} onPick={setDay}
+      {filter === 'Calendar' && <Calendar accent={COLORS.brand} date={day} onPick={setDay}
         events={jobs.filter(j => j.status === 'in_progress' && j.scheduled_at).map(j => j.scheduled_at)} />}
       {requiresUpdate && <ScreenStatus message="Service jobs require the marketplace database update." />}
       {jobError && <ScreenStatus message={jobError} onRetry={loadDashboard} />}
@@ -178,13 +181,13 @@ export default function ServiceProviderDashboardScreen() {
             onPress={() => open('tel:' + job.phone.replace(/[^+0-9]/g,''))}>Call · {job.phone}</Text>}
           {job.notes && <Text style={styles.statusDesc}>{job.notes}</Text>}
           {job.scheduled_at && (
-            <Text style={styles.statusDesc}>Appointment {format(new Date(job.scheduled_at), 'dd MMM yyyy, HH:mm')}</Text>
+            <Text style={styles.statusDesc}>Appointment {displaySlot(job.scheduled_at)}</Text>
           )}
           {((job.status === 'contacted' && job.provider_response === 'pending') ||
             (job.status === 'in_progress' && job.provider_response === 'accepted')) && (
             <>
-              <AppointmentPicker date={appointmentDate(job)}
-                onPick={date => setAppointments(current => ({ ...current, [job.id]: date }))} />
+              <AppointmentPicker {...appointmentDate(job)} accent={COLORS.brand}
+                onChange={(date, time) => setAppointments(current => ({ ...current, [job.id]: { date, time } }))} />
               <View style={styles.tagsContainer}>
                 <TouchableOpacity accessibilityRole="button" disabled={Boolean(busy) || loading} style={styles.tag}
                   onPress={() => updateJob(job, job.status === 'in_progress' ? 'reschedule' : 'accept')}>

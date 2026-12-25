@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../lib/language';
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { XCircle } from 'lucide-react-native';
@@ -17,6 +18,7 @@ const STATUS_MAP = {
 };
 
 export default function StatusTimeline({ history, currentStatus }) {
+  useCustomerLanguage();
   const steps = STATUS_STEPS;
   const currentIndex = steps.indexOf(currentStatus);
 
@@ -24,7 +26,7 @@ export default function StatusTimeline({ history, currentStatus }) {
     return (
       <View style={styles.cancelled}>
         <XCircle size={18} color={COLORS.danger} style={{ marginRight: 6 }} />
-        <Text style={styles.cancelledText}>Order Cancelled</Text>
+        <Text style={styles.cancelledText}>{translate("Order Cancelled")}</Text>
       </View>
     );
   }
@@ -58,7 +60,7 @@ export default function StatusTimeline({ history, currentStatus }) {
             </View>
             <View style={styles.stepContent}>
               <Text style={[styles.stepLabel, isCompleted && { color: COLORS.textPrimary }]}>
-                {info.label}
+                {translate(info.label)}
               </Text>
               {historyEntry && (
                 <Text style={styles.stepTime}>

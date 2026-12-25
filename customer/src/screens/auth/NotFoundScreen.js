@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
@@ -6,6 +7,7 @@ import { AlertCircle } from 'lucide-react-native';
 import { useSelector } from 'react-redux';
 
 export default function NotFoundScreen() {
+  useCustomerLanguage();
   const navigation = useNavigation();
   const { session } = useSelector((state) => state.auth);
 
@@ -28,8 +30,8 @@ export default function NotFoundScreen() {
     <View style={styles.container}>
       <View style={styles.card}>
         <AlertCircle size={48} color={COLORS.textMuted} style={styles.icon} />
-        <Text style={styles.title}>Page Not Found</Text>
-        <Text style={styles.subtitle}>The page you're looking for doesn't exist or you don't have access.</Text>
+        <Text style={styles.title}>{translate("Page Not Found")}</Text>
+        <Text style={styles.subtitle}>{translate("The page you're looking for doesn't exist or you don't have access.")}</Text>
         
         <TouchableOpacity 
           style={styles.button}
@@ -41,7 +43,7 @@ export default function NotFoundScreen() {
             }
           }}
         >
-          <Text style={styles.buttonText}>Back to Home</Text>
+          <Text style={styles.buttonText}>{translate("Back to Home")}</Text>
         </TouchableOpacity>
       </View>
     </View>

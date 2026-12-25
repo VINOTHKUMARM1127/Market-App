@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import React, { useEffect, useState } from 'react';
 import { View, Text, FlatList, StyleSheet, TouchableOpacity } from 'react-native';
 import { useSelector } from 'react-redux';
@@ -7,6 +8,7 @@ import StoreCard, { StoreListSkeleton } from '../../components/StoreCard';
 import { COLORS, SPACING, FONTS } from '../../constants/theme';
 
 export default function StoreListScreen({ route, navigation }) {
+  useCustomerLanguage();
   const { sectionId: paramSectionId } = route.params || {};
   const activeColor = useSelector(selectActiveColor);
   const activeSectionId = useSelector(selectActiveSectionId);
@@ -34,7 +36,7 @@ export default function StoreListScreen({ route, navigation }) {
   if (!current) return <View style={styles.container}><StoreListSkeleton /></View>;
   if (current.error) return (
     <TouchableOpacity accessibilityRole="button" onPress={() => setAttempt(attempt + 1)}>
-      <Text accessibilityRole="alert" style={[styles.empty, { color: activeColor }]}>Could not load stores. Tap to retry.</Text>
+      <Text accessibilityRole="alert" style={[styles.empty, { color: activeColor }]}>{translate("Could not load stores. Tap to retry.")}</Text>
     </TouchableOpacity>
   );
 
@@ -44,7 +46,7 @@ export default function StoreListScreen({ route, navigation }) {
       data={current.stores}
       contentContainerStyle={{ padding: SPACING.lg }}
       keyExtractor={(item) => item.id}
-      ListEmptyComponent={<Text style={styles.empty}>No stores available</Text>}
+      ListEmptyComponent={<Text style={styles.empty}>{translate("No stores available")}</Text>}
       renderItem={({ item }) => (
         <StoreCard store={item} onPress={() => navigation.navigate('StoreDetail', { storeId: item.id, name: item.name, sectionId: item.section_id })} />
       )}

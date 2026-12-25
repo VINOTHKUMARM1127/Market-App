@@ -1,8 +1,11 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import React, { useEffect, useState } from 'react';
 import { View, Text, FlatList, StyleSheet, TouchableOpacity } from 'react-native';
-import { useSelector } from 'react-redux';
-import supabase from '../../lib/supabase';
-import { selectActiveSectionId } from '../../store/slices/themeSlice';
+import ServiceBack from '../../components/ServiceBack';
+import { serviceRoute } from '../../lib/services';
+import { useServices } from '../../hooks/useServices';
+import { TextInput } from 'react-native';
+import { useCatalogMode } from '../../components/ProductsServicesToggle';
 import ServiceTile, { ServiceTileSkeleton } from '../../components/ServiceTile';
 import { SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
 import GradientScreen from '../../components/GradientScreen';
@@ -17,11 +20,18 @@ import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
  * without the section filter this would also pull in grocery/meat/clothing
  * categories, since they all now live in the same table.
  */
-export default function ServiceCategoryScreen({ navigation }) {
-  const sectionId = useSelector(selectActiveSectionId);
-  const [result, setResult] = useState(null);
-  const [attempt, setAttempt] = useState(0);
-  const current = result && result.sectionId === sectionId && result.attempt === attempt ? result : null;
+export default function ServiceCategoryScreen({ navigation, route }) {
+  useCustomerLanguage();
+  const sectionId = route.params?.sectionId;
+  const [current, retry] = useServices(sectionId);
+  const [search, setSearch] = useState('');
+  const { isServices, serviceGroups, setMode } = useCatalogMode();
+  useEffect(() => {
+    if (!isServices && serviceGroups.length && navigation.isFocused()) setMode('services');
+  }, [isServices, serviceGroups.length, navigation]);
+  const matches = !search.trim() ? current?.roots : Array.from(current?.byId?.values() || [])
+    .filter(node => [node.name, ...node.direct.map(p => p.name)]
+      .some(name => name.toLowerCase().includes(search.trim().toLowerCase())));
 
   const { innerWidth, pagePadding, isWeb, width: screenWidth, isDesktop, isTablet } = useResponsiveLayout();
   const CARD_GAP = SPACING.md;
@@ -39,41 +49,22 @@ export default function ServiceCategoryScreen({ navigation }) {
     ? Math.floor((innerWidth - CARD_GAP * (finalNumColumns - 1)) / finalNumColumns)
     : '100%';
 
-  useEffect(() => {
-    let active = true;
-    async function fetch() {
-      let query = supabase
-        .from('categories')
-        .select('*')
-        .eq('is_active', true)
-        .is('parent_id', null)
-        .order('sort_order');
-      if (sectionId) {
-        query = query.eq('section_id', sectionId);
-      }
-      try {
-        const { data, error } = await query;
-        if (active) setResult({ sectionId, attempt, services: data || [], error: Boolean(error) });
-      } catch {
-        if (active) setResult({ sectionId, attempt, services: [], error: true });
-      }
-    }
-    fetch();
-    return () => { active = false; };
-  }, [sectionId, attempt]);
-
   return (
     <GradientScreen services>
+    <ServiceBack root />
+    <Text style={{ ...FONTS.h3, marginHorizontal: GRID_PADDING }}>{translate("Professional Home Services")}</Text>
+    <TextInput style={{ margin: GRID_PADDING, backgroundColor: COLORS.surface, padding: SPACING.md, borderRadius: 12 }}
+      value={search} onChangeText={setSearch} placeholder={translate("Search services")} />
     <FlatList
       style={[styles.container, { backgroundColor: 'transparent' }]}
-      data={current?.services || []}
+      data={matches || []}
       key={`grid-service-${finalNumColumns}`}
       numColumns={finalNumColumns}
-      contentContainerStyle={{ padding: GRID_PADDING }}
+      contentContainerStyle={{ padding: GRID_PADDING, paddingBottom: 112 }}
       columnWrapperStyle={finalNumColumns > 1 ? { gap: CARD_GAP } : undefined}
       keyExtractor={(item) => item.id}
       ListEmptyComponent={!current ? (
-        <SkeletonRegion label="Loading service categories">
+        <SkeletonRegion label={translate("Loading service categories")}>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: CARD_GAP }}>
             <SkeletonRows count={Math.max(2, finalNumColumns)} renderRow={() => (
               <View style={{ width: CARD_WIDTH, marginBottom: finalNumColumns === 1 ? SPACING.lg : 0 }}>
@@ -83,15 +74,15 @@ export default function ServiceCategoryScreen({ navigation }) {
           </View>
         </SkeletonRegion>
       ) : current.error ? (
-        <TouchableOpacity accessibilityRole="button" onPress={() => setAttempt(attempt + 1)}>
-          <Text accessibilityRole="alert" style={[styles.empty, { color: COLORS.danger }]}>Could not load services. Tap to retry.</Text>
+        <TouchableOpacity accessibilityRole="button" onPress={() => retry()}>
+          <Text accessibilityRole="alert" style={[styles.empty, { color: COLORS.danger }]}>{translate("Could not load services. Tap to retry.")}</Text>
         </TouchableOpacity>
-      ) : <Text style={styles.empty}>No services available</Text>}
+      ) : <Text style={styles.empty}>{translate("No services available")}</Text>}
       renderItem={({ item }) => (
         <View style={{ width: CARD_WIDTH, marginBottom: finalNumColumns === 1 ? SPACING.lg : 0 }}>
           <ServiceTile
             service={item}
-            onPress={() => navigation.navigate('ServiceSubcategories', { categoryId: item.id, title: item.name })}
+            onPress={() => navigation.push(...serviceRoute(item))}
           />
         </View>
       )}

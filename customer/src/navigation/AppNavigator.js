@@ -1,8 +1,10 @@
+import { translate, useLanguage as useCustomerLanguage } from '../lib/language';
 import React, { useEffect, useState } from 'react';
 import { ProfileSkeleton } from '../screens/profile/ProfileScreen';
 import { Text, TouchableOpacity, View, Platform, StyleSheet } from 'react-native';
 import { NavigationContainer, DefaultTheme, getPathFromState, useNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { nativeCallback, processCallback } from '../lib/oauth';
 import * as Linking from 'expo-linking';
 import { useSelector, useDispatch, useStore } from 'react-redux';
 import { setSession, setLoading, fetchProfile, clearAuth, hideLoginPrompt } from '../store/slices/authSlice';
@@ -41,7 +43,7 @@ const prefix = Linking.createURL('/');
 const RootStack = createNativeStackNavigator();
 
 const webLinkingConfig = {
-  prefixes: [prefix, 'http://localhost:8081', 'https://door2life.in'],
+  prefixes: [prefix, 'https://door2life.in', 'https://market-app-customer.vercel.app'],
   config: {
     screens: {
       // Auth Routes
@@ -55,6 +57,7 @@ const webLinkingConfig = {
         screens: {
           HomeTab: {
             path: '',
+            initialRouteName: 'Home',
             screens: {
               Home: '',
               Category: 'category/:id',
@@ -99,6 +102,7 @@ const webLinkingConfig = {
           ProfileTab: {
             screens: {
               Profile: 'profile',
+              MyReviews: 'my-reviews',
               Addresses: 'addresses',
               AddAddress: 'addresses/new',
               Support: 'support',
@@ -124,7 +128,7 @@ const webLinkingConfig = {
     formatter: (options, route) => {
       const routeName = route?.name;
       // Use explicit title option, or route name if appropriate
-      const title = options?.title || (routeName !== 'Home' && routeName !== 'HomeTab' ? routeName : 'Home');
+      const title = options?.title || (routeName !== 'Home' && routeName !== 'HomeTab' ? routeName : translate("Home"));
       return title ? `${title} | Door2Life` : 'Door2Life';
     }
   }
@@ -133,6 +137,7 @@ const webLinkingConfig = {
 const linking = Platform.OS === 'web' ? webLinkingConfig : undefined;
 
 export default function AppNavigator() {
+  useCustomerLanguage();
   const dispatch = useDispatch();
   const store = useStore();
   const { session, profile, loading, error: profileError } = useSelector((state) => state.auth);
@@ -140,6 +145,18 @@ export default function AppNavigator() {
   const navigationRef = useNavigationContainerRef();
   const [currentRouteName, setCurrentRouteName] = useState('HomeTab');
   const [currentCategoryId, setCurrentCategoryId] = useState(null);
+  useEffect(() => {
+    const web = Platform.OS === 'web';
+    const receive = url => processCallback(url, web ? window.location.origin + '/' : nativeCallback,
+      code => supabase.auth.exchangeCodeForSession(code), msg => showAlert(translate("Google Login Error"), msg));
+    if (web) {
+      if (receive(window.location.href)) window.history.replaceState(window.history.state, '', '/');
+      return;
+    }
+    Linking.getInitialURL().then(receive);
+    const listener = Linking.addEventListener('url', e => receive(e.url));
+    return () => listener.remove();
+  }, []);
   const loadedUserId = React.useRef(null);
   const retryAccount = React.useRef(null);
   const accountLoad = React.useRef(null);
@@ -172,6 +189,17 @@ export default function AppNavigator() {
           accountLoad.current = attempt;
           try {
             if (loadedUserId.current !== user.id || store.getState().auth.error) {
+              if (user.app_metadata?.provider === 'google') {
+                const { data: conflict, error } = await withTimeout(supabase.rpc('check_email_conflict', {
+                  p_email: user.email, p_attempted_role: 'customer',
+                }), 8000).catch(() => ({ error: true }));
+                if (!sameSession()) return;
+                if (conflict || error) {
+                  await supabase.auth.signOut({ scope: 'local' });
+                  showAlert(translate("Sign-in failed"), conflict || translate("Cannot verify this account. Please try again."));
+                  return;
+                }
+              }
               const result = await dispatch(fetchProfile(user.id));
               if (!sameSession() || !fetchProfile.fulfilled.match(result)) return;
               loadedUserId.current = user.id;
@@ -191,7 +219,7 @@ export default function AppNavigator() {
               const redirect = sessionStorage.getItem('door2life_redirect');
               if (redirect) {
                 sessionStorage.removeItem('door2life_redirect');
-                window.location.replace(redirect);
+                if (new URL(redirect, window.location.href).origin === window.location.origin) window.location.replace(redirect);
               }
             }
           } finally {
@@ -202,17 +230,6 @@ export default function AppNavigator() {
         retryAccount.current = loadUserData;
         setTimeout(async () => {
           if (!sameSession()) return;
-          if (Platform.OS === 'web' && user.app_metadata?.provider === 'google' && loadedUserId.current !== user.id) {
-            const { data: conflict } = await withTimeout(supabase.rpc('check_email_conflict', {
-              p_email: user.email, p_attempted_role: 'customer',
-            }), 8000).catch(() => ({ data: null }));
-            if (!sameSession()) return;
-            if (conflict) {
-              await supabase.auth.signOut();
-              showAlert('Account conflict', conflict);
-              return;
-            }
-          }
           await loadUserData();
         }, 0);
       }
@@ -241,16 +258,16 @@ export default function AppNavigator() {
   if (session && profileError && !profile) {
     return (
       <View style={profileStatus.container}>
-        <Text accessibilityRole="header" style={profileStatus.title}>Could not load your account</Text>
+        <Text accessibilityRole="header" style={profileStatus.title}>{translate("Could not load your account")}</Text>
         <Text style={profileStatus.text}>{profileError}</Text>
         <TouchableOpacity accessibilityRole="button" style={profileStatus.button} onPress={() => retryAccount.current?.()}>
-          <Text style={profileStatus.buttonText}>Retry</Text>
+          <Text style={profileStatus.buttonText}>{translate("Retry")}</Text>
         </TouchableOpacity>
         <TouchableOpacity accessibilityRole="button" onPress={async () => {
           const { error } = await supabase.auth.signOut({ scope: 'local' });
-          if (error) showAlert('Could not sign out', 'Please try again.');
+          if (error) showAlert(translate("Could not sign out"), translate("Please try again."));
         }}>
-          <Text style={profileStatus.signOut}>Sign out</Text>
+          <Text style={profileStatus.signOut}>{translate("Sign out")}</Text>
         </TouchableOpacity>
       </View>
     );

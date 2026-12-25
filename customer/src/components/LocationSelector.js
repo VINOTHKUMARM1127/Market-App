@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../lib/language';
 import React, { useState, useCallback } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import { useSelector } from 'react-redux';
@@ -8,6 +9,7 @@ import useRequireAuth from '../hooks/useRequireAuth';
 import { COLORS, FONTS } from '../constants/theme';
 
 export default function LocationSelector({ style }) {
+  useCustomerLanguage();
   const navigation = useNavigation();
   const requireAuth = useRequireAuth();
   const { profile } = useSelector((state) => state.auth);
@@ -15,12 +17,12 @@ export default function LocationSelector({ style }) {
   const [savedAddress, setSavedAddress] = useState(null);
   const address = profileId && savedAddress?.profileId === profileId ? savedAddress.address : null;
   const label = address?.label;
-  const formattedLabel = label ? label[0].toUpperCase() + label.slice(1) : 'Home';
+  const formattedLabel = label ? label[0].toUpperCase() + label.slice(1) : translate("Home");
   const parts = address?.address_text?.split(',').map(part => part.trim()).filter(Boolean) ?? [];
   const area = parts[1] || parts[0];
   const locationText = address
     ? [formattedLabel, area].filter(Boolean).join(', ')
-    : 'Choose delivery address';
+    : translate('Choose delivery address');
 
   useFocusEffect(useCallback(() => {
     if (!profileId) return;
@@ -41,7 +43,7 @@ export default function LocationSelector({ style }) {
   }, [profileId]));
 
   const handlePress = () => {
-    requireAuth('Sign in to manage your delivery addresses.', null, () => {
+    requireAuth(translate("Sign in to manage your delivery addresses."), null, () => {
       navigation.navigate('ProfileTab', { screen: 'Addresses' });
     });
   };
@@ -52,7 +54,7 @@ export default function LocationSelector({ style }) {
       onPress={handlePress}
       activeOpacity={0.7}
       accessibilityRole="button"
-      accessibilityLabel={`Delivery location: ${locationText}`}
+      accessibilityLabel={translate("Delivery location: {0}", [locationText])}
     >
       <MapPin size={13} color="#07843D" strokeWidth={2.4} style={styles.pinIcon} />
       <Text style={styles.locationText} numberOfLines={1}>

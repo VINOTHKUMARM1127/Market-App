@@ -1,10 +1,11 @@
 import { useState, useEffect } from 'react';
+import { readPages } from '../../lib/pages';
 import supabase from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { StatusBadge } from '../../components/shared/StatusBadge';
 import { SkeletonTable, EmptyState } from '../../components/ui/States';
 import Modal from '../../components/ui/Modal';
-import { FileText, Phone, Clock, User, MessageSquare } from 'lucide-react';
+import { FileText, Phone, MessageSquare } from 'lucide-react';
 import { format } from 'date-fns';
 
 /**
@@ -22,33 +23,29 @@ export default function ServiceRequests() {
   const [logOutcome, setLogOutcome] = useState('no_answer');
   const [statusFilter, setStatusFilter] = useState('');
 
-  useEffect(() => { fetchRequests(); }, [statusFilter]);
-
-  async function fetchRequests() {
+  const [version, refresh] = useState(0);
+  const [failed, setFailed] = useState(false);
+  function fetchRequests() { refresh(n => n + 1); }
+  useEffect(() => {
+    const channel = supabase.channel('admin-service-requests')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'service_requests' }, fetchRequests)
+      .subscribe();
+    return () => { supabase.removeChannel(channel); };
+  }, []);
+  useEffect(() => {
+    let active = true;
+    setFailed(false);
     setLoading(true);
-    try {
-      // RLS automatically scopes this for telecalling users
-      let query = supabase
-        .from('service_requests')
-        .select(`
-          *,
-          customer:users!service_requests_customer_id_fkey(name, phone),
-          category:categories(name),
-          agent:users!service_requests_assigned_agent_id_fkey(name)
-        `)
-        .order('created_at', { ascending: false });
-
-      if (statusFilter) query = query.eq('status', statusFilter);
-
-      const { data, error } = await query;
-      if (error) throw error;
-      setRequests(data || []);
-    } catch (err) {
-      console.error('Failed to fetch service requests:', err);
-    } finally {
-      setLoading(false);
-    }
-  }
+    readPages(() => {
+      const query = supabase.from('service_requests')
+        .select('*, customer:users!service_requests_customer_id_fkey(name, phone), category:categories(name), agent:users!service_requests_assigned_agent_id_fkey(name)', { count: 'exact' })
+        .order('created_at', { ascending: false }).order('id');
+      return statusFilter ? query.eq('status', statusFilter) : query;
+    }).then(rows => { if (active) setRequests(rows); })
+      .catch(() => { if (active) setFailed(true); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [statusFilter, version]);
 
   async function updateStatus(reqId, newStatus) {
     try {
@@ -86,6 +83,7 @@ export default function ServiceRequests() {
     }
   }
 
+  if (failed) return <p role="alert">Could not load service requests. <button onClick={fetchRequests}>Retry</button></p>;
   if (loading) return <SkeletonTable columns={9} rows={5} />;
 
   return (
@@ -130,7 +128,7 @@ export default function ServiceRequests() {
                   <th>Customer</th>
                   <th>Service</th>
                   <th>Phone</th>
-                  <th>Preferred Time</th>
+                  <th>Appointment or preferred time</th>
                   <th>Status</th>
                   <th>Assigned To</th>
                   <th>Date</th>
@@ -144,8 +142,8 @@ export default function ServiceRequests() {
                     <td className="text-sm text-slate-600">{req.category?.name || '—'}</td>
                     <td className="text-sm text-slate-600">{req.phone || '—'}</td>
                     <td className="text-sm text-slate-500">
-                      {req.preferred_time
-                        ? format(new Date(req.preferred_time), 'dd MMM, HH:mm')
+                      {(req.scheduled_at || req.preferred_time)
+                        ? new Date(req.scheduled_at || req.preferred_time).toLocaleString('en-GB', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) + ' IST'
                         : '—'}
                     </td>
                     <td><StatusBadge status={req.status} /></td>

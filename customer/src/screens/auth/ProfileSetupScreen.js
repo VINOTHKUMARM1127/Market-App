@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, ScrollView } from 'react-native';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
@@ -13,6 +14,7 @@ import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
  * where form_name = 'customer_registration'. No hardcoded fields.
  */
 export default function ProfileSetupScreen({ navigation }) {
+  useCustomerLanguage();
   const dispatch = useDispatch();
   const { user } = useSelector((state) => state.auth);
   const [values, setValues] = useState({});
@@ -24,7 +26,7 @@ export default function ProfileSetupScreen({ navigation }) {
 
   async function handleSave() {
     if (!values.name?.trim()) {
-      showAlert('Required', 'Please enter your name');
+      showAlert(translate("Required"), translate("Please enter your name"));
       return;
     }
     setSaving(true);
@@ -40,7 +42,7 @@ export default function ProfileSetupScreen({ navigation }) {
       dispatch(fetchProfile(user.id));
       // AppNavigator will auto-redirect to MainTabs once profile has a name
     } catch (err) {
-      showAlert('Error', err.message);
+      showAlert(translate("Error"), err.message);
     } finally {
       setSaving(false);
     }
@@ -52,8 +54,8 @@ export default function ProfileSetupScreen({ navigation }) {
     <ScrollView style={styles.container} contentContainerStyle={[styles.scroll, isDesktop && styles.desktopScroll]}>
       <View style={isDesktop ? styles.desktopFormContainer : undefined}>
       <View style={styles.header}>
-        <Text style={styles.title}>Complete Your Profile</Text>
-        <Text style={styles.subtitle}>Tell us a bit about yourself</Text>
+        <Text style={styles.title}>{translate("Complete Your Profile")}</Text>
+        <Text style={styles.subtitle}>{translate("Tell us a bit about yourself")}</Text>
       </View>
 
       <DynamicForm
@@ -71,7 +73,7 @@ export default function ProfileSetupScreen({ navigation }) {
         {saving ? (
           <ActivityIndicator color={COLORS.white} size="small" />
         ) : (
-          <Text style={styles.buttonText}>Continue</Text>
+          <Text style={styles.buttonText}>{translate("Continue")}</Text>
         )}
         </TouchableOpacity>
       </View>

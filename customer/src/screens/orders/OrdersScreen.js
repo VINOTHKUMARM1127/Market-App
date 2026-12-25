@@ -1,5 +1,7 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import { readPages } from '../../lib/pages';
 import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
+import { displaySlot } from '../../../../shared/appointment';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { View, Text, SectionList, TouchableOpacity, StyleSheet, RefreshControl, Platform } from 'react-native';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
@@ -29,6 +31,7 @@ const STATUS_COLORS = {
 };
 
 export default function OrdersScreen({ navigation, route }) {
+  useCustomerLanguage();
   const { profile } = useSelector((state) => state.auth);
   const activeColor = useSelector(selectActiveColor);
   const dispatch = useDispatch();
@@ -99,6 +102,7 @@ export default function OrdersScreen({ navigation, route }) {
         status: row.status,
         providerResponse: row.provider_response,
         scheduledAt: row.scheduled_at,
+        preferredTime: row.preferred_time,
         section: { name: 'Services' },
         order_items: [{
           id: row.id,
@@ -149,10 +153,10 @@ export default function OrdersScreen({ navigation, route }) {
 
   function cancelService(requestId) {
     if (cancellingService) return;
-    showAlert('Cancel service request?', 'This will cancel the request and any scheduled appointment.', [
-      { text: 'Keep request', style: 'cancel' },
+    showAlert(translate("Cancel service request?"), translate("This will cancel the request and any scheduled appointment."), [
+      { text: translate("Keep request"), style: 'cancel' },
       {
-        text: 'Cancel request', style: 'destructive', onPress: async () => {
+        text: translate("Cancel request"), style: 'destructive', onPress: async () => {
           setCancellingService(requestId);
           try {
             const { error } = await supabase.rpc('change_service_appointment', {
@@ -163,7 +167,7 @@ export default function OrdersScreen({ navigation, route }) {
               ? { ...request, status: 'cancelled', providerResponse: null, scheduledAt: null } : request));
             await fetchOrders();
           } catch (error) {
-            showAlert('Could not cancel the request', error.message || 'Try again.');
+            showAlert(translate("Could not cancel the request"), error.message || translate("Try again."));
           } finally {
             setCancellingService(null);
           }
@@ -174,12 +178,12 @@ export default function OrdersScreen({ navigation, route }) {
 
   async function handleReorder(order) {
     if (order.isServiceRequest) {
-      showAlert('Cannot reorder', 'Service requests cannot be reordered directly. Please create a new service request.');
+      showAlert(translate("Cannot reorder"), translate("Service requests cannot be reordered directly. Please create a new service request."));
       return;
     }
     const orderItems = order.order_items || [];
     if (orderItems.length === 0) {
-      showAlert('Nothing to reorder', "This order doesn't have any items on record.");
+      showAlert(translate("Nothing to reorder"), translate("This order doesn't have any items on record."));
       return;
     }
     
@@ -197,7 +201,7 @@ export default function OrdersScreen({ navigation, route }) {
       const current = productMap.get(oi.product_id);
       if (!current) continue; // Product no longer available
       if (current.variant_pricing && !current.variants?.some(v => v.id === oi.variant_id)) {
-        showAlert('Select a pack', 'The previous pack is unavailable. Choose an available pack from the store.');
+        showAlert(translate("Select a pack"), translate("The previous pack is unavailable. Choose an available pack from the store."));
         continue;
       }
       const variant = current.variants?.find(v => v.id === oi.variant_id) ||
@@ -207,6 +211,8 @@ export default function OrdersScreen({ navigation, route }) {
         userId: profile?.id,
         item: {
           productId: oi.product_id,
+          itemType: current.category?.item_type || current.item_type || 'physical',
+          stock_quantity: variant?.stock_quantity ?? current.stock_quantity,
           productName: current.name,
           unitPrice: variant?.price ?? current.price ?? 0,
           quantity: oi.quantity || 1,
@@ -228,12 +234,12 @@ export default function OrdersScreen({ navigation, route }) {
     return (
       <View style={styles.empty}>
         <ClipboardList size={48} color={COLORS.textMuted} />
-        <Text style={styles.emptyTitle}>Sign in to view your orders</Text>
+        <Text style={styles.emptyTitle}>{translate("Sign in to view your orders")}</Text>
         <TouchableOpacity
           style={styles.btn}
           onPress={() => navigation.navigate('ProfileTab')}
         >
-          <Text style={[styles.btnText, { color: activeColor }]}>Go to Profile</Text>
+          <Text style={[styles.btnText, { color: activeColor }]}>{translate("Go to Profile")}</Text>
         </TouchableOpacity>
       </View>
     );
@@ -248,7 +254,7 @@ export default function OrdersScreen({ navigation, route }) {
   const accent = activeTab === 'service' ? COLORS.service : COLORS.brand;
   const showSkeleton = tabLoading[activeTab] && !tabLoaded[activeTab];
   const listData = stage === 'active' ? activeOrders : pastOrders;
-  const sections = listData.length > 0 ? [{ title: stage === 'active' ? 'Active' : 'Past', data: listData }] : [];
+  const sections = listData.length > 0 ? [{ title: stage === 'active' ? translate("Active") : translate("Past"), data: listData }] : [];
 
   function renderOrderCard(item, isActive) {
     // Determine the first product name/image
@@ -315,7 +321,7 @@ export default function OrdersScreen({ navigation, route }) {
         {/* Header */}
         <View style={styles.cardHeader}>
           <View>
-            <Text style={styles.orderId}>{item.isServiceRequest ? 'Request' : 'Order'} #{item.id.slice(0, 8).toUpperCase()}</Text>
+            <Text style={styles.orderId}>{item.isServiceRequest ? translate("Request") : translate("Order")} #{item.id.slice(0, 8).toUpperCase()}</Text>
             <Text style={styles.orderDate}>
               {new Date(item.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: 'numeric' })}
             </Text>
@@ -324,7 +330,7 @@ export default function OrdersScreen({ navigation, route }) {
           <View style={[isActive ? styles.statusPill : styles.statusPillPast, { backgroundColor: pillBg }]}>
             <Icon size={12} color={pillColor} />
             <Text style={[isActive ? styles.statusText : styles.statusTextPast, { color: pillColor }]}>
-              {displayStatus}
+              {translate(displayStatus)}
             </Text>
           </View>
         </View>
@@ -336,10 +342,10 @@ export default function OrdersScreen({ navigation, route }) {
             style={[styles.thumbnail, !isActive && { opacity: 0.7 }]} 
           />
           <View style={styles.cardDetails}>
-            <Text style={styles.productName} numberOfLines={1}>{item.isServiceRequest ? (item.order_items?.[0]?.product_name || 'Service request') : (item.section?.name || 'Order')}</Text>
+            <Text style={styles.productName} numberOfLines={1}>{item.isServiceRequest ? (item.order_items?.[0]?.product_name || translate("Service request")) : (item.section?.name || translate("Order"))}</Text>
             <Text style={styles.itemCountText}>
               {item.isServiceRequest
-                ? (item.scheduledAt ? new Date(item.scheduledAt).toLocaleString('en-IN') : 'Service request')
+                ? (item.scheduledAt ? displaySlot(item.scheduledAt) : item.preferredTime ? displaySlot(item.preferredTime) : translate("Service request"))
                 : `${itemCount} ${itemCount === 1 ? 'item' : 'items'}`}
             </Text>
           </View>
@@ -355,7 +361,7 @@ export default function OrdersScreen({ navigation, route }) {
           <View style={styles.cardFooter}>
             <TouchableOpacity accessibilityRole="button" onPress={() => cancelService(item.id)}
               disabled={Boolean(cancellingService)} style={styles.actionBtnSecondary}>
-              <Text style={styles.actionBtnTextSecondary}>Cancel Request</Text>
+              <Text style={styles.actionBtnTextSecondary}>{translate("Cancel Request")}</Text>
             </TouchableOpacity>
           </View>
         )}
@@ -369,7 +375,7 @@ export default function OrdersScreen({ navigation, route }) {
                   : navigation.navigate('OrderTracking', { orderId: item.id })}
               >
                 <MapPin size={16} color={COLORS.white} />
-                <Text style={styles.actionBtnTextPrimary}>{item.status === 'pending' && item.payment_method === 'razorpay' ? 'Continue Payment' : 'Track Order'}</Text>
+                <Text style={styles.actionBtnTextPrimary}>{item.status === 'pending' && item.payment_method === 'razorpay' ? translate("Continue Payment") : translate("Track Order")}</Text>
               </TouchableOpacity>
             ) : (
               <View style={styles.pastActionsRow}>
@@ -377,14 +383,14 @@ export default function OrdersScreen({ navigation, route }) {
                   style={styles.actionBtnSecondary}
                   onPress={() => navigation.navigate('OrderDetail', { orderId: item.id })}
                 >
-                  <Text style={styles.actionBtnTextSecondary}>Details</Text>
+                  <Text style={styles.actionBtnTextSecondary}>{translate("Details")}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity 
                   style={styles.actionBtnPrimaryLow}
                   onPress={() => handleReorder(item)}
                 >
                   <RotateCcw size={16} color={COLORS.textPrimary} />
-                  <Text style={styles.actionBtnTextPrimaryLow}>Reorder</Text>
+                  <Text style={styles.actionBtnTextPrimaryLow}>{translate("Reorder")}</Text>
                 </TouchableOpacity>
               </View>
             )}
@@ -400,7 +406,7 @@ export default function OrdersScreen({ navigation, route }) {
       return (
         <View style={styles.panel}>
           <ClipboardList size={40} color={COLORS.textMuted} />
-          <Text style={styles.panelEmpty}>Select an order to see its progress</Text>
+          <Text style={styles.panelEmpty}>{translate("Select an order to see its progress")}</Text>
         </View>
       );
     }
@@ -408,7 +414,7 @@ export default function OrdersScreen({ navigation, route }) {
     const rows = sel.order_items || [];
     return (
       <View style={styles.panel}>
-        <Text style={styles.panelTitle}>{isSvc ? 'Request' : 'Order'} #{sel.id.slice(0, 8).toUpperCase()}</Text>
+        <Text style={styles.panelTitle}>{isSvc ? translate("Request") : translate("Order")} #{sel.id.slice(0, 8).toUpperCase()}</Text>
         <Text style={styles.panelDate}>
           {new Date(sel.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: 'numeric' })}
         </Text>
@@ -418,8 +424,8 @@ export default function OrdersScreen({ navigation, route }) {
           </View>
         )}
         {isSvc && <Text style={styles.panelDate}>
-          {sel.status === 'contacted' && sel.providerResponse === 'pending' ? 'Provider assigned' : SERVICE_STATUS[sel.status]}
-          {sel.scheduledAt ? ` · ${new Date(sel.scheduledAt).toLocaleString('en-IN')}` : ''}
+          {sel.status === 'contacted' && sel.providerResponse === 'pending' ? translate("Provider assigned") : translate(SERVICE_STATUS[sel.status])}
+          {sel.scheduledAt ? ` · ${displaySlot(sel.scheduledAt)}` : ''}
         </Text>}
         <View style={styles.panelDivider} />
         {rows.map((r) => (
@@ -430,7 +436,7 @@ export default function OrdersScreen({ navigation, route }) {
         ))}
         {!isSvc && (
           <View style={[styles.panelItem, { marginTop: 8 }]}>
-            <Text style={styles.panelTotalLabel}>Total</Text>
+            <Text style={styles.panelTotalLabel}>{translate("Total")}</Text>
             <Text style={[styles.panelTotal, { color: accent }]}>₹{orderTotal(sel).toLocaleString('en-IN')}</Text>
           </View>
         )}
@@ -440,12 +446,12 @@ export default function OrdersScreen({ navigation, route }) {
               onPress={() => sel.status === 'pending' && sel.payment_method === 'razorpay'
                 ? navigation.navigate('CartTab', { screen: 'Payment', params: { orderId: sel.id } })
                 : navigation.navigate(isDone(sel) ? 'OrderDetail' : 'OrderTracking', { orderId: sel.id })}>
-              <Text style={styles.panelBtnText}>{isDone(sel) ? 'View details'
-                : sel.status === 'pending' && sel.payment_method === 'razorpay' ? 'Continue Payment' : 'Track order'}</Text>
+              <Text style={styles.panelBtnText}>{isDone(sel) ? translate("View details")
+                : sel.status === 'pending' && sel.payment_method === 'razorpay' ? translate("Continue Payment") : translate("Track order")}</Text>
             </TouchableOpacity>
             {isDone(sel) && (
               <TouchableOpacity style={[styles.panelBtn, styles.panelBtnGhost]} onPress={() => handleReorder(sel)}>
-                <Text style={[styles.panelBtnText, { color: COLORS.textPrimary }]}>Reorder</Text>
+                <Text style={[styles.panelBtnText, { color: COLORS.textPrimary }]}>{translate("Reorder")}</Text>
               </TouchableOpacity>
             )}
           </View>
@@ -469,14 +475,14 @@ export default function OrdersScreen({ navigation, route }) {
           <View style={styles.tabContainer}>
             <View style={styles.tabBg}>
               <TouchableOpacity style={[styles.tab, activeTab === 'store' && { backgroundColor: COLORS.brand }]} onPress={() => setActiveTab('store')}>
-                <Text style={[styles.tabText, activeTab === 'store' && styles.tabTextActive]}>Product orders</Text>
+                <Text style={[styles.tabText, activeTab === 'store' && styles.tabTextActive]}>{translate("Product orders")}</Text>
               </TouchableOpacity>
               <TouchableOpacity style={[styles.tab, activeTab === 'service' && { backgroundColor: COLORS.service }]} onPress={() => setActiveTab('service')}>
-                <Text style={[styles.tabText, activeTab === 'service' && styles.tabTextActive]}>Service requests</Text>
+                <Text style={[styles.tabText, activeTab === 'service' && styles.tabTextActive]}>{translate("Service requests")}</Text>
               </TouchableOpacity>
             </View>
             <View style={styles.stageRow}>
-              {[['active', showSkeleton ? 'Active' : `Active (${activeOrders.length})`], ['past', showSkeleton ? 'Past' : `Past (${pastOrders.length})`]].map(([k, label]) => (
+              {[['active', translate('Active') + (showSkeleton ? '' : ' (' + activeOrders.length + ')')], ['past', translate('Past') + (showSkeleton ? '' : ' (' + pastOrders.length + ')')]].map(([k, label]) => (
                 <TouchableOpacity key={k} onPress={() => setStage(k)} style={[styles.stageChip, stage === k && { borderColor: accent, backgroundColor: accent + '14' }]}>
                   <Text style={[styles.stageText, stage === k && { color: accent }]}>{label}</Text>
                 </TouchableOpacity>
@@ -484,7 +490,7 @@ export default function OrdersScreen({ navigation, route }) {
             </View>
             {loadError && (
               <TouchableOpacity accessibilityRole="button" onPress={onRefresh}>
-                <Text accessibilityRole="alert" style={{ color: COLORS.danger, padding: SPACING.md }}>{loadError} Tap to retry.</Text>
+                <Text accessibilityRole="alert" style={{ color: COLORS.danger, padding: SPACING.md }}>{loadError} {translate("Tap to retry.")}</Text>
               </TouchableOpacity>
             )}
           </View>
@@ -494,12 +500,12 @@ export default function OrdersScreen({ navigation, route }) {
           loadError ? null : tabFiltered.length === 0 ? (
             <View style={styles.empty}>
               <ClipboardList size={48} color={COLORS.textMuted} />
-              <Text style={styles.emptyTitle}>{activeTab === 'service' ? 'No service requests yet' : 'No orders yet'}</Text>
+              <Text style={styles.emptyTitle}>{activeTab === 'service' ? translate("No service requests yet") : translate("No orders yet")}</Text>
             </View>
           ) : (
             <View style={styles.empty}>
               <ClipboardList size={48} color={COLORS.textMuted} />
-              <Text style={styles.emptyTitle}>{activeTab === 'service' ? `No ${stage} service requests` : `No ${stage} orders`}</Text>
+              <Text style={styles.emptyTitle}>{activeTab === 'service' ? translate("No {0} service requests", [translate(stage)]) : translate("No {0} orders", [translate(stage)])}</Text>
             </View>
           )
         }
@@ -513,8 +519,9 @@ export default function OrdersScreen({ navigation, route }) {
 }
 
 function OrderListSkeleton({ service, active }) {
+  useCustomerLanguage();
   return (
-    <SkeletonRegion label={service ? 'Loading service requests' : 'Loading orders'}>
+    <SkeletonRegion label={service ? translate("Loading service requests") : translate("Loading orders")}>
       <SkeletonRows count={2} renderRow={() => (
         <View style={styles.card}>
           <View style={styles.cardHeader}>

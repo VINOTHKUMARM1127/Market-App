@@ -1,3 +1,4 @@
+import { translate } from '../lib/language';
 import { useLanguage } from '../lib/language';
 import React from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -126,7 +127,7 @@ export default function MainTabs() {
           tabPress: (e) => {
             if (!session) {
               e.preventDefault();
-              dispatch(showLoginPrompt({ message: 'Sign in to view your orders.' }));
+              dispatch(showLoginPrompt({ message: translate("Sign in to view your orders.") }));
             } else {
               navigation.navigate('OrdersTab', { screen: 'Orders' });
             }
@@ -141,7 +142,7 @@ export default function MainTabs() {
           tabPress: (e) => {
             if (!session) {
               e.preventDefault();
-              dispatch(showLoginPrompt({ message: 'Sign in to view your profile.' }));
+              dispatch(showLoginPrompt({ message: translate("Sign in to view your profile.") }));
             }
           },
         })}

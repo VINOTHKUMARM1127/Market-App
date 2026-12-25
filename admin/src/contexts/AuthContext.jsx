@@ -4,123 +4,82 @@ import supabase from '../lib/supabase';
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
-  const [session, setSession] = useState(null);
-  const [user, setUser] = useState(null);
-  const [profile, setProfile] = useState(null);
-  const [role, setRole] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [session, setSession] = useState(undefined);
+  const [access, setAccess] = useState(null);
+  const [attempt, retry] = useState(0);
+  const id = session?.user.id;
 
-  // Fetch user profile (role, name, etc.) from public.users
-  async function fetchProfile(userId) {
-    const { data, error } = await supabase
-      .from('users')
-      .select('*')
-      .eq('id', userId)
-      .single();
-
-    if (error) {
-      console.error('Failed to fetch profile:', error);
-      return null;
-    }
-    return data;
-  }
-
-  // Initialize auth state
   useEffect(() => {
-    // Get initial session
-    supabase.auth.getSession().then(({ data: { session: currentSession } }) => {
-      setSession(currentSession);
-      setUser(currentSession?.user ?? null);
-
-      if (currentSession?.user) {
-        fetchProfile(currentSession.user.id).then((p) => {
-          setProfile(p);
-          setRole(p?.role ?? null);
-          setLoading(false);
-        });
-      } else {
-        setLoading(false);
-      }
+    let active = true;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, next) => {
+      if (!active) return;
+      if (!next) setAccess(null);
+      setSession(next);
     });
-
-    // Listen for auth changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      async (event, newSession) => {
-        setSession(newSession);
-        setUser(newSession?.user ?? null);
-
-        if (newSession?.user) {
-          const p = await fetchProfile(newSession.user.id);
-          setProfile(p);
-          setRole(p?.role ?? null);
-        } else {
-          setProfile(null);
-          setRole(null);
-        }
-        setLoading(false);
-      }
-    );
-
-    return () => subscription.unsubscribe();
+    return () => { active = false; subscription.unsubscribe(); };
   }, []);
 
-  // Sign in with email/password
-  async function signIn(email, password) {
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    });
-
-    if (error) throw error;
-
-    // Fetch profile to check role
-    const p = await fetchProfile(data.user.id);
-    if (!p || (p.role !== 'super_admin' && p.role !== 'telecalling')) {
-      await supabase.auth.signOut();
-      throw new Error('Access denied. Only admin and telecalling staff can access this panel.');
+  useEffect(() => {
+    if (!id) return;
+    const controller = new AbortController();
+    let active = true;
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    async function restore() {
+      try {
+        const { data, error, status } = await supabase.from('users').select('id,name,email,role,avatar')
+          .eq('id', id).abortSignal(controller.signal).maybeSingle();
+        if (!active) return;
+        if (status === 401) {
+          await supabase.auth.signOut({ scope: 'local' });
+          if (active) setSession(null);
+          return;
+        }
+        if (error && status !== 403) throw error;
+        const allowed = !error && data?.id === id && ['super_admin','telecalling'].includes(data.role);
+        setAccess({ id, profile: allowed ? data : null, denied: !allowed });
+      } catch {
+        if (active) setAccess({ id, failed: true });
+      } finally { clearTimeout(timeout); }
     }
+    restore();
+    return () => { active = false; clearTimeout(timeout); controller.abort(); };
+  }, [id, attempt]);
 
-    setProfile(p);
-    setRole(p.role);
+  async function signIn(email, password) {
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) throw error;
     return data;
   }
 
-  // Sign out
   async function signOut() {
-    await supabase.auth.signOut();
-    setSession(null);
-    setUser(null);
-    setProfile(null);
-    setRole(null);
+    const { error } = await supabase.auth.signOut();
+    if (error) await supabase.auth.signOut({ scope: 'local' });
   }
 
+  const current = id && access?.id === id ? access : null;
+  const authLoading = session === undefined;
+  const profileLoading = !!id && !current;
+  const profile = current?.profile;
+  const role = profile?.role;
   const value = {
-    session,
-    user,
-    profile,
-    role,
-    loading,
-    signIn,
-    signOut,
-    isSuperAdmin: role === 'super_admin',
-    isTelecalling: role === 'telecalling',
-    isAuthenticated: !!session,
+    session, user: session?.user, profile, role, signIn, signOut, authLoading, profileLoading,
+    loading: authLoading || profileLoading, isAuthenticated: !!profile,
+    isSuperAdmin: role === 'super_admin', isTelecalling: role === 'telecalling',
   };
-
-  return (
-    <AuthContext.Provider value={value}>
-      {children}
-    </AuthContext.Provider>
+  if (current?.failed || current?.denied) return (
+    <main role="alert" className="max-w-lg mx-auto mt-20 space-y-4 glass-card p-6">
+      <p>{current.denied ? 'Access denied. An admin or telecalling account is required.' : 'Could not load account permissions. Check your connection.'}</p>
+      {current.failed && <button className="btn-primary" onClick={() => { setAccess(null); retry(n => n + 1); }}>Retry</button>}
+      <button className="btn-secondary" onClick={signOut}>Sign out</button>
+    </main>
   );
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth() {
   const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error('useAuth must be used within an AuthProvider');
-  }
+  if (!context) throw new Error('useAuth must be used within an AuthProvider');
   return context;
 }
 
 export default AuthContext;
-

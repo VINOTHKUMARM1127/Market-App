@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import React, { useState, useEffect, useRef } from 'react';
 import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
 import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, ActivityIndicator } from 'react-native';
@@ -13,9 +14,11 @@ import Animated, { useSharedValue, useAnimatedStyle, withSpring } from 'react-na
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import MapView, { Marker } from '../../components/Map';
 import RequireLogin from '../../components/RequireLogin';
-import { PULIAMPATTI, reverseAddress, searchAddresses } from '../../lib/addressSearch';
+import { useDeliveryZone } from '../../hooks/useDeliveryZone';
+import { validPin, confirmedAddress, PULIAMPATTI, reverseAddress, searchAddresses } from '../../lib/addressSearch';
 
 export default function AddAddressScreen({ navigation }) {
+  useCustomerLanguage();
   const { profile } = useSelector((state) => state.auth);
   const activeColor = useSelector(selectActiveColor);
   const [label, setLabel] = useState('home');
@@ -32,7 +35,10 @@ export default function AddAddressScreen({ navigation }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchMessage, setSearchMessage] = useState(null);
   const searchController = useRef(null);
-  const hasPin = Number.isFinite(lat) && Number.isFinite(lng);
+  const hasPin = validPin(lat, lng);
+  const action = useRef(0);
+  const { checkZone, result: zone, error: zoneError } = useDeliveryZone();
+  useEffect(() => { if (hasPin) checkZone(lat, lng); }, [hasPin, lat, lng, checkZone]);
 
   useEffect(() => {
     if (searchQuery.trim().length < 3) return;
@@ -40,9 +46,10 @@ export default function AddAddressScreen({ navigation }) {
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
-  useEffect(() => () => searchController.current?.abort(), []);
+  useEffect(() => () => { action.current++; searchController.current?.abort(); }, []);
 
   function stopSearch() {
+    action.current++;
     searchController.current?.abort();
     searchController.current = null;
     setSearchQuery('');
@@ -53,7 +60,8 @@ export default function AddAddressScreen({ navigation }) {
 
   function selectPlace(place) {
     stopSearch();
-    setAddress(place.label);
+    setAddress(confirmedAddress(address, place));
+    if (place.landmark) setSearchMessage(translate(place.landmark));
     setLat(place.latitude);
     setLng(place.longitude);
     setLowConfidenceWarning(place.approximate);
@@ -74,13 +82,13 @@ export default function AddAddressScreen({ navigation }) {
     try {
       const places = await searchAddresses(query.trim(), { signal: controller.signal, autocomplete });
       if (controller.signal.aborted) return;
-      if (!autocomplete && places.length === 1) selectPlace(places[0]);
+      if (!autocomplete && places.length === 1 && !places[0].approximate) selectPlace(places[0]);
       else {
         setSuggestions(places);
-        if (!autocomplete && !places.length) setSearchMessage('No matching place. Use Current Location or tap the map to set a pin.');
+        if (!places.length) setSearchMessage(translate("No matching place. Use Current Location or tap the map to set a pin."));
       }
     } catch {
-      if (!controller.signal.aborted) setSearchMessage('Address search is unavailable. You can still set a pin on the map.');
+      if (!controller.signal.aborted) setSearchMessage(translate("Address search is unavailable. You can still set a pin on the map."));
     } finally {
       if (searchController.current === controller) setSearching(false);
     }
@@ -92,22 +100,25 @@ export default function AddAddressScreen({ navigation }) {
   }));
 
   async function handleUseCurrentLocation() {
+    stopSearch();
+    const token = action.current;
     setLocating(true);
     setLocationHint(null);
     setLowConfidenceWarning(false);
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') {
-        showAlert('Permission Denied', 'Location permission is required to auto-detect your address.');
+        showAlert(translate("Permission Denied"), translate("Location permission is required to auto-detect your address."));
         return;
       }
       
       const { coords, lowConfidence } = await getAccurateLocation({
         onAttempt: (attempt, accuracy) => {
-          setLocationHint(`Refining location… (±${Math.round(accuracy)}m)`);
+          if (token === action.current) setLocationHint(translate("Refining location… (±{0}m)", [Math.round(accuracy)]));
         }
       });
       
+      if (action.current !== token) return;
       setLat(coords.latitude);
       setLng(coords.longitude);
       setLowConfidenceWarning(lowConfidence);
@@ -125,7 +136,7 @@ export default function AddAddressScreen({ navigation }) {
         }
       }
     } catch (err) {
-      showAlert('Error', err.message);
+      showAlert(translate("Error"), err.message);
     } finally {
       setLocating(false);
     }
@@ -133,21 +144,26 @@ export default function AddAddressScreen({ navigation }) {
 
   async function handleSearchAddress() {
     if (address.trim().length < 3) {
-      showAlert('Enter an address', 'Type at least three characters to search.');
+      showAlert(translate("Enter an address"), translate("Type at least three characters to search."));
       return;
     }
     setSearchQuery('');
+    stopSearch();
     await runSearch(address, false);
   }
 
   async function handleSave() {
     if (saving || !profile?.id) return;
     if (!address.trim()) {
-      showAlert('Required', 'Please enter an address');
+      showAlert(translate("Required"), translate("Please enter an address"));
       return;
     }
     if (!hasPin) {
-      showAlert('Pin Required', 'Please use "Current Location" or "Locate on Map" to set a delivery pin before saving.');
+      showAlert(translate("Pin Required"), translate("Please use \"Current Location\" or \"Locate on Map\" to set a delivery pin before saving."));
+      return;
+    }
+    if (lowConfidenceWarning) {
+      showAlert(translate("Confirm pin"), translate("Tap the map to confirm your exact location before saving."));
       return;
     }
     setSaving(true);
@@ -168,12 +184,12 @@ export default function AddAddressScreen({ navigation }) {
     } catch (err) {
       if (err.message && err.message.includes('WORLD_CONFLICT:')) {
         const msg = err.message.replace('WORLD_CONFLICT:', '').trim();
-        showAlert('Account Conflict', msg, [
-          { text: 'Sign Out', onPress: () => supabase.auth.signOut(), style: 'destructive' },
-          { text: 'Cancel', style: 'cancel' },
+        showAlert(translate("Account Conflict"), msg, [
+          { text: translate("Sign Out"), onPress: () => supabase.auth.signOut(), style: 'destructive' },
+          { text: translate("Cancel"), style: 'cancel' },
         ]);
       } else {
-        showAlert('Error', err.message);
+        showAlert(translate("Error"), err.message);
       }
     } finally {
       setSaving(false);
@@ -188,7 +204,7 @@ export default function AddAddressScreen({ navigation }) {
     <ScrollView style={styles.container} contentContainerStyle={[styles.scroll, isDesktop && styles.desktopScroll]}>
       <View style={isDesktop ? styles.desktopFormContainer : undefined}>
       {/* Label selector */}
-      <Text style={styles.fieldLabel}>Label</Text>
+      <Text style={styles.fieldLabel}>{translate("Label")}</Text>
       <View style={styles.labelRow}>
         {labels.map((l) => (
           <TouchableOpacity
@@ -196,7 +212,7 @@ export default function AddAddressScreen({ navigation }) {
             style={[styles.labelBtn, label === l && { backgroundColor: activeColor }]}
             onPress={() => setLabel(l)}
           >
-            <Text style={[styles.labelText, label === l && { color: COLORS.white }]}>{l.toUpperCase()}</Text>
+            <Text style={[styles.labelText, label === l && { color: COLORS.white }]}>{translate(l.toUpperCase())}</Text>
           </TouchableOpacity>
         ))}
       </View>
@@ -211,16 +227,16 @@ export default function AddAddressScreen({ navigation }) {
         ) : (
           <View style={{ flexDirection: 'row', alignItems: 'center' }}>
             <MapPin size={16} color={activeColor} style={{ marginRight: 6 }} />
-            <Text style={[styles.detectText, { color: activeColor }]}>Use Current Location</Text>
+            <Text style={[styles.detectText, { color: activeColor }]}>{translate("Use Current Location")}</Text>
           </View>
         )}
       </TouchableOpacity>
 
       {/* Address */}
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: SPACING.lg, marginBottom: SPACING.sm }}>
-        <Text style={[styles.fieldLabel, { marginTop: 0, marginBottom: 0 }]}>Address</Text>
+        <Text style={[styles.fieldLabel, { marginTop: 0, marginBottom: 0 }]}>{translate("Address")}</Text>
         <TouchableOpacity accessibilityRole="button" accessibilityState={{ busy: searching }} onPress={handleSearchAddress}>
-          <Text style={{ ...FONTS.medium, color: activeColor, fontSize: 13 }}>Locate on Map</Text>
+          <Text style={{ ...FONTS.medium, color: activeColor, fontSize: 13 }}>{translate("Locate on Map")}</Text>
         </TouchableOpacity>
       </View>
       <View style={{ position: 'relative', zIndex: 10 }}>
@@ -228,13 +244,13 @@ export default function AddAddressScreen({ navigation }) {
           style={[styles.input, styles.textarea]}
           value={address}
           onChangeText={changeAddress}
-          placeholder="Enter full address"
+          placeholder={translate("Enter full address")}
           placeholderTextColor={COLORS.textMuted}
           multiline
-          accessibilityLabel="Full Address"
+          accessibilityLabel={translate("Full Address")}
         />
         {searching && suggestions.length === 0 && (
-          <SkeletonRegion label="Loading address suggestions">
+          <SkeletonRegion label={translate("Loading address suggestions")}>
             <View style={styles.suggestionsContainer}>
               <SkeletonRows count={2} renderRow={(index) => (
                 <View style={styles.suggestionItem}>
@@ -255,7 +271,7 @@ export default function AddAddressScreen({ navigation }) {
                 onPress={() => selectPlace(place)}
               >
                 <MapPin size={14} color={COLORS.textSecondary} style={{ marginRight: SPACING.sm }} />
-                <Text style={styles.suggestionText}>{place.label}</Text>
+                <Text style={styles.suggestionText}>{place.label}{place.approximate ? translate("· Approximate") : ''}</Text>
               </TouchableOpacity>
             ))}
           </View>
@@ -275,11 +291,18 @@ export default function AddAddressScreen({ navigation }) {
           }}
           onPress={(e) => {
             const coordinate = e.nativeEvent.coordinate;
-            if (!coordinate) return;
+            if (!coordinate || !validPin(coordinate.latitude, coordinate.longitude)) return;
             stopSearch();
             setLat(coordinate.latitude);
             setLng(coordinate.longitude);
             setLowConfidenceWarning(false);
+            const controller = new AbortController();
+            searchController.current = controller;
+            reverseAddress(coordinate.latitude, coordinate.longitude, controller.signal).then(label => {
+              if (!label || controller.signal.aborted) return;
+              if (!address.trim()) setAddress(label);
+              else setSearchMessage(label);
+            }).catch(() => {});
           }}
         >
           {hasPin && <Marker coordinate={{ latitude: lat, longitude: lng }} />}
@@ -287,13 +310,17 @@ export default function AddAddressScreen({ navigation }) {
         <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: SPACING.sm }}>
           <MapPin size={14} color={COLORS.textMuted} style={{ marginRight: 4 }} />
           <Text style={styles.coords}>
-            {hasPin ? `${lat.toFixed(4)}, ${lng.toFixed(4)}` : 'No pin set'} (Tap map to {hasPin ? 'move pin' : 'drop pin'})
+            {hasPin ? `${lat.toFixed(4)}, ${lng.toFixed(4)}` : translate("No pin set")} {translate("(Tap map to")} {hasPin ? translate("move pin") : translate("drop pin")})
           </Text>
         </View>
+        {hasPin && <Text style={styles.coords}>{zoneError ? translate("Delivery check unavailable") : !zone ? translate("Checking delivery…")
+          : !zone.in_range ? translate("Outside the delivery area. You can still save this address.")
+          : zone.delivery_charge == null || zone.platform_fee_percent == null ? translate("Delivery pricing unavailable here.")
+          : translate("Delivery available")}</Text>}
         {lowConfidenceWarning && (
           <View style={styles.warningBox}>
             <AlertTriangle size={16} color={COLORS.warning} />
-            <Text style={styles.warningText}>This location is approximate. Tap the map to place the pin at your exact address.</Text>
+            <Text style={styles.warningText}>{translate("This location is approximate. Tap the map to place the pin at your exact address.")}</Text>
           </View>
         )}
       </View>
@@ -303,7 +330,7 @@ export default function AddAddressScreen({ navigation }) {
         <View style={[styles.checkbox, isDefault && { backgroundColor: activeColor, borderColor: activeColor }]}>
           {isDefault && <Check size={16} color={COLORS.white} />}
         </View>
-        <Text style={styles.defaultLabel}>Set as default address</Text>
+        <Text style={styles.defaultLabel}>{translate("Set as default address")}</Text>
       </TouchableOpacity>
 
       <Animated.View style={animatedBtnStyle}>
@@ -314,7 +341,7 @@ export default function AddAddressScreen({ navigation }) {
           onPressIn={() => (btnScale.value = withSpring(0.96))}
           onPressOut={() => (btnScale.value = withSpring(1))}
         >
-          {saving ? <ActivityIndicator color={COLORS.white} /> : <Text style={styles.saveText}>Save Address</Text>}
+          {saving ? <ActivityIndicator color={COLORS.white} /> : <Text style={styles.saveText}>{translate("Save Address")}</Text>}
         </TouchableOpacity>
       </Animated.View>
       </View>

@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
 import React, { useRef, useState, useCallback } from 'react';
 import { View, Text, FlatList, TouchableOpacity, StyleSheet, RefreshControl } from 'react-native';
@@ -10,6 +11,7 @@ import { selectActiveColor } from '../../store/slices/themeSlice';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
 export default function NotificationsScreen() {
+  useCustomerLanguage();
   const { profile } = useSelector((state) => state.auth);
   const activeColor = useSelector(selectActiveColor);
   const [more, setMore] = useState(false);
@@ -63,9 +65,7 @@ export default function NotificationsScreen() {
   const initialLoading = Boolean(userId && loadedFor !== userId && !failed);
   const errorBanner = failed && (
     <TouchableOpacity accessibilityRole="button" onPress={fetchNotifications}>
-      <Text accessibilityRole="alert" style={{ color: COLORS.danger, marginBottom: SPACING.md }}>
-        Could not load notifications. Tap to retry.
-      </Text>
+      <Text accessibilityRole="alert" style={{ color: COLORS.danger, marginBottom: SPACING.md }}>{translate("Could not load notifications. Tap to retry.")} </Text>
     </TouchableOpacity>
   );
 
@@ -79,7 +79,7 @@ export default function NotificationsScreen() {
     <RequireLogin>
       <FlatList
         ListFooterComponent={more && !paging ? <TouchableOpacity accessibilityRole="button" onPress={() => fetchNotifications(true)}>
-          <Text style={{ color: COLORS.brand, padding: 16, textAlign: 'center' }}>Load older notifications</Text>
+          <Text style={{ color: COLORS.brand, padding: 16, textAlign: 'center' }}>{translate("Load older notifications")}</Text>
         </TouchableOpacity> : null}
         style={styles.container}
       data={loadedFor === userId ? notifications : []}
@@ -88,7 +88,7 @@ export default function NotificationsScreen() {
       contentContainerStyle={{ padding: SPACING.lg }}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await fetchNotifications(); setRefreshing(false); }} tintColor={activeColor} />}
       ListEmptyComponent={initialLoading ? (
-          <SkeletonRegion label="Loading notifications">
+          <SkeletonRegion label={translate("Loading notifications")}>
             <SkeletonRows count={3} renderRow={() => (
             <View style={styles.card}>
               <View style={styles.cardTop}>
@@ -103,7 +103,7 @@ export default function NotificationsScreen() {
         ) : failed ? null :
         <View style={styles.empty}>
           <BellOff size={48} color={COLORS.textMuted} />
-          <Text style={styles.emptyTitle}>No notifications</Text>
+          <Text style={styles.emptyTitle}>{translate("No notifications")}</Text>
         </View>
       }
       renderItem={({ item }) => (

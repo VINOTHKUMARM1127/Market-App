@@ -1,4 +1,7 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import { SkeletonBlock, SkeletonLine, SkeletonRegion } from '../../components/Skeleton';
+import { quote } from '../../lib/quote';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import React, { useState, useCallback, useRef } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, Pressable, StyleSheet, ActivityIndicator, Image, Platform } from 'react-native';
 import { withTimeout } from '../../lib/fetchWithTimeout';
@@ -24,6 +27,7 @@ import RequireLogin from '../../components/RequireLogin';
  * 4.3: Delivery zone check — calls RPC, blocks if out of range.
  */
 export default function CheckoutScreen({ navigation }) {
+  useCustomerLanguage();
   const { isDesktop } = useResponsiveLayout();
   const dispatch = useDispatch();
   const items = useSelector(selectCartItems);
@@ -98,7 +102,7 @@ export default function CheckoutScreen({ navigation }) {
       if (profile?.id && items.length > 0) {
         dispatch(syncCartPrices(profile.id)).unwrap().then(res => {
           if (res?.changes) {
-            showAlert('Prices Updated', 'Some items in your cart had price changes.');
+            showAlert(translate("Prices Updated"), translate("Some items in your cart had price changes."));
           }
         }).catch(console.error);
       }
@@ -163,35 +167,34 @@ export default function CheckoutScreen({ navigation }) {
     return () => { addressRequest.current += 1; };
   }, [fetchAddresses]));
 
+  const insets = useSafeAreaInsets();
+  const [minimumPending, setMinimumPending] = useState(true);
+  const [reload, retry] = useState(0);
   const [minimum, setMinimum] = useState(null);
   useFocusEffect(useCallback(() => {
     let active = true;
+    setMinimumPending(true);
+    setMinimum(null);
     supabase.from('app_settings').select('value').eq('key','min_order_amount').single()
       .then(({ data }) => {
+        if (active) setMinimumPending(false);
         if (active) setMinimum(Number.isFinite(data?.value) && data.value >= 0 ? data.value : null);
       });
     return () => { active = false; };
-  }, []));
+  }, [reload]));
 
   const orderGroups = paymentMethod === 'razorpay'
     ? [itemsBySection[selectedSectionIdx] || itemsBySection[0]].filter(Boolean)
     : itemsBySection;
-  const subtotal = orderGroups.reduce((total, group) => total + group.subtotal, 0);
-  const pricingAvailable = Boolean(zoneResult?.in_range &&
-    zoneResult.delivery_charge != null && zoneResult.platform_fee_percent != null);
-  const deliveryCharge = pricingAvailable ? Number(zoneResult.delivery_charge) * orderGroups.length : 0;
-  const platformFeePercent = pricingAvailable ? Number(zoneResult.platform_fee_percent) : 0;
-  const feeStatus = !selectedAddress ? 'Select address'
-    : checking ? 'Checking…'
-    : zoneError || !zoneResult ? 'Unavailable'
-    : !zoneResult.in_range ? 'Not deliverable'
-    : !pricingAvailable ? 'Pricing unavailable'
+  const { subtotal, priced: pricingAvailable, platformFeePercent, deliveryCharge, platformFee, grandTotal } = quote(orderGroups, zoneResult);
+  const feeStatus = !selectedAddress ? translate("Select address")
+    : checking ? translate("Checking…")
+    : zoneError || !zoneResult ? translate("Unavailable")
+    : !zoneResult.in_range ? translate("Not deliverable")
+    : !pricingAvailable ? translate("Pricing unavailable")
     : null;
-  const platformFee = orderGroups.reduce((total, group) =>
-    total + Math.round(group.subtotal * platformFeePercent) / 100, 0);
-  const grandTotal = subtotal + deliveryCharge + platformFee;
   const belowMinimum = minimum != null && Math.round(subtotal * 100) < Math.round(minimum * 100);
-  const canCheckout = Boolean(!belowMinimum && profile?.id && pricingAvailable && selectedAddress &&
+  const canCheckout = Boolean(!addressResult?.error && !addressLoading && minimum != null && !belowMinimum && profile?.id && pricingAvailable && selectedAddress &&
     orderGroups.length && !checking && !checkingVerification && !submitting &&
     (paymentMethod !== 'cod' || liveIsVerified));
 
@@ -204,12 +207,18 @@ export default function CheckoutScreen({ navigation }) {
       const selectedItems = orderGroups.flatMap((group) => group.items);
       const result = await validateCartItems(selectedItems, storeId);
       if (!result.valid) {
-        dispatch(removeUnavailableItems(result.unavailableIds));
-        showAlert('Items Unavailable', result.messages.join('\n'));
+        navigation.navigate('Cart');
+        showAlert(translate("Items Unavailable"), result.messages.join('\n'));
         return;
       }
 
+      const refreshed = await checkZone(selectedAddress.lat, selectedAddress.lng);
+      if (quote(orderGroups, refreshed).grandTotal !== grandTotal) {
+        showAlert(translate('Pricing unavailable'), translate('Review delivery charges and try again.'));
+        return;
+      }
       const orderSections = orderGroups.map((group) => ({
+        quoted_amount: quote([group], refreshed).grandTotal,
         section_id: group.sectionId || sectionId,
         items: group.items.map((item) => ({
           product_id: item.productId,
@@ -219,7 +228,7 @@ export default function CheckoutScreen({ navigation }) {
         })).sort((a, b) => (a.product_id + a.variant_id).localeCompare(b.product_id + b.variant_id)),
       })).sort((a, b) => String(a.section_id).localeCompare(String(b.section_id)));
 
-      const fingerprint = JSON.stringify([orderSections, storeId, paymentMethod,
+      const fingerprint = JSON.stringify([orderSections.map(({ section_id, items }) => ({ section_id, items })), storeId, paymentMethod,
         selectedAddress.id, selectedAddress.updated_at]);
       const attemptKey = `checkout-attempt.${profile.id}`;
       const saved = JSON.parse(await SecureStoreAdapter.getItem(attemptKey) || 'null');
@@ -239,12 +248,12 @@ export default function CheckoutScreen({ navigation }) {
       });
       if (error) throw error;
       const first = placed?.[0];
-      if (!first) throw new Error('The order could not be loaded. Please retry.');
+      if (!first) throw new Error(translate("The order could not be loaded. Please retry."));
       // Retain the retry key only while the server response is unknown. The
       // checkout RPC can resume an existing pending Razorpay order on its own.
       await SecureStoreAdapter.removeItem(attemptKey).catch(() => {});
       if (first.status === 'cancelled') {
-        showAlert('Checkout Expired', 'Place the order again to continue.');
+        showAlert(translate("Checkout Expired"), translate("Place the order again to continue."));
         return;
       }
 
@@ -256,7 +265,9 @@ export default function CheckoutScreen({ navigation }) {
       await dispatch(fetchCart(profile.id));
       navigation.replace('OrderConfirmation', { orderId: first.order_id, orderIds: placed.map((order) => order.order_id) });
     } catch (err) {
-      showAlert('Checkout Could Not Finish', err.message || String(err));
+      if (selectedAddress) checkZone(selectedAddress.lat, selectedAddress.lng);
+      retry(n => n + 1);
+      showAlert(translate("Checkout Could Not Finish"), err.message || String(err));
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
@@ -264,13 +275,14 @@ export default function CheckoutScreen({ navigation }) {
   }
 
   const placeOrderPanel = (
-      <View style={[styles.footer, isDesktop && styles.footerDesktop]}>
-        {belowMinimum && <Text accessibilityRole="alert" style={{ color: COLORS.danger, marginBottom: 8 }}>
-          Minimum item subtotal is ₹{minimum.toLocaleString('en-IN')}. Delivery and fees are excluded.
-        </Text>}
+      <View style={[styles.footer, isDesktop ? styles.footerDesktop : { paddingBottom: SPACING.md + insets.bottom }]}>
+        {minimumPending ? <ActivityIndicator /> : minimum == null && <TouchableOpacity onPress={() => retry(n => n+1)}>
+          <Text accessibilityRole="alert">{translate('Minimum order amount unavailable. Refresh checkout.')} {translate('Retry')}</Text>
+        </TouchableOpacity>}
+        {belowMinimum && <Text accessibilityRole="alert" style={{ color: COLORS.danger, marginBottom: 8 }}>{translate("Minimum item subtotal is ₹")}{minimum.toLocaleString('en-IN')}{translate(". Delivery and fees are excluded.")} </Text>}
         <View style={styles.footerContent}>
           <View style={styles.footerTotalCol}>
-            <Text style={styles.footerTotalLabel}>Total Amount</Text>
+            <Text style={styles.footerTotalLabel}>{translate("Total Amount")}</Text>
             <Text style={styles.footerTotalPrice}>{feeStatus || `₹${grandTotal.toLocaleString('en-IN')}`}</Text>
           </View>
           <Animated.View style={[animatedBtnStyle, { flex: 1.2 }]}>
@@ -286,7 +298,7 @@ export default function CheckoutScreen({ navigation }) {
               ) : (
                 <>
                   <Shield size={20} color={COLORS.white} />
-                  <Text style={styles.placeBtnText}>Place Order</Text>
+                  <Text style={styles.placeBtnText}>{translate("Place Order")}</Text>
                 </>
               )}
             </Pressable>
@@ -299,7 +311,7 @@ export default function CheckoutScreen({ navigation }) {
     <RequireLogin>
       <View style={styles.container}>
       <ScrollView contentContainerStyle={[styles.scroll, isDesktop && styles.scrollDesktop]} showsVerticalScrollIndicator={false}>
-        {isDesktop && <Text style={styles.deskTitle}>Checkout</Text>}
+        {isDesktop && <Text style={styles.deskTitle}>{translate("Checkout")}</Text>}
         <View style={isDesktop ? styles.deskRow : undefined}>
         <View style={isDesktop ? styles.deskLeft : undefined}>
         {/* Path & Group badge */}
@@ -307,26 +319,26 @@ export default function CheckoutScreen({ navigation }) {
           <View style={styles.pathRow}>
             <Layers size={15} color={activeColor} />
             <Text style={[styles.pathLabel, { color: activeColor, fontWeight: 'bold' }]}>
-              {cartGroupName ? `${cartGroupName} Checkout` : 'Checkout'}
+              {cartGroupName ? translate("{0} Checkout", [cartGroupName]) : translate("Checkout")}
             </Text>
             <Text style={{ color: COLORS.textMuted }}>•</Text>
             {storeId ? <MapPin size={14} color={COLORS.textSecondary} /> : <Package size={14} color={COLORS.textSecondary} />}
             <Text style={styles.pathLabel}>
-              {storeId ? (storeName || 'Store Order') : 'Owner Stock'}
+              {storeId ? (storeName || translate("Store Order")) : translate("Owner Stock")}
             </Text>
           </View>
         </View>
 
         {/* Address Selection (Bento Style) */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Delivery Details</Text>
+          <Text style={styles.sectionTitle}>{translate("Delivery Details")}</Text>
           {addressResult?.error && (
             <TouchableOpacity accessibilityRole="button" onPress={fetchAddresses}>
-              <Text accessibilityRole="alert" style={styles.zoneErrorText}>Could not load addresses. Tap to retry.</Text>
+              <Text accessibilityRole="alert" style={styles.zoneErrorText}>{translate("Could not load addresses. Tap to retry.")}</Text>
             </TouchableOpacity>
           )}
           {addressLoading && addresses.length === 0 ? (
-            <SkeletonRegion label="Loading delivery addresses">
+            <SkeletonRegion label={translate("Loading delivery addresses")}>
               <View style={styles.addressCard}>
                 <SkeletonBlock style={styles.mapHeader} radius={0} />
                 <View style={styles.addressContent}>
@@ -342,7 +354,7 @@ export default function CheckoutScreen({ navigation }) {
               style={styles.addAddressBtn}
               onPress={() => navigation.navigate('AddAddress')}
             >
-              <Text style={[styles.addAddressText, { color: activeColor }]}>+ Add an Address</Text>
+              <Text style={[styles.addAddressText, { color: activeColor }]}>{translate("+ Add an Address")}</Text>
             </TouchableOpacity>
           ) : (
             <>
@@ -357,7 +369,7 @@ export default function CheckoutScreen({ navigation }) {
                 >
                   {/* Map Header Area */}
                   <View style={styles.mapHeader}>
-                    {addr.lat && addr.lng ? (
+                    {addr.lat != null && addr.lng != null ? (
                       <MapView
                         style={styles.mapImage}
                         initialRegion={{
@@ -387,16 +399,16 @@ export default function CheckoutScreen({ navigation }) {
                   
                   <View style={styles.addressContent}>
                     <View style={styles.addressHeaderRow}>
-                      <Text style={styles.addressLabel}>{addr.label}</Text>
+                      <Text style={styles.addressLabel}>{translate(addr.label?.toUpperCase())}</Text>
                       {selectedAddress?.id !== addr.id && (
-                        <Text style={[styles.selectText, { color: activeColor }]}>Select</Text>
+                        <Text style={[styles.selectText, { color: activeColor }]}>{translate("Select")}</Text>
                       )}
                     </View>
                     <Text style={styles.addressText} numberOfLines={2}>{addr.address_text}</Text>
                     <Text style={styles.deliveryTimeText}>
                       {zoneResult?.in_range
-                        ? `Delivery Zone: ${zoneResult.zone_name}`
-                        : 'Delivery time calculated at checkout'}
+                        ? translate("Delivery Zone: {0}", [zoneResult.zone_name])
+                        : translate("Delivery time calculated at checkout")}
                     </Text>
                   </View>
 
@@ -411,44 +423,40 @@ export default function CheckoutScreen({ navigation }) {
                 style={[styles.addAddressBtn, { marginTop: 8 }]}
                 onPress={() => navigation.navigate('AddAddress')}
               >
-                <Text style={[styles.addAddressText, { color: activeColor }]}>+ Add New Address</Text>
+                <Text style={[styles.addAddressText, { color: activeColor }]}>{translate("+ Add New Address")}</Text>
               </TouchableOpacity>
             </>
           )}
         </View>
 
         {/* Delivery zone check result — rule 4.3 */}
-        {zoneError && <Text accessibilityRole="alert" style={{ color: COLORS.danger }}>{zoneError}</Text>}
+        {zoneError && <Text accessibilityRole="alert" style={{ color: COLORS.danger }}>{translate('Could not check delivery fees. Please retry.')}</Text>}
         {zoneResult?.in_range && !pricingAvailable && (
-          <Text accessibilityRole="alert" style={styles.zoneErrorText}>Delivery pricing is unavailable for this address. Select another address or contact support.</Text>
+          <Text accessibilityRole="alert" style={styles.zoneErrorText}>{translate("Delivery pricing is unavailable for this address. Select another address or contact support.")}</Text>
         )}
         {selectedAddress && (selectedAddress.lat == null || selectedAddress.lng == null) && !zoneResult && (
           <View style={styles.zoneError}>
             <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
               <XCircle size={18} color={COLORS.danger} style={{ marginRight: 6 }} />
-              <Text style={styles.zoneErrorTitle}>Location Required</Text>
+              <Text style={styles.zoneErrorTitle}>{translate("Location Required")}</Text>
             </View>
-            <Text style={styles.zoneErrorText}>
-              Your selected address has no map location. Please edit the address and set your location to check delivery availability.
-            </Text>
+            <Text style={styles.zoneErrorText}>{translate("Your selected address has no map location. Please edit the address and set your location to check delivery availability.")} </Text>
           </View>
         )}
         {zoneResult && !zoneResult.in_range && (
           <View style={styles.zoneError}>
             <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
               <XCircle size={18} color={COLORS.danger} style={{ marginRight: 6 }} />
-              <Text style={styles.zoneErrorTitle}>Delivery Not Available</Text>
+              <Text style={styles.zoneErrorTitle}>{translate("Delivery Not Available")}</Text>
             </View>
-            <Text style={styles.zoneErrorText}>
-              Your selected address is outside our delivery zones. Please choose a different address or contact support.
-            </Text>
+            <Text style={styles.zoneErrorText}>{translate("Your selected address is outside our delivery zones. Please choose a different address or contact support.")} </Text>
           </View>
         )}
         {pricingAvailable && (
           <View style={styles.zoneOk}>
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
               <CheckCircle size={16} color={COLORS.success} style={{ marginRight: 6 }} />
-              <Text style={styles.zoneOkText}>Delivery available — {zoneResult.zone_name}</Text>
+              <Text style={styles.zoneOkText}>{translate("Delivery available —")} {zoneResult.zone_name}</Text>
             </View>
           </View>
         )}
@@ -456,16 +464,16 @@ export default function CheckoutScreen({ navigation }) {
         {/* Payment Method (Bento Style) */}
         <View style={styles.section}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: SPACING.md }}>
-            <Text style={{ ...FONTS.h3, fontSize: 18 }}>Payment Method</Text>
+            <Text style={{ ...FONTS.h3, fontSize: 18 }}>{translate("Payment Method")}</Text>
             {!checkingVerification && (
               liveIsVerified ? (
                 <View style={[styles.verifiedBadge, { backgroundColor: activeColor + '20', paddingHorizontal: 8, paddingVertical: 4 }]}>
                   <ShieldCheck size={12} color={activeColor} />
-                  <Text style={[styles.verifiedBadgeText, { color: activeColor }]}>VERIFIED CUSTOMER</Text>
+                  <Text style={[styles.verifiedBadgeText, { color: activeColor }]}>{translate("VERIFIED CUSTOMER")}</Text>
                 </View>
               ) : (
                 <View style={[styles.verifiedBadge, { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.borderLight, paddingHorizontal: 8, paddingVertical: 4 }]}>
-                  <Text style={[styles.verifiedBadgeText, { color: COLORS.textMuted }]}>NOT VERIFIED</Text>
+                  <Text style={[styles.verifiedBadgeText, { color: COLORS.textMuted }]}>{translate("NOT VERIFIED")}</Text>
                 </View>
               )
             )}
@@ -484,8 +492,8 @@ export default function CheckoutScreen({ navigation }) {
             </View>
             
             <View style={styles.paymentCardContent}>
-              <Text style={styles.paymentCardTitle}>Pay Online (Razorpay)</Text>
-              <Text style={styles.paymentCardDesc}>Credit/Debit Cards, UPI, Wallets</Text>
+              <Text style={styles.paymentCardTitle}>{translate("Pay Online (Razorpay)")}</Text>
+              <Text style={styles.paymentCardDesc}>{translate("Credit/Debit Cards, UPI, Wallets")}</Text>
               
               <View style={styles.trustBadgesRow}>
                 <View style={styles.trustBadgeSm}><Text style={styles.trustBadgeText}>VISA</Text></View>
@@ -507,7 +515,7 @@ export default function CheckoutScreen({ navigation }) {
           {checkingVerification ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: SPACING.sm, padding: SPACING.sm }}>
               <ActivityIndicator color={activeColor} size="small" style={{ marginRight: 8 }} />
-              <Text style={{ ...FONTS.medium, fontSize: 13, color: COLORS.textSecondary }}>Checking eligibility...</Text>
+              <Text style={{ ...FONTS.medium, fontSize: 13, color: COLORS.textSecondary }}>{translate("Checking eligibility...")}</Text>
             </View>
           ) : (
             <>
@@ -525,13 +533,13 @@ export default function CheckoutScreen({ navigation }) {
               
               <View style={styles.paymentCardContent}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Text style={styles.paymentCardTitle}>Cash on Delivery</Text>
+                  <Text style={styles.paymentCardTitle}>{translate("Cash on Delivery")}</Text>
                   <View style={[styles.verifiedBadge, { backgroundColor: activeColor + '20' }]}>
                     <ShieldCheck size={10} color={activeColor} />
-                    <Text style={[styles.verifiedBadgeText, { color: activeColor }]}>VERIFIED</Text>
+                    <Text style={[styles.verifiedBadgeText, { color: activeColor }]}>{translate("VERIFIED")}</Text>
                   </View>
                 </View>
-                <Text style={styles.paymentCardDesc}>Pay with cash when your order arrives. Please keep exact change ready.</Text>
+                <Text style={styles.paymentCardDesc}>{translate("Pay with cash when your order arrives. Please keep exact change ready.")}</Text>
               </View>
 
               <View style={[
@@ -546,9 +554,7 @@ export default function CheckoutScreen({ navigation }) {
           {!liveIsVerified && (
             <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: SPACING.sm }}>
               <Lightbulb size={14} color={COLORS.textMuted} style={{ marginRight: 6 }} />
-              <Text style={styles.codNote}>
-                Complete your first order to unlock Cash on Delivery
-              </Text>
+              <Text style={styles.codNote}>{translate("Complete your first order to unlock Cash on Delivery")} </Text>
             </View>
           )}
           </>
@@ -560,8 +566,8 @@ export default function CheckoutScreen({ navigation }) {
         {/* Order Summary (Bento Style with Section Breakdown) */}
         <View style={[styles.section, isDesktop && styles.summaryDesktop]}>
           <View style={styles.summaryHeaderRow}>
-            <Text style={styles.sectionTitle}>Order Summary</Text>
-            <Text style={styles.summaryItemsText}>{items.length} {items.length === 1 ? 'Item' : 'Items'}</Text>
+            <Text style={styles.sectionTitle}>{translate("Order Summary")}</Text>
+            <Text style={styles.summaryItemsText}>{items.length} {items.length === 1 ? translate("Item") : translate("Items")}</Text>
           </View>
 
           {itemsBySection.length > 1 && (
@@ -569,8 +575,8 @@ export default function CheckoutScreen({ navigation }) {
               <Layers size={14} color={activeColor} />
               <Text style={styles.multiSecNoticeText}>
                 {paymentMethod === 'cod'
-                  ? `Items will be split into ${itemsBySection.length} section orders.`
-                  : `Online payments are processed per section order below:`}
+                  ? translate("Items will be split into {0} section orders.", [itemsBySection.length])
+                  : translate("Online payments are processed per section order below:")}
               </Text>
             </View>
           )}
@@ -589,7 +595,7 @@ export default function CheckoutScreen({ navigation }) {
                     onPress={() => setSelectedSectionIdx(sIdx)}
                   >
                     <Text style={[styles.secTabChipText, isSelected && { color: COLORS.white, fontWeight: 'bold' }]}>
-                      {secGroup.section?.name || 'Section'} (₹{secGroup.subtotal.toLocaleString('en-IN')})
+                      {secGroup.section?.name || translate("Section")} (₹{secGroup.subtotal.toLocaleString('en-IN')})
                     </Text>
                   </TouchableOpacity>
                 );
@@ -603,7 +609,7 @@ export default function CheckoutScreen({ navigation }) {
                 {itemsBySection.length > 1 && (
                   <View style={styles.secGroupHeader}>
                     <Text style={[styles.secGroupTitle, { color: secGroup.section?.theme_color || activeColor }]}>
-                      {secGroup.section?.name || 'Category'}
+                      {secGroup.section?.name || translate("Category")}
                     </Text>
                     <Text style={styles.secGroupSubtotal}>₹{secGroup.subtotal.toLocaleString('en-IN')}</Text>
                   </View>
@@ -623,13 +629,13 @@ export default function CheckoutScreen({ navigation }) {
             
             <View style={styles.summaryTotalsArea}>
               <View style={styles.summaryTotalRow}>
-                <Text style={styles.summaryTotalLabel}>Subtotal</Text>
+                <Text style={styles.summaryTotalLabel}>{translate("Subtotal")}</Text>
                 <Text style={styles.summaryTotalLabel}>₹{subtotal.toLocaleString('en-IN')}</Text>
               </View>
               <View style={styles.summaryTotalRow}>
-                <Text style={styles.summaryTotalLabel}>Delivery Fee</Text>
+                <Text style={styles.summaryTotalLabel}>{translate("Delivery Fee")}</Text>
                 {checking ? (
-                  <SkeletonRegion label="Checking delivery fee"><SkeletonLine width={50} /></SkeletonRegion>
+                  <SkeletonRegion label={translate("Checking delivery fee")}><SkeletonLine width={50} /></SkeletonRegion>
                 ) : <Text style={styles.summaryTotalLabel}>
                   {feeStatus || `₹${deliveryCharge.toLocaleString('en-IN')}`}
                 </Text>}
@@ -637,11 +643,11 @@ export default function CheckoutScreen({ navigation }) {
               <View style={styles.summaryTotalRow}>
                 <Text style={styles.summaryTotalLabel}>
                   {pricingAvailable
-                    ? `Platform Fee (${platformFeePercent}%)`
-                    : 'Platform Fee'}
+                    ? translate("Platform Fee ({0}%)", [platformFeePercent])
+                    : translate("Platform Fee")}
                 </Text>
                 {checking ? (
-                  <SkeletonRegion label="Checking platform fee"><SkeletonLine width={50} /></SkeletonRegion>
+                  <SkeletonRegion label={translate("Checking platform fee")}><SkeletonLine width={50} /></SkeletonRegion>
                 ) : <Text style={styles.summaryTotalLabel}>
                   {feeStatus || `₹${platformFee.toLocaleString('en-IN')}`}
                 </Text>}
@@ -662,7 +668,7 @@ export default function CheckoutScreen({ navigation }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
-  scroll: { padding: SPACING.lg, paddingBottom: 100 },
+  scroll: { padding: SPACING.lg, paddingBottom: SPACING.md },
   scrollDesktop: { paddingHorizontal: 48, paddingTop: 32, paddingBottom: 48, width: '100%', maxWidth: 1440, alignSelf: 'center' },
   deskTitle: { fontFamily: 'PlusJakartaSans_800ExtraBold', fontSize: 34, lineHeight: 42, letterSpacing: -0.6, marginBottom: 24 },
   deskRow: { flexDirection: 'row', gap: 32, alignItems: 'flex-start' },
@@ -888,12 +894,8 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
   },
 
-  footer: { 
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    padding: SPACING.lg, 
+  footer: {
+    padding: SPACING.md, 
     backgroundColor: 'rgba(255,255,255,0.95)', 
     borderTopWidth: 1, 
     borderTopColor: COLORS.borderLight,
@@ -914,14 +916,15 @@ const styles = StyleSheet.create({
   footerTotalLabel: { ...FONTS.bold, fontSize: 12, color: COLORS.textSecondary },
   footerTotalPrice: { ...FONTS.bold, fontSize: 20 },
   placeBtn: { 
-    paddingVertical: 14, 
+    paddingHorizontal: 6,
+    paddingVertical: 14,
     borderRadius: 30, 
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
     gap: SPACING.sm,
   },
-  placeBtnText: { ...FONTS.bold, color: COLORS.white, fontSize: 16 },
+  placeBtnText: { flexShrink: 1, textAlign: 'center', ...FONTS.bold, color: COLORS.white, fontSize: 16 },
   disabled: { opacity: 0.5 },
   multiSecNoticeBox: {
     flexDirection: 'row',

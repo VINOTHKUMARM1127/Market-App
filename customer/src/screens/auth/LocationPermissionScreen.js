@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { showAlert } from '../../lib/alert';
@@ -6,6 +7,7 @@ import { MapPin } from 'lucide-react-native';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
 export default function LocationPermissionScreen({ navigation }) {
+  useCustomerLanguage();
   const [loading, setLoading] = useState(false);
 
   async function requestPermission() {
@@ -16,13 +18,13 @@ export default function LocationPermissionScreen({ navigation }) {
         navigation.goBack();
       } else {
         showAlert(
-          'Permission Denied',
-          'You can still add addresses manually. Location helps us find nearby stores.',
-          [{ text: 'OK', onPress: () => navigation.goBack() }]
+          translate("Permission Denied"),
+          translate("You can still add addresses manually. Location helps us find nearby stores."),
+          [{ text: translate("OK"), onPress: () => navigation.goBack() }]
         );
       }
     } catch (err) {
-      showAlert('Error', err.message);
+      showAlert(translate("Error"), err.message);
     } finally {
       setLoading(false);
     }
@@ -31,10 +33,8 @@ export default function LocationPermissionScreen({ navigation }) {
   return (
     <View style={styles.container}>
       <MapPin size={48} color={COLORS.brand} style={styles.icon} />
-      <Text style={styles.title}>Enable Location</Text>
-      <Text style={styles.subtitle}>
-        We need your location to find nearby stores and check delivery availability in your area.
-      </Text>
+      <Text style={styles.title}>{translate("Enable Location")}</Text>
+      <Text style={styles.subtitle}>{translate("We need your location to find nearby stores and check delivery availability in your area.")} </Text>
 
       <TouchableOpacity
         style={styles.button}
@@ -42,7 +42,7 @@ export default function LocationPermissionScreen({ navigation }) {
         disabled={loading}
         activeOpacity={0.7}
       >
-        <Text style={styles.buttonText}>Allow Location Access</Text>
+        <Text style={styles.buttonText}>{translate("Allow Location Access")}</Text>
       </TouchableOpacity>
 
       <TouchableOpacity
@@ -50,7 +50,7 @@ export default function LocationPermissionScreen({ navigation }) {
         onPress={() => navigation.goBack()}
         activeOpacity={0.7}
       >
-        <Text style={styles.skipText}>Enter address manually instead</Text>
+        <Text style={styles.skipText}>{translate("Enter address manually instead")}</Text>
       </TouchableOpacity>
     </View>
   );

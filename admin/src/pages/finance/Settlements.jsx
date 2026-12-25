@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { readPages } from '../../lib/pages';
 import supabase from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { StatusBadge } from '../../components/shared/StatusBadge';
@@ -33,11 +34,14 @@ export default function Settlements() {
 
   async function fetchSettlements() {
     setLoading(true);
-    let query = supabase.from('settlements').select('*, store:stores(name)').order('created_at', { ascending: false });
-    if (statusFilter) query = query.eq('status', statusFilter);
-    const { data } = await query;
-    setSettlements(data || []);
-    setLoading(false);
+    try {
+      setSettlements(await readPages(() => {
+        let query = supabase.from('settlements').select('*, store:stores(name)', { count: 'exact' }).order('created_at', { ascending: false });
+        if (statusFilter) query = query.eq('status', statusFilter);
+        return query.order('id');
+      }));
+    } catch { toast.error('Could not load financial records. Please retry.'); }
+    finally { setLoading(false); }
   }
 
   async function markAsPaid(id) {
@@ -57,7 +61,7 @@ export default function Settlements() {
     });
     setShowModal(true);
     // Fetch active stores for the dropdown
-    const { data } = await supabase.from('stores').select('id, name').eq('status', 'active').order('name');
+    const { data } = await supabase.from('stores').select('id, name').eq('status', 'approved').order('name');
     setAllStores(data || []);
   }
 

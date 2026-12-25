@@ -13,7 +13,11 @@ const AlertContext = createContext(null);
 
 let _showAlert = () => {};
 
+import { translate } from './language';
 export function showAlert(title, message, buttons, options) {
+  title = translate(title);
+  message = translate(message);
+  buttons = buttons?.map(b => ({ ...b, text: translate(b.text) }));
   _showAlert(title, message, buttons, options);
 }
 

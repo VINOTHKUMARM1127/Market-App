@@ -1,3 +1,6 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
+import { quote } from '../../lib/quote';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import React from 'react';
 import { View, Text, FlatList, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
 import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
@@ -5,7 +8,7 @@ import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../..
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSelector, useDispatch } from 'react-redux';
-import { selectCartItems, selectCartTotal, selectCartGroupName, adjustQuantityWithSync, clearCartWithSync, removeUnavailableItems, syncCartPrices, fetchCart } from '../../store/slices/cartSlice';
+import { selectCartItems, selectCartTotal, selectCartGroupName, adjustQuantityWithSync, removeFromCartWithSync, clearCartWithSync, removeUnavailableItems, syncCartPrices, fetchCart } from '../../store/slices/cartSlice';
 import { selectActiveColor, selectSections } from '../../store/slices/themeSlice';
 import ImageWithFallback from '../../components/ImageWithFallback';
 import { MapPin, Package, ShoppingCart, Layers } from 'lucide-react-native';
@@ -18,6 +21,8 @@ import useRequireAuth from '../../hooks/useRequireAuth';
 import { useDeliveryZone } from '../../hooks/useDeliveryZone';
 
 export default function CartScreen({ navigation }) {
+  useCustomerLanguage();
+  const insets = useSafeAreaInsets();
   const dispatch = useDispatch();
   const items = useSelector(selectCartItems);
   const total = useSelector(selectCartTotal);
@@ -36,8 +41,9 @@ export default function CartScreen({ navigation }) {
   const distinctSectionIds = React.useMemo(() => [...new Set(items.map((i) => i.sectionId))], [items]);
   const hasMultipleSections = distinctSectionIds.length > 1;
 
-  const { checkZone, checking: checkingZone, result: zoneResult, resetZone } = useDeliveryZone();
+  const { checkZone, checking: checkingZone, result: zoneResult, error: zoneError, resetZone } = useDeliveryZone();
   const [defaultAddress, setDefaultAddress] = React.useState(null);
+  const [addressError, setAddressError] = React.useState(false);
   const [loadingAddress, setLoadingAddress] = React.useState(false);
 
   useFocusEffect(
@@ -50,6 +56,7 @@ export default function CartScreen({ navigation }) {
           return;
         }
         setLoadingAddress(true);
+        setAddressError(false);
         try {
           const { data, error } = await supabase
             .from('addresses')
@@ -62,7 +69,7 @@ export default function CartScreen({ navigation }) {
           const addr = data?.[0] || null;
           if (isMounted) {
             setDefaultAddress(addr);
-            if (addr?.lat && addr?.lng) {
+            if (addr?.lat != null && addr?.lng != null) {
               checkZone(addr.lat, addr.lng);
             } else {
               resetZone();
@@ -71,6 +78,7 @@ export default function CartScreen({ navigation }) {
         } catch (err) {
           console.error('Failed to load default address in cart:', err);
           if (isMounted) {
+            setAddressError(true);
             setDefaultAddress(null);
             resetZone();
           }
@@ -86,7 +94,7 @@ export default function CartScreen({ navigation }) {
       return () => {
         isMounted = false;
       };
-    }, [profile?.id, checkZone, resetZone])
+    }, [profile?.id, storeId, checkZone, resetZone])
   );
 
   useFocusEffect(
@@ -94,31 +102,35 @@ export default function CartScreen({ navigation }) {
       if (profile?.id && items.length > 0) {
         dispatch(syncCartPrices(profile.id)).unwrap().then(res => {
           if (res?.changes) {
-            showAlert('Prices Updated', 'Some items in your cart had price changes.');
+            showAlert(translate("Prices Updated"), translate("Some items in your cart had price changes."));
           }
         }).catch(console.error);
       }
     }, [dispatch, profile?.id, items.length])
   );
 
-  const hasDefaultCoords = Boolean(profile?.id && defaultAddress?.lat && defaultAddress?.lng);
+  const hasDefaultCoords = Boolean(profile?.id && defaultAddress?.lat != null && defaultAddress?.lng != null);
   const isCheckingFees = Boolean(profile?.id && (loadingAddress || checkingZone));
-  const priced = zoneResult?.in_range && zoneResult.delivery_charge != null && zoneResult.platform_fee_percent != null;
-  const deliveryCharge = priced ? Number(zoneResult.delivery_charge) * distinctSectionIds.length : 0;
-  const platformFeePercent = priced ? Number(zoneResult.platform_fee_percent) : 0;
-  const platformFee = distinctSectionIds.reduce((fees, id) => {
-    const subtotal = items.filter(item => item.sectionId === id)
-      .reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
-    return fees + Math.round(subtotal * platformFeePercent) / 100;
-  }, 0);
-  const grandTotal = total + deliveryCharge + platformFee;
+  const { priced, deliveryCharge, platformFeePercent, platformFee, grandTotal } = quote(
+    distinctSectionIds.map(id => ({ items: items.filter(item => item.sectionId === id) })), zoneResult);
+
+  const [issues, setIssues] = React.useState([]);
+  const [stockError, setStockError] = React.useState(false);
+  useFocusEffect(React.useCallback(() => {
+    let active = true;
+    setStockError(false);
+    validateCartItems(items, storeId).then(result => {
+      if (active) setIssues(result.unavailableIds);
+    }).catch(() => { if (active) setStockError(true); });
+    return () => { active = false; };
+  }, [items, storeId]));
 
   const retryCart = () => { if (user?.id) dispatch(fetchCart(user.id)); };
   const loadError = cartError && (
     <View style={{ padding: SPACING.md, alignItems: 'center' }}>
       <Text accessibilityRole="alert">{cartError}</Text>
       <TouchableOpacity accessibilityRole="button" onPress={retryCart} style={{ padding: SPACING.sm }}>
-        <Text style={{ color: activeColor }}>Retry cart</Text>
+        <Text style={{ color: activeColor }}>{translate("Retry cart")}</Text>
       </TouchableOpacity>
     </View>
   );
@@ -131,13 +143,13 @@ export default function CartScreen({ navigation }) {
     return (
       <View style={styles.emptyContainer}>
         <ShoppingCart size={60} color={COLORS.textSecondary} />
-        <Text style={styles.emptyTitle}>Your cart is empty</Text>
-        <Text style={styles.emptySubtitle}>Add some products to get started</Text>
+        <Text style={styles.emptyTitle}>{translate("Your cart is empty")}</Text>
+        <Text style={styles.emptySubtitle}>{translate("Add some products to get started")}</Text>
         <TouchableOpacity
           style={[styles.shopButton, { backgroundColor: activeColor }]}
-          onPress={() => navigation.goBack()}
+          onPress={() => navigation.navigate('HomeTab')}
         >
-          <Text style={styles.shopButtonText}>Start Shopping</Text>
+          <Text style={styles.shopButtonText}>{translate("Start Shopping")}</Text>
         </TouchableOpacity>
       </View>
     );
@@ -161,7 +173,7 @@ export default function CartScreen({ navigation }) {
           <View style={styles.sectionHeaderRow}>
             {itemSec && getSectionIcon(itemSec.icon, { size: 14, color: itemSec.theme_color || activeColor })}
             <Text style={[styles.sectionHeaderText, { color: itemSec?.theme_color || activeColor }]}>
-              {itemSec?.name || 'Category'}
+              {itemSec?.name || translate("Category")}
             </Text>
           </View>
         )}
@@ -176,25 +188,28 @@ export default function CartScreen({ navigation }) {
               </Text>
             </View>
           </TouchableOpacity>
-          <View style={styles.qControls}>
+          {issues.includes(item.id) ? <TouchableOpacity style={{ maxWidth: '38%' }}
+            onPress={() => dispatch(removeFromCartWithSync({ userId: profile?.id, itemId: item.id }))}>
+            <Text style={{ color: COLORS.danger }}>{translate("Insufficient stock · Remove")}</Text>
+          </TouchableOpacity> : <View style={styles.qControls}>
             <TouchableOpacity
               style={styles.qBtn}
               onPress={() => dispatch(adjustQuantityWithSync({ userId: profile?.id, id: item.id, delta: -1 }))}
               role="button"
-              accessibilityLabel={`Decrease quantity of ${item.productName}`}
+              accessibilityLabel={translate("Decrease quantity of {0}", [item.productName])}
             >
               <Text style={styles.qBtnText}>−</Text>
             </TouchableOpacity>
             <Text style={styles.qValue}>{item.quantity}</Text>
             <TouchableOpacity
               style={[styles.qBtn, { backgroundColor: itemSec?.theme_color || activeColor }]}
-              onPress={() => dispatch(adjustQuantityWithSync({ userId: profile?.id, id: item.id, delta: 1 }))}
+              onPress={() => dispatch(adjustQuantityWithSync({ userId: profile?.id, id: item.id, delta: 1 })).unwrap().catch(() => showAlert(translate("Quantity unavailable"), translate("Check stock and try again.")))}
               role="button"
-              accessibilityLabel={`Increase quantity of ${item.productName}`}
+              accessibilityLabel={translate("Increase quantity of {0}", [item.productName])}
             >
               <Text style={[styles.qBtnText, { color: COLORS.white }]}>+</Text>
             </TouchableOpacity>
-          </View>
+          </View>}
         </View>
       </View>
     );
@@ -203,10 +218,11 @@ export default function CartScreen({ navigation }) {
   return (
     <View style={[styles.container, isDesktop && styles.desktopContainer]}>
       {loadError}
+      {stockError && <Text accessibilityRole="alert">{translate("Could not check stock. Stock will be checked again at checkout.")}</Text>}
       {isDesktop && (
         <View style={styles.desktopTitleWrap}>
-          <Text style={styles.desktopTitle}>Your cart</Text>
-          <Text style={styles.desktopTitleSub}>{items.length} {items.length === 1 ? 'item' : 'items'}</Text>
+          <Text style={styles.desktopTitle}>{translate("Your cart")}</Text>
+          <Text style={styles.desktopTitleSub}>{items.length} {items.length === 1 ? translate("item") : translate("items")}</Text>
         </View>
       )}
       {/* Path & Group badge */}
@@ -214,25 +230,23 @@ export default function CartScreen({ navigation }) {
         <View style={styles.pathRow}>
           <Layers size={15} color={activeColor} />
           <Text style={[styles.pathLabel, { color: activeColor, fontWeight: 'bold' }]}>
-            {cartGroupName ? `${cartGroupName} Cart` : 'Cart'}
+            {cartGroupName ? translate("{0} Cart", [cartGroupName]) : translate("Cart")}
           </Text>
           <Text style={{ color: COLORS.textMuted }}>•</Text>
           {storeId ? <MapPin size={14} color={COLORS.textSecondary} /> : <Package size={14} color={COLORS.textSecondary} />}
           <Text style={styles.pathLabel}>
-            {storeId ? (storeName || 'Store Order') : 'Owner Stock'}
+            {storeId ? (storeName || translate("Store Order")) : translate("Owner Stock")}
           </Text>
         </View>
         {hasMultipleSections && (
-          <Text style={styles.multiSectionNotice}>
-            Items from {distinctSectionIds.length} sections will be split into separate orders at checkout.
-          </Text>
+          <Text style={styles.multiSectionNotice}>{translate("Items from")} {distinctSectionIds.length} {translate("sections will be split into separate orders at checkout.")} </Text>
         )}
       </View>
 
       {validating && (
         <View style={styles.validatingOverlay}>
           <ActivityIndicator size="large" color={activeColor} />
-          <Text style={styles.validatingText}>Validating items...</Text>
+          <Text style={styles.validatingText}>{translate("Validating items...")}</Text>
         </View>
       )}
 
@@ -247,65 +261,66 @@ export default function CartScreen({ navigation }) {
           />
         </View>
 
-        <View style={isDesktop ? styles.desktopColRight : styles.mobileCol}>
+        <ScrollView style={isDesktop ? styles.desktopColRight : { flexShrink: 1, maxHeight: '65%' }}>
           {/* Footer */}
-      <View style={styles.footer}>
+      <View style={[styles.footer, !isDesktop && { paddingBottom: SPACING.md + insets.bottom }]}>
         <TouchableOpacity onPress={() => {
-          showAlert('Clear Cart', 'Remove all items from your cart?', [
-            { text: 'Cancel', style: 'cancel' },
-            { text: 'Clear', style: 'destructive', onPress: () => dispatch(clearCartWithSync(profile?.id)) },
+          showAlert(translate("Clear Cart"), translate("Remove all items from your cart?"), [
+            { text: translate("Cancel"), style: 'cancel' },
+            { text: translate("Clear"), style: 'destructive', onPress: () => dispatch(clearCartWithSync(profile?.id)) },
           ]);
         }} style={styles.clearBtn}>
-          <Text style={styles.clearText}>Clear Cart</Text>
+          <Text style={styles.clearText}>{translate("Clear Cart")}</Text>
         </TouchableOpacity>
         <View style={styles.priceDetailsCard}>
-          <Text style={styles.priceDetailsTitle}>Price Details</Text>
+          <Text style={styles.priceDetailsTitle}>{translate("Price Details")}</Text>
           <View style={styles.priceRow}>
-            <Text style={styles.priceLabel}>Subtotal</Text>
+            <Text style={styles.priceLabel}>{translate("Subtotal")}</Text>
             <Text style={styles.priceValue}>₹{total.toLocaleString('en-IN')}</Text>
           </View>
 
           {isCheckingFees ? (
-            <SkeletonRegion label="Calculating delivery fees"><CartPriceSkeleton feesOnly /></SkeletonRegion>
-          ) : hasDefaultCoords ? (
+            <SkeletonRegion label={translate("Calculating delivery fees")}><CartPriceSkeleton feesOnly /></SkeletonRegion>
+          ) : addressError ? <Text accessibilityRole="alert">{translate("Could not check delivery fees. Please retry.")}</Text> : hasDefaultCoords ? (
+            zoneError ? <Text style={styles.notDeliverableText}>{translate("Could not check delivery fees. Please retry.")}</Text> :
             !zoneResult?.in_range ? (
-              <Text style={styles.notDeliverableText}>Not deliverable to your address</Text>
+              <Text style={styles.notDeliverableText}>{translate("Not deliverable to your address")}</Text>
             ) : !priced ? (
-              <Text style={styles.notDeliverableText}>Delivery pricing unavailable for this address</Text>
+              <Text style={styles.notDeliverableText}>{translate("Delivery pricing unavailable for this address")}</Text>
             ) : (
               <>
                 <View style={styles.priceRow}>
-                  <Text style={styles.priceLabel}>Delivery Fee</Text>
+                  <Text style={styles.priceLabel}>{translate("Delivery Fee")}</Text>
                   <Text style={styles.priceValue}>₹{deliveryCharge.toLocaleString('en-IN')}</Text>
                 </View>
                 <View style={styles.priceRow}>
-                  <Text style={styles.priceLabel}>Platform Fee ({platformFeePercent}%)</Text>
+                  <Text style={styles.priceLabel}>{translate("Platform Fee (")}{platformFeePercent}%)</Text>
                   <Text style={styles.priceValue}>₹{platformFee.toLocaleString('en-IN')}</Text>
                 </View>
                 <View style={styles.priceDivider} />
                 <View style={styles.priceRow}>
-                  <Text style={styles.totalLabel}>Total</Text>
+                  <Text style={styles.totalLabel}>{translate("Total")}</Text>
                   <Text style={[styles.totalValue, { color: activeColor }]}>₹{grandTotal.toLocaleString('en-IN')}</Text>
                 </View>
               </>
             )
           ) : (
-            <Text style={styles.priceNoticeText}>Delivery and platform fee will be calculated at checkout</Text>
+            <Text style={styles.priceNoticeText}>{translate("Delivery and platform fee will be calculated at checkout")}</Text>
           )}
         </View>
         <TouchableOpacity
           style={[styles.checkoutBtn, { backgroundColor: activeColor }, validating && { opacity: 0.7 }]}
           onPress={() => {
-            requireAuth('Sign in to place your order.', null, async () => {
+            requireAuth(translate("Sign in to place your order."), null, async () => {
               if (validating) return;
               setValidating(true);
               try {
                 const result = await validateCartItems(items, storeId);
                 if (!result.valid) {
-                  dispatch(removeUnavailableItems(result.unavailableIds));
+                  setIssues(result.unavailableIds);
                   showAlert(
-                    'Items Removed',
-                    'Some items in your cart are no longer available or have no purchasable price:\n\n' +
+                    translate("Items unavailable"),
+                    translate("Some items in your cart are no longer available or have no purchasable price:") +
                     result.messages.join('\n')
                   );
                 } else {
@@ -313,7 +328,7 @@ export default function CartScreen({ navigation }) {
                 }
               } catch (err) {
                 console.error('Validation error:', err);
-                showAlert('Error', 'Failed to validate cart items. Please try again.');
+                showAlert(translate("Error"), translate("Failed to validate cart items. Please try again."));
               } finally {
                 setValidating(false);
               }
@@ -322,26 +337,27 @@ export default function CartScreen({ navigation }) {
           activeOpacity={0.7}
           disabled={validating}
         >
-          <Text style={styles.checkoutText}>Proceed to Checkout</Text>
+          <Text style={styles.checkoutText}>{translate("Proceed to Checkout")}</Text>
         </TouchableOpacity>
         </View>
-      </View>
+      </ScrollView>
       </View>
     </View>
   );
 }
 
 function CartSkeleton({ isDesktop }) {
+  useCustomerLanguage();
   return (
     <View style={[styles.container, isDesktop && styles.desktopContainer]}>
-      {isDesktop && <View style={styles.desktopTitleWrap}><Text style={styles.desktopTitle}>Your cart</Text></View>}
-      <SkeletonRegion label="Loading cart information" style={[styles.pathInfo, isDesktop && styles.pathInfoDesktop]}>
+      {isDesktop && <View style={styles.desktopTitleWrap}><Text style={styles.desktopTitle}>{translate("Your cart")}</Text></View>}
+      <SkeletonRegion label={translate("Loading cart information")} style={[styles.pathInfo, isDesktop && styles.pathInfoDesktop]}>
         <SkeletonLine width={155} />
       </SkeletonRegion>
       <View style={isDesktop ? styles.desktopRow : styles.mobileRow}>
         <View style={isDesktop ? styles.desktopColLeft : styles.mobileCol}>
           <ScrollView contentContainerStyle={{ padding: SPACING.lg }}>
-            <SkeletonRegion label="Loading cart items">
+            <SkeletonRegion label={translate("Loading cart items")}>
               <SkeletonRows count={3} renderRow={(index) => (
                 <>
                   {index !== 0 && <View style={styles.separator} />}
@@ -365,10 +381,10 @@ function CartSkeleton({ isDesktop }) {
         </View>
         <View style={isDesktop ? styles.desktopColRight : styles.mobileCol}>
           <View style={styles.footer}>
-            <SkeletonRegion label="Loading cart summary">
+            <SkeletonRegion label={translate("Loading cart summary")}>
               <SkeletonLine width={64} lineHeight={16} style={{ marginBottom: SPACING.md }} />
               <View style={styles.priceDetailsCard}>
-                <Text style={styles.priceDetailsTitle}>Price Details</Text>
+                <Text style={styles.priceDetailsTitle}>{translate("Price Details")}</Text>
                 <CartPriceSkeleton />
               </View>
               <SkeletonBlock height={54} radius={16} style={{ marginTop: SPACING.md }} />
@@ -381,20 +397,21 @@ function CartSkeleton({ isDesktop }) {
 }
 
 function CartPriceSkeleton({ feesOnly = false }) {
+  useCustomerLanguage();
   return (
     <View style={{ gap: 10 }}>
       {!feesOnly && <View style={styles.priceRow}>
-        <Text style={styles.priceLabel}>Subtotal</Text><SkeletonLine width={56} />
+        <Text style={styles.priceLabel}>{translate("Subtotal")}</Text><SkeletonLine width={56} />
       </View>}
       <View style={styles.priceRow}>
-        <Text style={styles.priceLabel}>Delivery Fee</Text><SkeletonLine width={48} />
+        <Text style={styles.priceLabel}>{translate("Delivery Fee")}</Text><SkeletonLine width={48} />
       </View>
       <View style={styles.priceRow}>
-        <Text style={styles.priceLabel}>Platform Fee</Text><SkeletonLine width={48} />
+        <Text style={styles.priceLabel}>{translate("Platform Fee")}</Text><SkeletonLine width={48} />
       </View>
       <View style={styles.priceDivider} />
       <View style={styles.totalRow}>
-        <Text style={styles.totalLabel}>Total</Text><SkeletonLine width={66} height={15} />
+        <Text style={styles.totalLabel}>{translate("Total")}</Text><SkeletonLine width={66} height={15} />
       </View>
     </View>
   );

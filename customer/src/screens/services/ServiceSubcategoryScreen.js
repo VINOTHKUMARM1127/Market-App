@@ -1,9 +1,12 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
 import React, { useEffect, useState } from 'react';
 import { View, Text, FlatList, StyleSheet, TouchableOpacity } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronRight, Wrench } from 'lucide-react-native';
-import supabase from '../../lib/supabase';
+import ServiceBack from '../../components/ServiceBack';
+import { serviceRoute } from '../../lib/services';
+import { useServices } from '../../hooks/useServices';
 import GradientScreen from '../../components/GradientScreen';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
@@ -14,12 +17,16 @@ import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
  * Selecting an L3 subcategory opens the ServiceRequest form for that specific service.
  */
 export default function ServiceSubcategoryScreen({ route, navigation }) {
+  useCustomerLanguage();
   const { category, categoryId = category?.id, title = category?.name } = route.params || {};
-  const [sectionName, setSectionName] = useState(title);
-  const [attempt, setAttempt] = useState(0);
-  const [subcategories, setSubcategories] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [catalog, retry] = useServices(route.params?.sectionId);
+  const parent = catalog?.byId?.get(categoryId);
+  const sectionName = parent?.name || title;
+  const loading = !catalog;
+  const error = catalog && !parent ? translate("Could not load this service category.") : null;
+  const subcategories = parent ? [...parent.direct.map(product => ({
+    ...product, bookingId: parent.id,
+  })), ...parent.children] : [];
   const insets = useSafeAreaInsets();
   const { isDesktop, isTablet, isWeb, width, actualContainerWidth } = useResponsiveLayout();
 
@@ -30,56 +37,26 @@ export default function ServiceSubcategoryScreen({ route, navigation }) {
   const cardW = numColumns > 1 ? Math.floor((innerW - SPACING.lg * (numColumns - 1)) / numColumns) : '100%';
 
   useEffect(() => {
-    let alive = true;
-    setError(null);
-    setLoading(true);
-    setSubcategories([]);
-    setSectionName(title);
-    async function fetchSubcategories() {
-      if (!categoryId) {
-        setLoading(false);
-        return;
-      }
-      try {
-        const [children, parent] = await Promise.all([supabase
-          .from('categories')
-          .select('id, name, description, image_url, sort_order, item_type')
-          .eq('parent_id', categoryId)
-          .eq('is_active', true)
-          .order('sort_order', { ascending: true }),
-          title ? null : supabase.from('categories').select('name').eq('id', categoryId).eq('is_active', true).maybeSingle(),
-        ]);
-        const { data, error: err } = children;
-
-        if (!alive) return;
-        if (err) throw err;
-        setSectionName(title || parent?.data?.name);
-        setSubcategories(data || []);
-      } catch (err) {
-        console.error('Error fetching service subcategories:', err);
-        if (alive) setError('Failed to load services. Please try again.');
-      } finally {
-        if (alive) setLoading(false);
-      }
+    if (parent && !parent.children.length && !parent.direct.length) {
+      navigation.replace('ServiceRequest', { serviceId: parent.id });
     }
-    fetchSubcategories();
-    return () => { alive = false; };
-  }, [categoryId, title, attempt]);
-
-  const handleSelectService = (sub) => {
-    navigation.navigate('ServiceRequest', { serviceId: sub.id });
-  };
+  }, [parent, navigation]);
+  function handleSelectService(sub) {
+    if (sub.bookingId) navigation.push('ServiceRequest', { serviceId: sub.bookingId, offering: sub.name });
+    else navigation.push(...serviceRoute(sub));
+  }
 
   return (
     <GradientScreen services>
+      <ServiceBack />
       <View style={[styles.container, { paddingTop: insets.top > 0 ? 8 : 16 }]}>
         <View style={[styles.headerContainer, { paddingHorizontal: pad, maxWidth: maxW, alignSelf: 'center', width: '100%' }]}>
-          <Text style={styles.parentTitle}>{sectionName || 'Services'}</Text>
-          <Text style={styles.subtitle}>Select a specialized service to request a technician or booking</Text>
+          <Text style={styles.parentTitle}>{sectionName || translate("Services")}</Text>
+          <Text style={styles.subtitle}>{translate("Select a specialized service to request a technician or booking")}</Text>
         </View>
 
-        {error && <TouchableOpacity onPress={() => setAttempt((value) => value + 1)} accessibilityRole="button">
-          <Text accessibilityRole="alert" style={[styles.error, { paddingHorizontal: pad }]}>{error} Tap to retry.</Text>
+        {error && <TouchableOpacity onPress={() => retry()} accessibilityRole="button">
+          <Text accessibilityRole="alert" style={[styles.error, { paddingHorizontal: pad }]}>{error} {translate("Tap to retry.")}</Text>
         </TouchableOpacity>}
 
         <FlatList
@@ -89,14 +66,14 @@ export default function ServiceSubcategoryScreen({ route, navigation }) {
           keyExtractor={(item) => item.id}
           contentContainerStyle={{
             paddingHorizontal: pad,
-            paddingBottom: insets.bottom + 40,
+            paddingBottom: insets.bottom + 104,
             maxWidth: maxW,
             width: '100%',
             alignSelf: 'center',
           }}
           columnWrapperStyle={numColumns > 1 ? { gap: SPACING.lg } : undefined}
-          ListEmptyComponent={loading ? (
-            <SkeletonRegion label="Loading service specialists">
+          ListEmptyComponent={loading || (parent && !subcategories.length) ? (
+            <SkeletonRegion label={translate("Loading service specialists")}>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: SPACING.lg }}>
                 <SkeletonRows count={Math.max(3, numColumns * 2)} renderRow={() => (
                   <View style={[styles.card, { width: cardW, marginBottom: SPACING.md }]}>
@@ -113,7 +90,7 @@ export default function ServiceSubcategoryScreen({ route, navigation }) {
           ) : error ? null : (
             <View style={styles.emptyContainer}>
               <Wrench size={40} color={COLORS.textSecondary} />
-              <Text style={styles.emptyText}>No service specialists listed under this category yet.</Text>
+              <Text style={styles.emptyText}>{translate("No service specialists listed under this category yet.")}</Text>
             </View>
           )}
           renderItem={({ item }) => (
@@ -136,7 +113,7 @@ export default function ServiceSubcategoryScreen({ route, navigation }) {
                     {item.description}
                   </Text>
                 ) : (
-                  <Text style={styles.serviceDesc}>Doorstep inspection & professional service</Text>
+                  <Text style={styles.serviceDesc}>{translate("Doorstep inspection & professional service")}</Text>
                 )}
               </View>
               <View style={styles.arrowBox}>

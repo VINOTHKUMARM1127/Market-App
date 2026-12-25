@@ -1,3 +1,5 @@
+import { translate, useLanguage as useCustomerLanguage } from '../lib/language';
+import { available, itemTypeOf, variantsFor } from '../lib/availability';
 import React from 'react';
 import { View, Text, Pressable, StyleSheet, TouchableOpacity, Platform } from 'react-native';
 import Animated, { FadeInUp, useSharedValue, useAnimatedStyle, withSpring } from 'react-native-reanimated';
@@ -14,14 +16,18 @@ import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 import { productCardLayout } from './productCardLayout';
 
 const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = false, onToggleWishlist, skipEntrance = false, unavailableLabel }) => {
-  const isUnavailable = Boolean(unavailableLabel);
+  useCustomerLanguage();
+  const itemType = itemTypeOf(product) || 'physical';
+  const out = !['service','vehicle_inquiry'].includes(itemType) && (!available(product) ||
+    ((product.variant_pricing || (!product.store_id && product.variants?.length)) && !variantsFor(product).length));
+  const isUnavailable = Boolean(unavailableLabel || out);
   const { isDesktop, isTablet } = useResponsiveLayout();
   const roomy = isDesktop || isTablet;
   const accent = themeColor || COLORS.brand;
   const handlePress = React.useCallback(() => {
-    if (isUnavailable) return;
+
     if (onPress) onPress(product);
-  }, [onPress, product, isUnavailable]);
+  }, [onPress, product]);
   const rawUri = product.images?.[0] || null;
   const imageUri = thumbnailUrl(rawUri, 300, 80);
   const dispatch = useDispatch();
@@ -38,17 +44,17 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
   const itemSection = sections.find((s) => s.id === product.section_id);
   const itemGroup = groups.find((g) => g.id === itemSection?.group_id);
   
-  const itemType = product.item_type || 'physical';
+
   const isService = itemType === 'service';
   const isVehicle = itemType === 'vehicle_inquiry';
   const isWeighted = itemType === 'weighted';
 
   const isOwnerStock = !product.store_id; // Owner stock (Path A) doesn't have a specific partner store_id
-  const activeVariants = isOwnerStock || product.variant_pricing ? (product.variants || []).filter(v => v.is_active !== false) : [];
+  const activeVariants = isOwnerStock || product.variant_pricing ? variantsFor(product) : [];
   const hasVariants = activeVariants.length > 0;
   const defaultVariant = hasVariants ? (activeVariants.find(v => v.is_default) || activeVariants[0]) : null;
 
-  const inStock = product.is_available !== false && (isOwnerStock || product.stock_quantity !== 0);
+  const inStock = !out;
   const validPrice = inStock && (hasVariants ? (defaultVariant.price != null && !isNaN(parseFloat(defaultVariant.price))) : (product.price != null && !isNaN(parseFloat(product.price))));
   const currentPriceNum = hasVariants ? parseFloat(defaultVariant.price) : (validPrice ? parseFloat(product.price) : 0);
   
@@ -60,16 +66,16 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
   const hasMultipleVariants = hasVariants && activeVariants.length > 1;
   const minPrice = hasMultipleVariants ? Math.min(...activeVariants.map(v => v.price)) : null;
 
-  let price = inStock ? 'Price unavailable' : 'Out of stock';
+  let price = inStock ? translate("Price unavailable") : translate("Out of stock");
   if (isService) {
-    price = validPrice && currentPriceNum > 0 ? `From ₹${currentPriceNum.toLocaleString('en-IN')}` : 'Consultation';
+    price = validPrice && currentPriceNum > 0 ? translate('From {0}', ['₹' + currentPriceNum.toLocaleString('en-IN')]) : translate('Consultation');
   } else if (isVehicle) {
-    price = validPrice && currentPriceNum > 0 ? `From ₹${currentPriceNum.toLocaleString('en-IN')}` : 'Price on request';
+    price = validPrice && currentPriceNum > 0 ? translate('From {0}', ['₹' + currentPriceNum.toLocaleString('en-IN')]) : translate('Price on request');
   } else if (isWeighted) {
     const effPrice = product.min_price || currentPriceNum;
-    price = effPrice > 0 ? `From ₹${effPrice.toLocaleString('en-IN')}` : 'Price unavailable';
+    price = effPrice > 0 ? translate('From {0}', ['₹' + effPrice.toLocaleString('en-IN')]) : translate('Price unavailable');
   } else if (hasMultipleVariants) {
-    price = `From ₹${minPrice.toLocaleString('en-IN')}`;
+    price = translate('From {0}', ['₹' + minPrice.toLocaleString('en-IN')]);
   } else if (validPrice) {
     price = `₹${currentPriceNum.toLocaleString('en-IN')}`;
   }
@@ -91,32 +97,32 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
         onPressIn={() => { if (!isWeb) scale.value = withSpring(0.96) }}
         onPressOut={() => { if (!isWeb) scale.value = withSpring(1) }}
         style={{ flex: 1 }}
-        accessibilityLabel={`View details for ${product.name}`}
+        accessibilityLabel={translate("View details for {0}", [product.name])}
       >
         <CardInner style={[productCardLayout.card, styles.card, !isWeb ? animatedStyle : undefined, isUnavailable && { opacity: 0.55 }]}>
           
           {/* Top Badges & Actions */}
           {hasDiscount && discountPercent > 0 ? (
             <View style={styles.dealRibbonBadge}>
-              <Text style={styles.dealRibbonText}>{discountPercent}% OFF</Text>
+              <Text style={styles.dealRibbonText}>{discountPercent}{translate("% OFF")}</Text>
             </View>
           ) : Boolean(product.is_bestseller) ? (
             <View style={styles.bestsellerBadge}>
-              <Text style={styles.bestsellerText}>BESTSELLER</Text>
+              <Text style={styles.bestsellerText}>{translate("BESTSELLER")}</Text>
             </View>
           ) : null}
           
           <TouchableOpacity 
             style={styles.favoriteBtn} 
             onPress={() => onToggleWishlist && onToggleWishlist(product.id)}
-            accessibilityLabel={isWishlisted ? "Remove from wishlist" : "Add to wishlist"}
+            accessibilityLabel={isWishlisted ? translate("Remove from wishlist") : translate("Add to wishlist")}
           >
             <Heart size={16} color={isWishlisted ? COLORS.danger : COLORS.textSecondary} fill={isWishlisted ? COLORS.danger : 'transparent'} />
           </TouchableOpacity>
 
           {isUnavailable && (
             <View style={styles.unavailableBadge}>
-              <Text style={styles.unavailableBadgeText}>{unavailableLabel}</Text>
+              <Text style={styles.unavailableBadgeText}>{unavailableLabel || translate("Out of Stock")}</Text>
             </View>
           )}
 
@@ -136,7 +142,7 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
               {product.name}
             </Text>
             <Text style={[styles.unitText, productCardLayout.unit]} numberOfLines={1}>
-              {(hasVariants ? defaultVariant.label : product.unit) || (isWeighted ? product.unit || 'kg' : '\u00a0')}
+              {(hasVariants ? defaultVariant.label : product.unit) || (isWeighted ? product.unit || translate("kg") : '\u00a0')}
             </Text>
             <Text
               style={[styles.currentPrice, productCardLayout.price, roomy && productCardLayout.priceRoomy, !validPrice && styles.mutedPrice]}
@@ -163,7 +169,7 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
                   onPress={handlePress}
                   accessibilityLabel={`${isService ? 'Book service' : 'Inquire for'} ${product.name}`}
                 >
-                  <Text style={styles.serviceBtnText}>{isService ? 'Book' : 'Inquire'}</Text>
+                  <Text style={styles.serviceBtnText}>{isService ? translate("Book Now") : translate("Inquire")}</Text>
                 </TouchableOpacity>
               ) : isWeighted || hasMultipleVariants ? (
                 <TouchableOpacity
@@ -173,11 +179,11 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
                     !validPrice && { borderColor: COLORS.border, backgroundColor: COLORS.surfaceLight }
                   ]}
                   disabled={!validPrice}
-                  accessibilityLabel={`Select pack size for ${product.name}`}
+                  accessibilityLabel={translate("Select pack size for {0}", [product.name])}
                   onPress={handlePress}
                 >
                   <Plus size={16} color={validPrice ? accent : COLORS.textMuted} strokeWidth={2.4} />
-                  <Text style={[styles.addBtnText, { color: validPrice ? accent : COLORS.textMuted }]}>Add</Text>
+                  <Text style={[styles.addBtnText, { color: validPrice ? accent : COLORS.textMuted }]}>{translate("Add")}</Text>
                 </TouchableOpacity>
               ) : (
                 <TouchableOpacity
@@ -187,7 +193,7 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
                     !validPrice && { borderColor: COLORS.border, backgroundColor: COLORS.surfaceLight }
                   ]}
                   disabled={!validPrice}
-                  accessibilityLabel={`Add ${product.name} to cart`}
+                  accessibilityLabel={translate("Add {0} to cart", [product.name])}
                   onPress={() => {
                     if (!validPrice || isService || isVehicle) return;
 
@@ -205,25 +211,26 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
                         variantId: hasVariants ? defaultVariant.id : null,
                         unit: hasVariants ? defaultVariant.label : product.unit,
                         itemType,
+                        stock_quantity: defaultVariant?.stock_quantity ?? product.stock_quantity,
                       };
-                      requireAuth('Sign in to add products to your cart.', { type: 'cart', item: cartItem }, () => {
+                      requireAuth(translate("Sign in to add products to your cart."), { type: 'cart', item: cartItem }, () => {
                         dispatch(
                           addToCartWithSync({
                             userId: profile?.id,
                             item: cartItem,
                           })
-                        );
+                        ).unwrap().catch(() => showAlert(translate("Cannot add product"), translate("Check stock and try again.")));
                       });
                     };
 
                     if (cartItemsCount > 0 && cartGroupId && itemGroup?.id && cartGroupId !== itemGroup.id) {
                       showAlert(
-                        'Replace Cart Items?',
-                        `Your cart already contains items from ${cartGroupName || 'another category group'}. Clear your cart to add items from ${itemGroup.name}?`,
+                        translate("Replace Cart Items?"),
+                        translate("Your cart already contains items from {0}. Clear your cart to add items from {1}?", [cartGroupName || 'another category group', itemGroup.name]),
                         [
-                          { text: 'Cancel', style: 'cancel' },
+                          { text: translate("Cancel"), style: 'cancel' },
                           {
-                            text: 'Clear & Add',
+                            text: translate("Clear & Add"),
                             style: 'destructive',
                             onPress: () => {
                               dispatch(clearCartWithSync(profile?.id)).then(() => {
@@ -238,12 +245,12 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
 
                     if (cartItemsCount > 0 && (cartStoreId || null) !== (product.store_id || null)) {
                       showAlert(
-                        'Replace Cart Items?',
-                        `Your cart already contains items from ${cartStoreName || 'another store'}. Clear your cart to add items from this store?`,
+                        translate("Replace Cart Items?"),
+                        translate("Your cart already contains items from {0}. Clear your cart to add items from this store?", [cartStoreName || 'another store']),
                         [
-                          { text: 'Cancel', style: 'cancel' },
+                          { text: translate("Cancel"), style: 'cancel' },
                           {
-                            text: 'Clear & Add',
+                            text: translate("Clear & Add"),
                             style: 'destructive',
                             onPress: () => {
                               dispatch(clearCartWithSync(profile?.id)).then(() => {
@@ -260,7 +267,7 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
                   }}
                 >
                   <Plus size={16} color={validPrice ? accent : COLORS.textMuted} strokeWidth={2.4} />
-                  <Text style={[styles.addBtnText, { color: validPrice ? accent : COLORS.textMuted }]}>Add</Text>
+                  <Text style={[styles.addBtnText, { color: validPrice ? accent : COLORS.textMuted }]}>{translate("Add")}</Text>
                 </TouchableOpacity>
               )
             )}

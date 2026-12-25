@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
+import { readPages } from '../../lib/pages';
 import supabase from '../../lib/supabase';
 import { StatusBadge } from '../../components/shared/StatusBadge';
 import { SkeletonTable, EmptyState } from '../../components/ui/States';
@@ -28,11 +29,14 @@ export default function CommissionList() {
 
   async function fetch() {
     setLoading(true);
-    let query = supabase.from('commission_agreements').select('*, store:stores(name, fulfillment_mode, section:sections(name))').order('created_at', { ascending: false });
-    if (statusFilter) query = query.eq('status', statusFilter);
-    const { data } = await query;
-    setStores(data || []);
-    setLoading(false);
+    try {
+      setStores(await readPages(() => {
+        let query = supabase.from('commission_agreements').select('*, store:stores(name, fulfillment_mode, section:sections(name))', { count: 'exact' }).order('created_at', { ascending: false });
+        if (statusFilter) query = query.eq('status', statusFilter);
+        return query.order('id');
+      }));
+    } catch { toast.error('Could not load financial records. Please retry.'); }
+    finally { setLoading(false); }
   }
 
   async function openNewAgreementModal() {
@@ -44,7 +48,7 @@ export default function CommissionList() {
     });
     setShowModal(true);
     // Fetch all active stores for the dropdown
-    const { data } = await supabase.from('stores').select('id, name').eq('status', 'active').order('name');
+    const { data } = await supabase.from('stores').select('id, name').eq('status', 'approved').order('name');
     setAllStores(data || []);
   }
 

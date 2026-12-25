@@ -1,3 +1,6 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
+import { available, variantsFor } from '../../lib/availability';
+import { useIsFocused } from '@react-navigation/native';
 import React, { useState, useEffect } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import { useDispatch, useSelector } from 'react-redux';
@@ -22,6 +25,8 @@ import useRequireAuth from '../../hooks/useRequireAuth';
 
 
 export default function ProductDetailScreen({ route, navigation }) {
+  useCustomerLanguage();
+  const focused = useIsFocused();
   const params = route.params || {};
   const productId = params.id || params.product?.id;
   const storeId = params.storeId || params.product?.store_id || null;
@@ -65,7 +70,7 @@ export default function ProductDetailScreen({ route, navigation }) {
   const isWishlisted = Boolean(product && wishlistIdSet.has(product.id));
 
   useEffect(() => {
-    if (!productId) return;
+    if (!productId || !focused) return;
 
     let active = true;
     const controller = new AbortController();
@@ -95,12 +100,12 @@ export default function ProductDetailScreen({ route, navigation }) {
           return;
         }
 
-        const packs = ((storeId ? data.variants : row.variants) || []).filter((pack) => Number(pack.price) > 0)
+        const packs = variantsFor(data)
           .sort((a, b) => a.sort_order - b.sort_order);
         const storePrice = storeId ? Number(data.price) : Number(row.default_price ?? row.price);
         const options = packs.length ? packs : [{
           id: null,
-          label: row.unit || 'Standard',
+          label: row.unit || translate("Standard"),
           price: storePrice,
           mrp: storeId ? data.mrp : row.mrp,
         }];
@@ -114,8 +119,8 @@ export default function ProductDetailScreen({ route, navigation }) {
             ...row,
             item_type: row.category?.item_type || 'physical',
             storeName: storeId ? data.store?.name : null,
-            available: (!storeId || data.is_available) &&
-              (storeId ? data.stock_quantity : row.stock_quantity) !== 0,
+            available: available(data) && (storeId ? !data.variant_pricing || packs.length > 0 : packs.length > 0),
+            stock_quantity: data.stock_quantity,
           },
           variants: options,
         });
@@ -132,7 +137,7 @@ export default function ProductDetailScreen({ route, navigation }) {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [productId, storeId, productKey, attempt]);
+  }, [productId, storeId, productKey, attempt, focused]);
 
   useEffect(() => {
     if (!product?.id) return;
@@ -191,23 +196,23 @@ export default function ProductDetailScreen({ route, navigation }) {
     return (
       <View style={[styles.container, { justifyContent: 'center', alignItems: 'center', padding: SPACING.xl }]}>
         <AlertTriangle size={48} color={COLORS.textMuted} style={{ marginBottom: SPACING.md }} />
-        <Text style={{ ...FONTS.h3, marginBottom: SPACING.sm }}>{current?.error ? 'Could not load this product' : 'Product unavailable'}</Text>
+        <Text style={{ ...FONTS.h3, marginBottom: SPACING.sm }}>{current?.error ? translate("Could not load this product") : translate("Product unavailable")}</Text>
         <Text style={{ ...FONTS.regular, color: COLORS.textMuted, textAlign: 'center', marginBottom: SPACING.xl }}>
-          {current?.error ? 'Check your connection and try again.' : 'This listing may have been removed or is no longer active.'}
+          {current?.error ? translate("Check your connection and try again.") : translate("This listing may have been removed or is no longer active.")}
         </Text>
         {current?.error && <TouchableOpacity
           accessibilityRole="button"
           style={{ backgroundColor: activeColor, paddingVertical: 12, paddingHorizontal: 24, borderRadius: RADIUS.md, marginBottom: SPACING.md }}
           onPress={() => setAttempt((value) => value + 1)}
         >
-          <Text style={{ ...FONTS.semibold, color: COLORS.white }}>Retry</Text>
+          <Text style={{ ...FONTS.semibold, color: COLORS.white }}>{translate("Retry")}</Text>
         </TouchableOpacity>}
         <TouchableOpacity
           style={{ paddingVertical: 12, paddingHorizontal: 24, borderRadius: RADIUS.md }}
           accessibilityRole="button"
           onPress={() => navigation.canGoBack() ? navigation.goBack() : navigation.navigate('HomeTab', { screen: 'Home' })}
         >
-          <Text style={{ ...FONTS.semibold, color: activeColor }}>Keep shopping</Text>
+          <Text style={{ ...FONTS.semibold, color: activeColor }}>{translate("Keep shopping")}</Text>
         </TouchableOpacity>
 
       </View>
@@ -224,7 +229,7 @@ export default function ProductDetailScreen({ route, navigation }) {
   const hasDiscount = isPriced && mrpNum > currentPriceNum;
   const discountPercent = hasDiscount ? Math.round(((mrpNum - currentPriceNum) / mrpNum) * 100) : 0;
   const originalPrice = hasDiscount ? `₹${mrpNum.toLocaleString('en-IN')}` : null;
-  const price = isPriced ? `₹${currentPriceNum.toLocaleString('en-IN')}` : isInquiry ? 'Price on request' : 'Price unavailable';
+  const price = isPriced ? `₹${currentPriceNum.toLocaleString('en-IN')}` : isInquiry ? translate("Price on request") : translate("Price unavailable");
   const images = Array.isArray(product.images) ? product.images.filter(Boolean) : [];
 
   // Show real expiry date only if the product has one
@@ -250,6 +255,7 @@ export default function ProductDetailScreen({ route, navigation }) {
       groupName: currentGroup?.name || null,
       variantId: selectedPack?.id || null,
       itemType: product.item_type,
+      stock_quantity: selectedPack?.stock_quantity ?? product.stock_quantity,
     };
 
     async function add(replace = false) {
@@ -257,25 +263,25 @@ export default function ProductDetailScreen({ route, navigation }) {
       try {
         if (replace) await dispatch(clearCartWithSync(userId)).unwrap();
         await dispatch(addToCartWithSync({ userId, item })).unwrap();
-        showAlert('Added to cart', product.name, [
-          { text: 'Keep shopping', style: 'cancel' },
-          { text: 'View cart', onPress: () => navigation.navigate('CartTab', { screen: 'Cart' }) },
+        showAlert(translate("Added to cart"), product.name, [
+          { text: translate("Keep shopping"), style: 'cancel' },
+          { text: translate("View cart"), onPress: () => navigation.navigate('CartTab', { screen: 'Cart' }) },
         ]);
       } catch {
-        showAlert('Could not update your cart', 'Please try again.');
+        showAlert(translate("Could not update your cart"), translate("Please try again."));
       } finally {
         setAdding(false);
       }
     }
 
-    requireAuth('Sign in to add products to your cart.', { type: 'cart', item }, () => {
+    requireAuth(translate("Sign in to add products to your cart."), { type: 'cart', item }, () => {
       const switchingGroup = cartItemsCount > 0 && cartGroupId && currentGroup?.id && cartGroupId !== currentGroup.id;
       if (switchingPaths || switchingGroup) {
-        showAlert('Replace cart items?', switchingPaths
-          ? 'This product is sold by a different store.'
-          : `Your cart contains items from ${cartGroupName || 'another category group'}.`, [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Clear and add', style: 'destructive', onPress: () => add(true) },
+        showAlert(translate("Replace cart items?"), switchingPaths
+          ? translate("This product is sold by a different store.")
+          : translate("Your cart contains items from {0}.", [cartGroupName || 'another category group']), [
+          { text: translate("Cancel"), style: 'cancel' },
+          { text: translate("Clear and add"), style: 'destructive', onPress: () => add(true) },
         ]);
       } else {
         add();
@@ -290,7 +296,7 @@ export default function ProductDetailScreen({ route, navigation }) {
   const handleToggleWishlist = () => {
     if (wishlistSyncing[product.id]) return;
     const wasWishlisted = wishlistIdSet.has(product.id);
-    requireAuth('Sign in to save products to your wishlist.', { type: 'wishlist', productId: product.id }, () => {
+    requireAuth(translate("Sign in to save products to your wishlist."), { type: 'wishlist', productId: product.id }, () => {
       dispatch(toggleWishlist({ userId, productId: product.id, wasWishlisted }));
     });
   };
@@ -305,18 +311,20 @@ export default function ProductDetailScreen({ route, navigation }) {
             <View style={styles.heroSection}>
           {product.is_bestseller && (
             <View style={styles.badgeTopLeft}>
-              <Text style={styles.bestsellerText}>Bestseller</Text>
+              <Text style={styles.bestsellerText}>{translate("Bestseller")}</Text>
             </View>
           )}
           <View style={styles.actionTopRight}>
             <TouchableOpacity style={styles.iconBtn} onPress={handleToggleWishlist} accessibilityRole="button"
-              accessibilityLabel={isWishlisted ? 'Remove from wishlist' : 'Save to wishlist'}
+              accessibilityLabel={isWishlisted ? translate("Remove from wishlist") : translate("Save to wishlist")}
               disabled={Boolean(wishlistSyncing[product.id])}>
               <Heart size={20} color={isWishlisted ? COLORS.danger : COLORS.textPrimary} fill={isWishlisted ? COLORS.danger : 'transparent'} />
             </TouchableOpacity>
           </View>
 
           <View style={styles.imageContainer}>
+            {!isInquiry && !product.available && <Text style={{ position: 'absolute', top: 16, left: 16, zIndex: 2,
+              color: COLORS.white, backgroundColor: COLORS.danger, padding: 8, borderRadius: 8 }}>{translate('Out of Stock')}</Text>}
             <ImageWithFallback
               uri={images[photoIndex]}
               style={styles.heroImage}
@@ -325,7 +333,7 @@ export default function ProductDetailScreen({ route, navigation }) {
           {images.length > 1 && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.photos}>
               {images.map((uri, index) => (
-                <TouchableOpacity key={`${index}-${uri}`} accessibilityRole="button" accessibilityLabel={`Product photo ${index + 1}`}
+                <TouchableOpacity key={`${index}-${uri}`} accessibilityRole="button" accessibilityLabel={translate("Product photo {0}", [index + 1])}
                   aria-pressed={index === photoIndex} onPress={() => setPhotoIndex(index)}
                   style={[styles.photo, index === photoIndex && { borderColor: activeColor }]}>
                   <ImageWithFallback uri={uri} style={styles.heroImage} />
@@ -335,7 +343,7 @@ export default function ProductDetailScreen({ route, navigation }) {
           )}
           {!isDesktop && (<View style={styles.titlePriceSection}>
             <Text accessibilityRole="header" style={styles.title}>{product.name}</Text>
-            {product.brand ? <Text style={styles.brand}>By {product.brand}</Text> : null}
+            {product.brand ? <Text style={styles.brand}>{translate("By")} {product.brand}</Text> : null}
 
             <View style={styles.priceRow}>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -348,7 +356,7 @@ export default function ProductDetailScreen({ route, navigation }) {
                 </View>
               )}
             </View>
-            <Text style={styles.taxText}>(Inclusive of all taxes)</Text>
+            <Text style={styles.taxText}>{translate("(Inclusive of all taxes)")}</Text>
           </View>)}
 
           <View style={styles.ratingRow}>
@@ -356,12 +364,12 @@ export default function ProductDetailScreen({ route, navigation }) {
               <Text style={styles.ratingText}>{ratingData?.avg_rating > 0 ? Number(ratingData.avg_rating).toFixed(1) : '—'}</Text>
               <Star size={12} color={activeColor} fill={activeColor} />
               <View style={styles.ratingDivider} />
-              <Text style={styles.reviewText}>{reviewCount} {reviewCount === 1 ? 'review' : 'reviews'}</Text>
+              <Text style={styles.reviewText}>{reviewCount} {reviewCount === 1 ? translate("review") : translate("reviews")}</Text>
             </View>
             {expiryLabel && (
               <View style={styles.expiryBox}>
                 <Info size={12} color={COLORS.textSecondary} />
-                <Text style={styles.expiryText}>Expiry <Text style={{fontWeight: 'bold'}}>{expiryLabel}</Text></Text>
+                <Text style={styles.expiryText}>{translate("Expiry")} <Text style={{fontWeight: 'bold'}}>{expiryLabel}</Text></Text>
               </View>
             )}
           </View>
@@ -378,15 +386,15 @@ export default function ProductDetailScreen({ route, navigation }) {
               {product.brand ? <Text style={styles.subtitle}>{product.brand}</Text> : null}
               {hasDiscount && (
                 <View style={[styles.specialBadge, { backgroundColor: activeColor }]}>
-                  <Text style={styles.specialBadgeText}>Special Price</Text>
+                  <Text style={styles.specialBadgeText}>{translate("Special Price")}</Text>
                 </View>
               )}
               <View style={styles.priceRow}>
                 <Text style={styles.price}>{price}</Text>
                 {hasDiscount && <Text style={styles.originalPrice}>{originalPrice}</Text>}
-                {hasDiscount && <Text style={[styles.discountText, { color: activeColor }]}>{discountPercent}% OFF</Text>}
+                {hasDiscount && <Text style={[styles.discountText, { color: activeColor }]}>{discountPercent}{translate("% OFF")}</Text>}
               </View>
-              <Text style={styles.taxText}>(Inclusive of all taxes)</Text>
+              <Text style={styles.taxText}>{translate("(Inclusive of all taxes)")}</Text>
             </>
           )}
 
@@ -394,7 +402,7 @@ export default function ProductDetailScreen({ route, navigation }) {
           {isPriced && !isInquiry && (
             <View style={styles.weightSection}>
               <Text style={styles.weightLabel}>
-                {product.item_type === 'weighted' ? 'Select Weight / Pack: ' : product.item_type === 'menu' ? 'Select Portion: ' : 'Select Size: '}
+                {product.item_type === 'weighted' ? translate("Select Weight / Pack:") : product.item_type === 'menu' ? translate("Select Portion:") : translate("Select Size:")}
                 <Text style={{ fontWeight: 'normal' }}>{selectedPack?.label}</Text>
               </Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.weightScroll}>
@@ -407,7 +415,7 @@ export default function ProductDetailScreen({ route, navigation }) {
                         ? [styles.weightChip, { borderColor: activeColor, backgroundColor: activeColor + '10' }]
                         : styles.weightChipInactive}
                       accessibilityRole="button"
-                      accessibilityLabel={`Select ${pack.label}`}
+                      accessibilityLabel={translate("Select {0}", [pack.label])}
                       aria-pressed={isSelected}
                       onPress={() => setSelectedPackIndex(index)}
                     >
@@ -427,16 +435,16 @@ export default function ProductDetailScreen({ route, navigation }) {
             <View style={styles.guaranteeBox}>
               <MapPin size={20} color={activeColor} style={{ marginTop: 2 }} />
               <View style={styles.guaranteeTextCol}>
-                <Text style={styles.guaranteeTitle}>{product.storeName ? `From ${product.storeName}` : 'Local partner store'}</Text>
-                <Text style={styles.guaranteeDesc}>Delivered from local partner store.</Text>
+                <Text style={styles.guaranteeTitle}>{product.storeName ? translate("From {0}", [product.storeName]) : translate("Local partner store")}</Text>
+                <Text style={styles.guaranteeDesc}>{translate("Delivered from local partner store.")}</Text>
               </View>
             </View>
           ) : (
             <View style={styles.guaranteeBox}>
               <Package size={20} color={activeColor} style={{ marginTop: 2 }} />
               <View style={styles.guaranteeTextCol}>
-                <Text style={styles.guaranteeTitle}>Owner Stock Guarantee</Text>
-                <Text style={styles.guaranteeDesc}>Verified quality directly from our trusted inventory.</Text>
+                <Text style={styles.guaranteeTitle}>{translate("Owner Stock Guarantee")}</Text>
+                <Text style={styles.guaranteeDesc}>{translate("Verified quality directly from our trusted inventory.")}</Text>
               </View>
             </View>
           )}
@@ -444,7 +452,7 @@ export default function ProductDetailScreen({ route, navigation }) {
           {switchingPaths && (
             <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: SPACING.md }}>
               <AlertTriangle size={16} color={COLORS.warning} style={{ marginRight: 6 }} />
-              <Text style={styles.warning}>Adding this will clear your current cart (different store/path)</Text>
+              <Text style={styles.warning}>{translate("Adding this will clear your current cart (different store/path)")}</Text>
             </View>
           )}
         </View>
@@ -457,7 +465,7 @@ export default function ProductDetailScreen({ route, navigation }) {
             accessibilityRole="button" accessibilityState={{ expanded: highlightsOpen }}
             activeOpacity={0.7}
           >
-            <Text style={styles.accordionTitle}>Product Highlights</Text>
+            <Text style={styles.accordionTitle}>{translate("Product Highlights")}</Text>
             {highlightsOpen ? <ChevronUp size={20} color={COLORS.textSecondary} /> : <ChevronDown size={20} color={COLORS.textSecondary} />}
           </TouchableOpacity>
           
@@ -465,14 +473,14 @@ export default function ProductDetailScreen({ route, navigation }) {
             <View style={styles.accordionContent}>
               <View style={styles.highlightsGrid}>
                 <View style={styles.highlightItem}>
-                  <Text style={styles.highlightLabel}>Form Factor</Text>
-                  <Text style={styles.highlightValue}>{product.unit || 'Pack'}</Text>
+                  <Text style={styles.highlightLabel}>{translate("Form Factor")}</Text>
+                  <Text style={styles.highlightValue}>{product.unit || translate("Pack")}</Text>
                 </View>
               </View>
               
               {product.description ? (
                 <View style={styles.descBox}>
-                  <Text style={styles.highlightLabel}>Description</Text>
+                  <Text style={styles.highlightLabel}>{translate("Description")}</Text>
                   <Text style={styles.descText}>{product.description}</Text>
                 </View>
               ) : null}
@@ -482,13 +490,13 @@ export default function ProductDetailScreen({ route, navigation }) {
 
         {/* Delivery Info */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Delivery details</Text>
+          <Text style={styles.sectionTitle}>{translate("Delivery details")}</Text>
           <View style={styles.deliveryCard}>
             <View style={styles.deliveryCardBody}>
               <Truck size={20} color={activeColor} style={{ marginTop: 2 }} />
               <View>
-                <Text style={styles.deliveryETA}>Delivery details at checkout</Text>
-                <Text style={styles.deliverySubtext}>Add items to cart to see delivery estimate</Text>
+                <Text style={styles.deliveryETA}>{translate("Delivery details at checkout")}</Text>
+                <Text style={styles.deliverySubtext}>{translate("Add items to cart to see delivery estimate")}</Text>
               </View>
             </View>
           </View>
@@ -498,9 +506,9 @@ export default function ProductDetailScreen({ route, navigation }) {
 
         {/* Reviews Section - Full Width Below Product */}
         <View style={[styles.section, isDesktop && styles.fullWidthSection]}>
-          <Text style={styles.sectionTitle}>Customer Reviews</Text>
+          <Text style={styles.sectionTitle}>{translate("Customer Reviews")}</Text>
           {reviewsLoading ? (
-            <SkeletonRegion label="Loading product reviews">
+            <SkeletonRegion label={translate("Loading product reviews")}>
               <View style={styles.reviewCard}>
                 <View style={styles.reviewCardHeader}>
                   <SkeletonLine width="40%" />
@@ -511,9 +519,9 @@ export default function ProductDetailScreen({ route, navigation }) {
               </View>
             </SkeletonRegion>
           ) : reviewsFailed ? (
-            <Text style={styles.reviewsEmpty}>Reviews are unavailable right now.</Text>
+            <Text style={styles.reviewsEmpty}>{translate("Reviews are unavailable right now.")}</Text>
           ) : reviews.length === 0 ? (
-            <Text style={styles.reviewsEmpty}>No reviews yet</Text>
+            <Text style={styles.reviewsEmpty}>{translate("No reviews yet")}</Text>
           ) : (
             <View style={styles.reviewsList}>
               {reviews.map((r) => {
@@ -522,7 +530,7 @@ export default function ProductDetailScreen({ route, navigation }) {
                 return (
                   <View key={r.id} style={styles.reviewCard}>
                     <View style={styles.reviewCardHeader}>
-                      <Text style={styles.reviewerName}>{r.customer?.name || 'Anonymous'}</Text>
+                      <Text style={styles.reviewerName}>{r.customer?.name || translate("Anonymous")}</Text>
                       <View style={styles.reviewRatingBadge}>
                         <Text style={styles.reviewRatingText}>{r.rating}</Text>
                         <Star size={10} color={COLORS.white} fill={COLORS.white} />
@@ -543,10 +551,10 @@ export default function ProductDetailScreen({ route, navigation }) {
         {(similarLoading || similarProducts.length > 0) && (
           <View style={[styles.section, isDesktop && styles.fullWidthSection]}>
             <View style={styles.similarHeader}>
-              <Text style={styles.sectionTitle}>Similar Products</Text>
+              <Text style={styles.sectionTitle}>{translate("Similar Products")}</Text>
             </View>
             {similarLoading && (
-              <SkeletonRegion label="Loading similar products">
+              <SkeletonRegion label={translate("Loading similar products")}>
                 <View style={styles.productGridWrapper}>
                   <SkeletonRows count={gridCols} renderRow={() => (
                     <View style={{ width: `${100 / gridCols}%`, padding: SPACING.sm }}>
@@ -585,26 +593,26 @@ export default function ProductDetailScreen({ route, navigation }) {
             style={[styles.addButton, isDesktop && { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', width: 340 }, { backgroundColor: activeColor }]}
             onPress={() =>
               navigation.navigate('ServiceRequest', {
-                serviceId: product.category_id || product.id,
+                serviceId: product.category_id,
               })
             }
             activeOpacity={0.7}
           >
             <Wrench size={20} color={COLORS.white} />
-            <Text style={styles.addButtonText}>Book Service</Text>
+            <Text style={styles.addButtonText}>{translate("Book Service")}</Text>
           </TouchableOpacity>
         ) : product.item_type === 'vehicle_inquiry' ? (
           <TouchableOpacity
             style={[styles.addButton, isDesktop && { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', width: 340 }, { backgroundColor: activeColor }]}
             onPress={() =>
               navigation.navigate('ServiceRequest', {
-                serviceId: product.category_id || product.id,
+                serviceId: product.category_id,
               })
             }
             activeOpacity={0.7}
           >
             <Car size={20} color={COLORS.white} />
-            <Text style={styles.addButtonText}>Check On-Road Price</Text>
+            <Text style={styles.addButtonText}>{translate("Check On-Road Price")}</Text>
           </TouchableOpacity>
         ) : (
           <TouchableOpacity
@@ -612,7 +620,7 @@ export default function ProductDetailScreen({ route, navigation }) {
               { backgroundColor: canAdd ? activeColor : COLORS.textMuted }]}
             accessibilityRole="button" disabled={!canAdd || adding} onPress={handleAddToCart} activeOpacity={0.7}>
             <Package size={20} color={COLORS.white} />
-            <Text style={styles.addButtonText}>{adding ? 'Adding…' : canAdd ? 'Add to Cart' : product.available ? 'Unavailable' : 'Out of stock'}</Text>
+            <Text style={styles.addButtonText}>{adding ? translate("Adding…") : canAdd ? translate("Add to Cart") : product.available ? translate("Unavailable") : translate("Out of stock")}</Text>
           </TouchableOpacity>
         )}
       </View>
@@ -621,6 +629,7 @@ export default function ProductDetailScreen({ route, navigation }) {
 }
 
 function ProductDetailSkeleton({ isDesktop, pagePadding, preview }) {
+  useCustomerLanguage();
   const photoCount = Array.isArray(preview?.images) ? preview.images.filter(Boolean).length : 0;
   const renderTitlePrice = () => (
     <View style={!isDesktop ? styles.titlePriceSection : undefined}>
@@ -639,7 +648,7 @@ function ProductDetailSkeleton({ isDesktop, pagePadding, preview }) {
     <View style={styles.container}>
       <ScrollView showsVerticalScrollIndicator={false}
         contentContainerStyle={[{ paddingBottom: 100 }, isDesktop && styles.desktopScrollContainer]}>
-        <SkeletonRegion label="Loading product details" style={{ width: '100%', maxWidth: isDesktop ? 1344 : undefined }}>
+        <SkeletonRegion label={translate("Loading product details")} style={{ width: '100%', maxWidth: isDesktop ? 1344 : undefined }}>
           <View style={isDesktop ? styles.desktopRow : undefined}>
             <View style={isDesktop ? styles.desktopColLeft : undefined}>
               <View style={styles.heroSection}>
@@ -693,7 +702,7 @@ function ProductDetailSkeleton({ isDesktop, pagePadding, preview }) {
           </View>
         </SkeletonRegion>
       </ScrollView>
-      <SkeletonRegion label="Loading product price and actions"
+      <SkeletonRegion label={translate("Loading product price and actions")}
         style={[styles.bottomBar, isDesktop && { paddingHorizontal: pagePadding }]} contentStyle={{ width: '100%' }}>
         <View style={{
           flexDirection: 'row', alignItems: 'center', width: '100%',

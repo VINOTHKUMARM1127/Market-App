@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import React, { useEffect, useState } from 'react';
 import { View, Text, FlatList, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import { useDispatch, useSelector } from 'react-redux';
@@ -18,6 +19,7 @@ import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
  * Shows ONLY this store's store_products, never mixed with other stores.
  */
 export default function StoreDetailScreen({ route, navigation }) {
+  useCustomerLanguage();
   const { storeId, name, sectionId } = route.params || {};
   const dispatch = useDispatch();
   const activeColor = useSelector(selectActiveColor);
@@ -58,7 +60,7 @@ export default function StoreDetailScreen({ route, navigation }) {
     }).catch(() => {
       if (active) {
         active = false;
-        setLoadError('Unable to load this store.');
+        setLoadError(translate("Unable to load this store."));
         setLoading(false);
       }
     }).finally(() => {
@@ -76,7 +78,7 @@ export default function StoreDetailScreen({ route, navigation }) {
     <View style={styles.container}>
       {/* Store header */}
       {!store && loading && (
-        <SkeletonRegion label="Loading store information" style={[styles.storeHeader, { borderBottomColor: COLORS.borderLight }]}>
+        <SkeletonRegion label={translate("Loading store information")} style={[styles.storeHeader, { borderBottomColor: COLORS.borderLight }]}>
           <View style={{ gap: SPACING.sm }}>
             <SkeletonLine width={name ? Math.min(name.length * 10, 210) : '57%'} height={16} lineHeight={28} />
             <SkeletonLine width="68%" height={9} lineHeight={16} />
@@ -92,15 +94,15 @@ export default function StoreDetailScreen({ route, navigation }) {
           <View style={[styles.modeBadge, { backgroundColor: activeColor + '20' }]}>
             <View style={styles.metaRow}>
               {store.fulfillment_mode === 'self_fulfilled' ? (
-                <><Store size={16} color={activeColor} style={{ marginRight: 6 }} /><Text style={[styles.modeText, { color: activeColor }]}>Self Fulfilled</Text></>
+                <><Store size={16} color={activeColor} style={{ marginRight: 6 }} /><Text style={[styles.modeText, { color: activeColor }]}>{translate("Self Fulfilled")}</Text></>
               ) : (
-                <><Package size={16} color={activeColor} style={{ marginRight: 6 }} /><Text style={[styles.modeText, { color: activeColor }]}>Commission</Text></>
+                <><Package size={16} color={activeColor} style={{ marginRight: 6 }} /><Text style={[styles.modeText, { color: activeColor }]}>{translate("Commission")}</Text></>
               )}
             </View>
           </View>
           <TouchableOpacity style={styles.exitButton} onPress={handleExitStore}>
             <LogOut size={16} color={COLORS.danger} style={{ marginRight: 6 }} />
-            <Text style={styles.exitText}>Exit Store</Text>
+            <Text style={styles.exitText}>{translate("Exit Store")}</Text>
           </TouchableOpacity>
         </View>
       )}
@@ -111,7 +113,7 @@ export default function StoreDetailScreen({ route, navigation }) {
         <View style={styles.center}>
           <Text style={styles.empty}>{loadError}</Text>
           <TouchableOpacity onPress={() => setAttempt(attempt + 1)} accessibilityRole="button">
-            <Text style={{ color: activeColor }}>Retry</Text>
+            <Text style={{ color: activeColor }}>{translate("Retry")}</Text>
           </TouchableOpacity>
         </View>
       ) : (
@@ -123,7 +125,7 @@ export default function StoreDetailScreen({ route, navigation }) {
           contentContainerStyle={{ paddingHorizontal: pagePadding, paddingVertical: SPACING.md }}
           columnWrapperStyle={{ gap: cardGap, marginBottom: cardGap, justifyContent: 'flex-start' }}
           keyExtractor={(item) => item.id}
-          ListEmptyComponent={<Text style={styles.empty}>No products available at this store</Text>}
+          ListEmptyComponent={<Text style={styles.empty}>{translate("No products available at this store")}</Text>}
           renderItem={({ item }) => (
             <View style={{ width: productGridCardWidth }}>
               <ProductCard

@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import {
   View,
@@ -50,7 +51,7 @@ import LocationSelector from '../../components/LocationSelector';
 import HomeBanner, { HomeBannerSkeleton } from '../../components/HomeBanner';
 import DesktopFooter from '../../components/DesktopFooter';
 import ProductCard from '../../components/ProductCard';
-import ServiceTile, { ServiceTileSkeleton } from '../../components/ServiceTile';
+
 import ImageWithFallback from '../../components/ImageWithFallback';
 import { ProductCardSkeleton, ProductRailSkeleton } from '../../components/ProductGridSkeleton';
 import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
@@ -133,12 +134,23 @@ const TRUST = [
 ];
 
 export default function HomeScreen({ navigation }) {
+  useCustomerLanguage();
   const dispatch = useDispatch();
   const sections = useSelector(selectSections);
   const groups = useSelector(selectGroups);
   const cartCount = useSelector(selectCartCount);
   const activeStore = useSelector(selectActiveStore);
-  const { isServices: servicesMode, setMode } = useCatalogMode();
+  const { isServices: servicesMode, setMode, productGroups } = useCatalogMode();
+  const openMode = mode => {
+    setMode(mode);
+    if (mode === 'services') navigation.navigate('ServiceCategories');
+  };
+  const currentMode = useRef();
+  currentMode.current = { servicesMode, setMode };
+  useFocusEffect(useCallback(() => {
+    // Returning from the service stack restores the product home.
+    if (currentMode.current.servicesMode && productGroups.length) currentMode.current.setMode('products');
+  }, [navigation, productGroups.length]));
   const { profile, user } = useSelector((state) => state.auth);
   const userId = user?.id || profile?.id;
   const requireAuth = useRequireAuth();
@@ -188,8 +200,6 @@ export default function HomeScreen({ navigation }) {
       return (a.sort_order || 0) - (b.sort_order || 0);
     }), [sections]);
 
-  // Services categories if in services mode
-  const serviceCategories = sections.filter((s) => s.item_type === 'service' || s.name === 'Services');
 
   // Multi-category homepage state
   const [loading, setLoading] = useState(true);
@@ -304,7 +314,7 @@ export default function HomeScreen({ navigation }) {
           // Best deals across multiple categories (mrp > price and discount_price > 0)
           supabase
             .from('products')
-            .select('id, name, brand, mrp, price, discount_price, section_id, images, unit')
+            .select('id, name, brand, mrp, price, discount_price, section_id, category_id, images, unit, stock_quantity, category:categories(item_type), variants:product_variants(id, price, label, mrp, is_default, is_active)')
             .eq('is_active', true)
             .gt('mrp', 0)
             .gt('discount_price', 0)
@@ -312,21 +322,21 @@ export default function HomeScreen({ navigation }) {
           // Popular products across categories (featured)
           supabase
             .from('products')
-            .select('id, name, brand, mrp, price, discount_price, section_id, images, unit')
+            .select('id, name, brand, mrp, price, discount_price, section_id, category_id, images, unit, stock_quantity, category:categories(item_type), variants:product_variants(id, price, label, mrp, is_default, is_active)')
             .eq('is_active', true)
             .eq('is_featured', true)
             .limit(16),
           // New arrivals across categories
           supabase
             .from('products')
-            .select('id, name, brand, mrp, price, discount_price, section_id, images, unit, created_at')
+            .select('id, name, brand, mrp, price, discount_price, section_id, category_id, images, unit, stock_quantity, category:categories(item_type), variants:product_variants(id, price, label, mrp, is_default, is_active), created_at')
             .eq('is_active', true)
             .order('created_at', { ascending: false })
             .limit(12),
           // L2 subcategories across all sections with images
           supabase
             .from('categories')
-            .select('id, name, image_url, icon, section_id')
+            .select('id, name, image_url, icon, section_id').neq('item_type', 'service')
             .is('parent_id', null)
             .eq('is_active', true)
             .order('sort_order')
@@ -375,7 +385,7 @@ export default function HomeScreen({ navigation }) {
           activeProductSections.map(async (sec) => {
             const { data: prods } = await supabase
               .from('products')
-              .select('id, name, brand, mrp, price, discount_price, section_id, images, unit')
+              .select('id, name, brand, mrp, price, discount_price, section_id, category_id, images, unit, stock_quantity, category:categories(item_type), variants:product_variants(id, price, label, mrp, is_default, is_active)')
               .eq('section_id', sec.id)
               .eq('is_active', true)
               .limit(8);
@@ -458,7 +468,7 @@ export default function HomeScreen({ navigation }) {
   };
 
   const handleToggleWishlist = (productId) => {
-    requireAuth('Sign in to save products to your wishlist.', { type: 'wishlist', productId }, () => {
+    requireAuth(translate("Sign in to save products to your wishlist."), { type: 'wishlist', productId }, () => {
       const wasWishlisted = wishlistIdSet.has(productId);
       dispatch(toggleWishlist({ userId, productId, wasWishlisted }));
     });
@@ -493,22 +503,22 @@ export default function HomeScreen({ navigation }) {
     const defaultHeroBanners = [
       {
         id: 'promo-1',
-        title: 'Everything You Need, All in One Place',
-        subtitle: 'Groceries, Fashion, Electronics, Home & more delivered to your door',
+        title: translate("Everything You Need, All in One Place"),
+        subtitle: translate("Groceries, Fashion, Electronics, Home & more delivered to your door"),
         cta_text: 'Shop Now',
         target_type: 'category',
       },
       {
         id: 'promo-2',
-        title: 'Discover Great Deals Across Every Category',
-        subtitle: 'Save up to 40% on fresh produce, daily essentials & household items',
+        title: translate("Discover Great Deals Across Every Category"),
+        subtitle: translate("Save up to 40% on fresh produce, daily essentials & household items"),
         cta_text: 'Explore Deals',
         target_type: 'category',
       },
       {
         id: 'promo-3',
-        title: 'Shop Everyday Essentials and More',
-        subtitle: 'From local verified stores with fast doorstep delivery',
+        title: translate("Shop Everyday Essentials and More"),
+        subtitle: translate("From local verified stores with fast doorstep delivery"),
         cta_text: 'Start Shopping',
         target_type: 'category',
       },
@@ -520,7 +530,7 @@ export default function HomeScreen({ navigation }) {
 
     if (showSkeleton) {
       return (
-        <SkeletonRegion label="Loading promotions" style={styles.carouselContainer}>
+        <SkeletonRegion label={translate("Loading promotions")} style={styles.carouselContainer}>
           <View style={{ flexDirection: 'row', overflow: 'hidden', paddingHorizontal: pagePadding, gap: isDesktop ? 20 : SPACING.md }}>
             <HomeBannerSkeleton width={heroW} />
             <HomeBannerSkeleton width={heroW} />
@@ -558,7 +568,7 @@ export default function HomeScreen({ navigation }) {
                 const targetType = banner.target_type || banner.link_type;
                 const targetId = banner.target_id || banner.link_target;
                 if (targetType === 'category' && targetId) {
-                  navigation.navigate('ProductList', { title: banner.title || 'Products', source: 'category', categoryId: targetId });
+                  navigation.navigate('ProductList', { title: banner.title || translate("Products"), source: 'category', categoryId: targetId });
                 } else if (targetType === 'product' && targetId) {
                   navigation.navigate('ProductDetail', { id: targetId });
                 } else if (targetType === 'external_url' && targetId) {
@@ -597,22 +607,20 @@ export default function HomeScreen({ navigation }) {
       <View style={[styles.sectionBlock, { paddingHorizontal: pagePadding, marginTop: 24 }]}>
         <View style={styles.sectionHeaderRow}>
           <View>
-            <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop]}>
-              Shop by Category
-            </Text>
+            <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop]}>{translate("Shop by Category")} </Text>
           </View>
           <TouchableOpacity
             style={styles.seeAllBtn}
             onPress={() => navigation.navigate('CategoriesTab', { screen: 'AllCategories' })}
             activeOpacity={0.7}
           >
-            <Text style={styles.seeAllText}>All Categories</Text>
+            <Text style={styles.seeAllText}>{translate("All Categories")}</Text>
             <ChevronRight size={15} color="#07843D" strokeWidth={2.5} />
           </TouchableOpacity>
         </View>
 
         {activeProductSections.length === 0 && catalogLoading && (
-          <SkeletonRegion label="Loading departments">
+          <SkeletonRegion label={translate("Loading departments")}>
             <View style={[styles.l1CategoryGrid, { gap: cardGap }]}>
               <SkeletonRows count={l1Cols} renderRow={() => (
                 <View style={[styles.l1Card, { width: l1CardWidth }]}>
@@ -643,7 +651,7 @@ export default function HomeScreen({ navigation }) {
                 activeOpacity={0.82}
                 style={[styles.l1Card, { width: l1CardWidth }, webCursor]}
                 accessibilityRole="button"
-                accessibilityLabel={`Open ${sec.name}`}
+                accessibilityLabel={translate("Open {0}", [sec.name])}
               >
                 <View style={styles.l1ImageContainer}>
                   {meta.image ? (
@@ -688,7 +696,7 @@ export default function HomeScreen({ navigation }) {
         </View>
         <SkeletonBlock width={55} height={13} />
       </View>
-      <ProductRailSkeleton cardWidth={productCardWidth} label={`Loading ${title.toLowerCase()}`} badge={badge} />
+      <ProductRailSkeleton cardWidth={productCardWidth} label={translate("Loading {0}", [title.toLowerCase()])} badge={badge} />
     </View>
   );
 
@@ -702,21 +710,17 @@ export default function HomeScreen({ navigation }) {
           <View>
             <View style={styles.tagBadgeRow}>
               <Tag size={12} color="#dc2626" strokeWidth={2.4} />
-              <Text style={styles.tagBadgeText}>HANDPICKED DEALS</Text>
+              <Text style={styles.tagBadgeText}>{translate("HANDPICKED DEALS")}</Text>
             </View>
-            <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop]}>
-              Best Deals for You
-            </Text>
-            <Text style={styles.sectionSub}>
-              Discounted picks across every category
-            </Text>
+            <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop]}>{translate("Best Deals for You")} </Text>
+            <Text style={styles.sectionSub}>{translate("Discounted picks across every category")} </Text>
           </View>
           <TouchableOpacity
             style={styles.seeAllBtn}
-            onPress={() => navigation.navigate('ProductList', { title: 'Best Deals', source: 'popular' })}
+            onPress={() => navigation.navigate('ProductList', { title: translate("Best Deals"), source: 'popular' })}
             activeOpacity={0.7}
           >
-            <Text style={styles.seeAllText}>See All</Text>
+            <Text style={styles.seeAllText}>{translate("See All")}</Text>
             <ChevronRight size={15} color="#07843D" strokeWidth={2.5} />
           </TouchableOpacity>
         </View>
@@ -744,10 +748,8 @@ export default function HomeScreen({ navigation }) {
 
   const renderRecommendations = () => recommendationKey && !currentRecommendations ? (
     <View style={styles.sectionBlock}>
-      <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop, { paddingHorizontal: pagePadding, marginBottom: SPACING.md }]}>
-        Recommended for you
-      </Text>
-      <SkeletonRegion label="Loading recommendations">
+      <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop, { paddingHorizontal: pagePadding, marginBottom: SPACING.md }]}>{translate("Recommended for you")} </Text>
+      <SkeletonRegion label={translate("Loading recommendations")}>
         <View style={{ flexDirection: 'row', overflow: 'hidden', paddingHorizontal: pagePadding, gap: cardGap }}>
           <SkeletonRows count={Math.ceil(innerWidth / (productCardWidth + cardGap)) + 1} renderRow={() => (
             <View style={{ width: productCardWidth }}>
@@ -760,9 +762,7 @@ export default function HomeScreen({ navigation }) {
     </View>
   ) : recommendations.length > 0 && (
     <View style={styles.sectionBlock}>
-      <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop, { paddingHorizontal: pagePadding, marginBottom: SPACING.md }]}>
-        Recommended for you
-      </Text>
+      <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop, { paddingHorizontal: pagePadding, marginBottom: SPACING.md }]}>{translate("Recommended for you")} </Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false}
         contentContainerStyle={{ paddingHorizontal: pagePadding, gap: cardGap }}>
         {recommendations.map(item => (
@@ -787,21 +787,17 @@ export default function HomeScreen({ navigation }) {
           <View>
             <View style={styles.tagBadgeRow}>
               <Flame size={12} color="#ea580c" strokeWidth={2.4} />
-              <Text style={[styles.tagBadgeText, { color: '#ea580c' }]}>TRENDING NOW</Text>
+              <Text style={[styles.tagBadgeText, { color: '#ea580c' }]}>{translate("TRENDING NOW")}</Text>
             </View>
-            <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop]}>
-              Popular Products
-            </Text>
-            <Text style={styles.sectionSub}>
-              Most loved items across Door2Life
-            </Text>
+            <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop]}>{translate("Popular Products")} </Text>
+            <Text style={styles.sectionSub}>{translate("Most loved items across Door2Life")} </Text>
           </View>
           <TouchableOpacity
             style={styles.seeAllBtn}
-            onPress={() => navigation.navigate('ProductList', { title: 'Popular Products', source: 'latest' })}
+            onPress={() => navigation.navigate('ProductList', { title: translate("Popular Products"), source: 'latest' })}
             activeOpacity={0.7}
           >
-            <Text style={styles.seeAllText}>See All</Text>
+            <Text style={styles.seeAllText}>{translate("See All")}</Text>
             <ChevronRight size={15} color="#07843D" strokeWidth={2.5} />
           </TouchableOpacity>
         </View>
@@ -852,8 +848,7 @@ export default function HomeScreen({ navigation }) {
                 <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop]}>
                   {sec.name}
                 </Text>
-                <Text style={styles.sectionSub}>
-                  Top picks & essentials from {sec.name}
+                <Text style={styles.sectionSub}>{translate("Top picks & essentials from")} {sec.name}
                 </Text>
               </View>
             </View>
@@ -863,7 +858,7 @@ export default function HomeScreen({ navigation }) {
               onPress={() => handleL1CategoryPress(sec)}
               activeOpacity={0.7}
             >
-              <Text style={[styles.seeAllText, { color: accent }]}>View All</Text>
+              <Text style={[styles.seeAllText, { color: accent }]}>{translate("View All")}</Text>
               <ChevronRight size={15} color={accent} strokeWidth={2.5} />
             </TouchableOpacity>
           </View>
@@ -891,7 +886,7 @@ export default function HomeScreen({ navigation }) {
 
           {/* Product Rail for this L1 Category */}
           {prods.length === 0 ? (
-            <ProductRailSkeleton cardWidth={productCardWidth} label={`Loading ${sec.name}`} />
+            <ProductRailSkeleton cardWidth={productCardWidth} label={translate("Loading {0}", [sec.name])} />
           ) : <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -923,19 +918,15 @@ export default function HomeScreen({ navigation }) {
       <View style={styles.sectionBlock}>
         <View style={[styles.sectionHeaderRow, { paddingHorizontal: pagePadding }]}>
           <View>
-            <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop]}>
-              Popular Subcategories
-            </Text>
-            <Text style={styles.sectionSub}>
-              Commonly browsed by shoppers
-            </Text>
+            <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop]}>{translate("Popular Subcategories")} </Text>
+            <Text style={styles.sectionSub}>{translate("Commonly browsed by shoppers")} </Text>
           </View>
           <TouchableOpacity
             style={styles.seeAllBtn}
             onPress={() => navigation.navigate('CategoriesTab', { screen: 'AllCategories' })}
             activeOpacity={0.7}
           >
-            <Text style={styles.seeAllText}>Browse All</Text>
+            <Text style={styles.seeAllText}>{translate("Browse All")}</Text>
             <ChevronRight size={15} color="#07843D" strokeWidth={2.5} />
           </TouchableOpacity>
         </View>
@@ -946,7 +937,7 @@ export default function HomeScreen({ navigation }) {
           contentContainerStyle={{ paddingHorizontal: pagePadding, gap: 14 }}
         >
           {popularSubcategories.length === 0 && (
-            <SkeletonRegion label="Loading popular subcategories">
+            <SkeletonRegion label={translate("Loading popular subcategories")}>
               <View style={{ flexDirection: 'row', gap: cardGap }}>
                 <SkeletonRows count={Math.ceil(innerWidth / (subCardWidth + cardGap)) + 1} renderRow={() => (
                   <View style={[styles.popSubCard, { width: subCardWidth }]}>
@@ -1003,21 +994,17 @@ export default function HomeScreen({ navigation }) {
           <View>
             <View style={styles.tagBadgeRow}>
               <Clock size={12} color="#0284c7" strokeWidth={2.4} />
-              <Text style={[styles.tagBadgeText, { color: '#0284c7' }]}>JUST IN</Text>
+              <Text style={[styles.tagBadgeText, { color: '#0284c7' }]}>{translate("JUST IN")}</Text>
             </View>
-            <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop]}>
-              New Arrivals
-            </Text>
-            <Text style={styles.sectionSub}>
-              Freshly added to the catalog
-            </Text>
+            <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop]}>{translate("New Arrivals")} </Text>
+            <Text style={styles.sectionSub}>{translate("Freshly added to the catalog")} </Text>
           </View>
           <TouchableOpacity
             style={styles.seeAllBtn}
-            onPress={() => navigation.navigate('ProductList', { title: 'New Arrivals', source: 'latest' })}
+            onPress={() => navigation.navigate('ProductList', { title: translate("New Arrivals"), source: 'latest' })}
             activeOpacity={0.7}
           >
-            <Text style={styles.seeAllText}>See All</Text>
+            <Text style={styles.seeAllText}>{translate("See All")}</Text>
             <ChevronRight size={15} color="#07843D" strokeWidth={2.5} />
           </TouchableOpacity>
         </View>
@@ -1051,12 +1038,8 @@ export default function HomeScreen({ navigation }) {
       <View style={styles.sectionBlock}>
         <View style={[styles.sectionHeaderRow, { paddingHorizontal: pagePadding }]}>
           <View>
-            <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop]}>
-              Featured Brands
-            </Text>
-            <Text style={styles.sectionSub}>
-              Genuine items from certified manufacturers
-            </Text>
+            <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop]}>{translate("Featured Brands")} </Text>
+            <Text style={styles.sectionSub}>{translate("Genuine items from certified manufacturers")} </Text>
           </View>
         </View>
 
@@ -1066,7 +1049,7 @@ export default function HomeScreen({ navigation }) {
           contentContainerStyle={{ paddingHorizontal: pagePadding, gap: 12 }}
         >
           {!featuredBrands.length && loadingBrands && (
-            <SkeletonRegion label="Loading featured brands">
+            <SkeletonRegion label={translate("Loading featured brands")}>
               <View style={{ flexDirection: 'row', gap: 12 }}>
                 <SkeletonRows count={wide ? 6 : 4} renderRow={() => (
                   <View style={styles.brandCard}>
@@ -1092,8 +1075,7 @@ export default function HomeScreen({ navigation }) {
                 {b.name}
               </Text>
               <Text style={styles.brandCount}>
-                {b.count} products
-              </Text>
+                {b.count} {translate("products")} </Text>
             </TouchableOpacity>
           ))}
         </ScrollView>
@@ -1120,49 +1102,12 @@ export default function HomeScreen({ navigation }) {
     );
   };
 
-  // Services mode experience (Requirement 8)
-  const renderServicesMode = () => {
-    return (
-      <View style={{ paddingTop: 16 }}>
-        <View style={[styles.sectionBlock, { paddingHorizontal: pagePadding }]}>
-          <Text style={[styles.sectionTitle, isDesktop && styles.sectionTitleDesktop]}>
-            Professional Home Services
-          </Text>
-          <Text style={styles.sectionSub}>
-            Book verified technicians for repairs, maintenance & installations
-          </Text>
+  const renderServicesMode = () => <TouchableOpacity onPress={() => navigation.navigate('ServiceCategories')}>
+    <Text style={styles.sectionTitle}>{translate("Browse Services")}</Text>
+  </TouchableOpacity>;
 
-          <View style={[styles.servicesGrid, { gap: cardGap, marginTop: 16 }]}>
-            {!serviceCategories.length && catalogLoading && (
-              <SkeletonRegion label="Loading service categories" style={{ width: '100%' }}>
-                <View style={[styles.servicesGrid, { gap: cardGap }]}>
-                  <SkeletonRows count={2} renderRow={() => (
-                    <View style={{ width: wide ? Math.floor((innerWidth - cardGap) / 2) : '100%' }}>
-                      <ServiceTileSkeleton />
-                    </View>
-                  )} />
-                </View>
-              </SkeletonRegion>
-            )}
-            {serviceCategories.map((svc) => (
-              <View
-                key={svc.id}
-                style={{ width: wide ? Math.floor((innerWidth - cardGap) / 2) : '100%' }}
-              >
-                <ServiceTile
-                  service={svc}
-                  onPress={() => navigation.navigate('ServiceSubcategories', { categoryId: svc.id, title: svc.name })}
-                />
-              </View>
-            ))}
-          </View>
-        </View>
-      </View>
-    );
-  };
-
-  const searchLabel = servicesMode ? 'Search services' : 'Search products';
-  const activeModeLabel = servicesMode ? 'Services' : 'Products';
+  const searchLabel = servicesMode ? translate("Search services") : translate("Search products");
+  const activeModeLabel = servicesMode ? translate("Services") : translate("Products");
   const otherMode = servicesMode ? 'products' : 'services';
 
   const openSearch = () => navigation.navigate('Search');
@@ -1170,9 +1115,9 @@ export default function HomeScreen({ navigation }) {
   const renderHeaderNotifications = () => (
     <TouchableOpacity
       accessibilityRole="button"
-      accessibilityLabel={hasUnreadNotification ? 'Notifications, unread' : 'Notifications'}
+      accessibilityLabel={hasUnreadNotification ? translate("Notifications, unread") : translate("Notifications")}
       onPress={() =>
-        requireAuth('Sign in to view notifications.', null, () =>
+        requireAuth(translate("Sign in to view notifications."), null, () =>
           navigation.navigate('OrdersTab', { screen: 'Notifications' })
         )
       }
@@ -1187,7 +1132,7 @@ export default function HomeScreen({ navigation }) {
   const renderHeaderCart = () => (
     <TouchableOpacity
       accessibilityRole="button"
-      accessibilityLabel={cartCount ? `Cart, ${cartCount} items` : 'Cart'}
+      accessibilityLabel={cartCount ? translate("Cart, {0} items", [cartCount]) : translate("Cart")}
       onPress={() => navigation.navigate('CartTab', { screen: 'Cart' })}
       style={styles.actionCircleBtn}
       activeOpacity={0.7}
@@ -1237,7 +1182,7 @@ export default function HomeScreen({ navigation }) {
               </View>
             </View>
 
-            <ProductsServicesToggle style={styles.expandedModeToggle} />
+            <ProductsServicesToggle onMode={mode => { if (mode === 'services') navigation.navigate('ServiceCategories'); }} style={styles.expandedModeToggle} />
 
             <View style={styles.mobileSearchRow}>
               <TouchableOpacity
@@ -1248,7 +1193,7 @@ export default function HomeScreen({ navigation }) {
               >
                 <Search size={18} color="#65736B" />
                 <Text style={styles.searchText} numberOfLines={1}>
-                  {servicesMode ? searchLabel : 'Search for products, brands and more…'}
+                  {servicesMode ? searchLabel : translate("Search for products, brands and more…")}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -1261,12 +1206,12 @@ export default function HomeScreen({ navigation }) {
               >
                 <TouchableOpacity
                   accessibilityRole="button"
-                  accessibilityLabel="All categories"
+                  accessibilityLabel={translate("All categories")}
                   style={[styles.mobileL1Chip, styles.mobileL1ChipActive]}
                   onPress={() => navigation.navigate('CategoriesTab', { screen: 'AllCategories' })}
                 >
                   <LayoutGrid size={14} color="#FFFFFF" strokeWidth={2.4} />
-                  <Text style={[styles.mobileL1ChipText, styles.mobileL1ChipTextActive]}>All</Text>
+                  <Text style={[styles.mobileL1ChipText, styles.mobileL1ChipTextActive]}>{translate("All")}</Text>
                 </TouchableOpacity>
                 {activeProductSections.map(section => (
                   <TouchableOpacity
@@ -1288,7 +1233,7 @@ export default function HomeScreen({ navigation }) {
         {!servicesMode && loadError && (
           <TouchableOpacity accessibilityRole="button" onPress={() => fetchHomepageData(true)}
             style={{ paddingHorizontal: pagePadding, paddingVertical: SPACING.lg }}>
-            <Text style={styles.viewAllText}>Unable to load the catalog. Retry</Text>
+            <Text style={styles.viewAllText}>{translate("Unable to load the catalog. Retry")}</Text>
           </TouchableOpacity>
         )}
         {servicesMode ? (
@@ -1334,17 +1279,15 @@ export default function HomeScreen({ navigation }) {
                   <Wrench size={32} color={COLORS.service} strokeWidth={2} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.svcCtaTitle}>Need Home Repairs or Servicing?</Text>
-                  <Text style={styles.svcCtaSub}>
-                    Book trusted local professionals for plumbing, electricians, cleaning & appliances.
-                  </Text>
+                  <Text style={styles.svcCtaTitle}>{translate("Need Home Repairs or Servicing?")}</Text>
+                  <Text style={styles.svcCtaSub}>{translate("Book trusted local professionals for plumbing, electricians, cleaning & appliances.")} </Text>
                 </View>
                 <TouchableOpacity
                   style={styles.svcCtaBtn}
-                  onPress={() => setMode('services')}
+                  onPress={() => openMode('services')}
                   activeOpacity={0.85}
                 >
-                  <Text style={styles.svcCtaBtnText}>Browse Services</Text>
+                  <Text style={styles.svcCtaBtnText}>{translate("Browse Services")}</Text>
                   <ArrowRight size={16} color="#FFFFFF" />
                 </TouchableOpacity>
               </LinearGradient>
@@ -1359,7 +1302,7 @@ export default function HomeScreen({ navigation }) {
         <View style={[styles.compactHeader, { paddingTop: insets.top + 6 }]}>
           <TouchableOpacity
             accessibilityRole="button"
-            accessibilityLabel="Door2Life, back to top"
+            accessibilityLabel={translate("Door2Life, back to top")}
             onPress={() => scrollRef.current?.scrollTo({ y: 0, animated: false })}
             activeOpacity={0.75}
             style={styles.compactLogoButton}
@@ -1368,8 +1311,8 @@ export default function HomeScreen({ navigation }) {
           </TouchableOpacity>
           <TouchableOpacity
             accessibilityRole="button"
-            accessibilityLabel={`${activeModeLabel} mode, switch to ${otherMode}`}
-            onPress={() => setMode(otherMode)}
+            accessibilityLabel={translate("{0} mode, switch to {1}", [activeModeLabel, otherMode])}
+            onPress={() => openMode(otherMode)}
             activeOpacity={0.75}
             style={[styles.compactModeButton, servicesMode && styles.compactServicesMode]}
           >

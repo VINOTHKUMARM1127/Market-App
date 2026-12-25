@@ -66,7 +66,7 @@ export async function fetchHouseStockProducts({
     async function readProducts(batch) {
       let query = supabase
         .from('products')
-        .select('id, name, images, section_id, category_id, unit, is_active, created_at, variants:product_variants(id, price, mrp, label, is_default, is_active)')
+        .select('id, name, images, section_id, category_id, unit, is_active, stock_quantity, category:categories(item_type), created_at, variants:product_variants(id, price, mrp, label, is_default, is_active)')
         .eq('is_active', true)
         .eq('variants.is_active', true);
 
@@ -175,9 +175,8 @@ export async function fetchCatalogProducts({
 
     let query = supabase
       .from('store_catalog')
-      .select('store_id, product_id, price, mrp, is_available, variants, variant_pricing, stock_quantity, product:products!inner(id, name, images, section_id, category_id, unit, is_active, created_at)')
+      .select('store_id, product_id, price, mrp, is_available, variants, variant_pricing, stock_quantity, product:products!inner(id, name, images, section_id, category_id, unit, is_active, stock_quantity, category:categories(item_type), created_at)')
       .eq('store_id', storeContext.id)
-      .eq('is_available', true)
       .eq('product.is_active', true);
 
     if (sectionId) query = query.eq('product.section_id', sectionId);
@@ -221,7 +220,7 @@ export async function fetchCatalogProducts({
     if (error) throw error;
 
     return (data || [])
-      .filter(sp => sp.price > 0)
+      .filter(sp => sp.price > 0 || sp.variant_pricing)
       .map(sp => ({
         ...sp.product,
         variants: sp.variants,
@@ -253,7 +252,7 @@ export async function fetchWishlistProducts({ productIds, storeContext }) {
       const chunk = productIds.slice(i, i + 100);
       const { data, error } = await supabase
         .from('products')
-        .select('id, name, images, section_id, category_id, unit, is_active, created_at, variants:product_variants(id, price, mrp, label, is_default, is_active)')
+        .select('id, name, images, section_id, category_id, unit, is_active, stock_quantity, category:categories(item_type), created_at, variants:product_variants(id, price, mrp, label, is_default, is_active)')
         .in('id', chunk);
       if (error) throw error;
       if (data) allProducts.push(...data);
@@ -274,7 +273,6 @@ export async function fetchWishlistProducts({ productIds, storeContext }) {
             .from('store_catalog')
             .select('product_id, price, mrp, is_available, stock_quantity, variants, variant_pricing')
             .eq('store_id', storeContext.id)
-            .eq('is_available', true)
             .in('product_id', chunk);
           if (spError) throw spError;
           if (spData) {
@@ -300,7 +298,8 @@ export async function fetchWishlistProducts({ productIds, storeContext }) {
 
       if (storeContext && !storeContext.isAdminStore) {
         const sp = storeAvailability.get(product.id);
-        if (sp && sp.price > 0) {
+        if (sp && (sp.price > 0 || sp.variant_pricing)) {
+          isAvailable = sp.is_available;
           wishlistStatus = 'available';
           price = sp.price;
           mrp = sp.mrp;

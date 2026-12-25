@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { View, Text, FlatList, StyleSheet, TouchableOpacity, ScrollView, Platform } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
@@ -28,6 +29,7 @@ import useRequireAuth from '../../hooks/useRequireAuth';
 const PAGE_SIZE = 20;
 
 export default function ProductListScreen({ route, navigation }) {
+  useCustomerLanguage();
   const {
     title: initialTitle = 'Products',
     source: sourceParam,
@@ -172,7 +174,7 @@ export default function ProductListScreen({ route, navigation }) {
         }
         // Older catalog deployments can still serve unfiltered product lists.
         if (rpcError?.code !== 'PGRST202' || filters.minPrice != null || filters.maxPrice != null || filters.inStockOnly) {
-          throw rpcError || new Error('Invalid catalog response');
+          throw rpcError || new Error(translate("Invalid catalog response"));
         }
       }
 
@@ -219,7 +221,7 @@ export default function ProductListScreen({ route, navigation }) {
     } catch (err) {
       if (requestId !== requestIdRef.current) return;
       console.warn('Fetch products failed:', err);
-      setError({ pageIndex, message: isInitial ? 'Unable to load products.' : 'Unable to load more products.' });
+      setError({ pageIndex, message: isInitial ? translate("Unable to load products.") : translate("Unable to load more products.") });
     } finally {
       if (requestId === requestIdRef.current) {
         loadingPageRef.current = false;
@@ -251,7 +253,7 @@ export default function ProductListScreen({ route, navigation }) {
 
   const handleToggleWishlist = useCallback(
     async (productId) => {
-      requireAuth('Sign in to save products to your wishlist.', { type: 'wishlist', productId }, () => {
+      requireAuth(translate("Sign in to save products to your wishlist."), { type: 'wishlist', productId }, () => {
         const wasWishlisted = wishlistIdSetRef.current.has(productId);
         dispatch(toggleWishlist({ userId, productId, wasWishlisted }));
       });
@@ -278,7 +280,7 @@ export default function ProductListScreen({ route, navigation }) {
       {/* Sticky header: back + title + breadcrumbs */}
       <View style={[styles.topBar, { paddingTop: showDesktopHeader ? 12 : insets.top + 8 }]}>
         <TouchableOpacity onPress={() => navigation.canGoBack() ? navigation.goBack() : navigation.navigate('CategoriesTab', { screen: 'AllCategories' })}
-          style={styles.backBtn} accessibilityRole="button" accessibilityLabel="Back">
+          style={styles.backBtn} accessibilityRole="button" accessibilityLabel={translate("Back")}>
           <ChevronLeft size={22} color={COLORS.textPrimary} />
         </TouchableOpacity>
         <View style={styles.gridBody}>
@@ -289,7 +291,7 @@ export default function ProductListScreen({ route, navigation }) {
             </Text>
           )}
         </View>
-        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Search products" style={styles.backBtn}
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel={translate("Search products")} style={styles.backBtn}
           onPress={() => navigation.navigate('HomeTab', { screen: 'Search' })}>
           <Search size={19} color={COLORS.textPrimary} />
         </TouchableOpacity>
@@ -357,7 +359,7 @@ export default function ProductListScreen({ route, navigation }) {
           <View style={styles.center}>
             <Text style={[styles.empty, { color: COLORS.danger }]}>{error.message}</Text>
             <TouchableOpacity style={[styles.retryButton, { backgroundColor: activeColor }]} onPress={() => fetchProducts()}>
-              <Text style={styles.retryText}>Retry</Text>
+              <Text style={styles.retryText}>{translate("Retry")}</Text>
             </TouchableOpacity>
           </View>
         ) : (
@@ -373,14 +375,14 @@ export default function ProductListScreen({ route, navigation }) {
             initialNumToRender={8}
             maxToRenderPerBatch={6}
             windowSize={5}
-            ListEmptyComponent={<Text style={styles.empty}>No products found in this category</Text>}
+            ListEmptyComponent={<Text style={styles.empty}>{translate("No products found in this category")}</Text>}
             refreshing={refreshing}
             onRefresh={onRefresh}
             onEndReached={onLoadMore}
             onEndReachedThreshold={0.5}
-            ListFooterComponent={loadingMore ? <ProductGridSkeleton count={cols} cardWidth={cardWidth} horizontalPadding={0} topPadding={0} label="Loading more products" /> : error ? (
+            ListFooterComponent={loadingMore ? <ProductGridSkeleton count={cols} cardWidth={cardWidth} horizontalPadding={0} topPadding={0} label={translate("Loading more products")} /> : error ? (
               <TouchableOpacity style={styles.pageRetry} onPress={() => fetchProducts(error.pageIndex)}>
-                <Text style={[styles.empty, { color: COLORS.danger }]}>{error.message} Tap to retry.</Text>
+                <Text style={[styles.empty, { color: COLORS.danger }]}>{error.message} {translate("Tap to retry.")}</Text>
               </TouchableOpacity>
             ) : null}
             renderItem={({ item, index }) => (

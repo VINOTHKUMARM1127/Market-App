@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../lib/language';
 import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from './Skeleton';
 import React from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
@@ -7,6 +8,7 @@ import ImageWithFallback from './ImageWithFallback';
 import { COLORS, SPACING, RADIUS, FONTS } from '../constants/theme';
 
 export default function StoreCard({ store, onPress, index = 0 }) {
+  useCustomerLanguage();
   const scale = useSharedValue(1);
 
   const animatedStyle = useAnimatedStyle(() => ({
@@ -20,11 +22,11 @@ export default function StoreCard({ store, onPress, index = 0 }) {
         onPressIn={() => (scale.value = withSpring(0.96))}
         onPressOut={() => (scale.value = withSpring(1))}
         role="button"
-        accessibilityLabel={`View store: ${store.name}`}
+        accessibilityLabel={translate("View store: {0}", [store.name])}
       >
         <Animated.View style={[styles.card, animatedStyle]}>
           <View style={[styles.badge, { backgroundColor: store.section?.theme_color || COLORS.brand }]}>
-            <Text style={styles.badgeText}>{store.section?.name || 'Store'}</Text>
+            <Text style={styles.badgeText}>{store.section?.name || translate("Store")}</Text>
           </View>
           <View style={styles.content}>
             <Text style={styles.name} numberOfLines={1}>{store.name}</Text>
@@ -33,9 +35,9 @@ export default function StoreCard({ store, onPress, index = 0 }) {
             ) : null}
             <View style={styles.meta}>
               {store.fulfillment_mode === 'self_fulfilled' ? (
-                <><Store size={14} color={COLORS.textSecondary} style={{ marginRight: 4 }} /><Text style={styles.mode}>Self Fulfilled</Text></>
+                <><Store size={14} color={COLORS.textSecondary} style={{ marginRight: 4 }} /><Text style={styles.mode}>{translate("Self Fulfilled")}</Text></>
               ) : (
-                <><Package size={14} color={COLORS.textSecondary} style={{ marginRight: 4 }} /><Text style={styles.mode}>Commission</Text></>
+                <><Package size={14} color={COLORS.textSecondary} style={{ marginRight: 4 }} /><Text style={styles.mode}>{translate("Commission")}</Text></>
               )}
             </View>
           </View>
@@ -62,8 +64,9 @@ export function StoreCardSkeleton() {
 }
 
 export function StoreListSkeleton({ count = 3, padding = SPACING.lg }) {
+  useCustomerLanguage();
   return (
-    <SkeletonRegion label="Loading stores" style={{ padding }}>
+    <SkeletonRegion label={translate("Loading stores")} style={{ padding }}>
       <SkeletonRows count={count} renderRow={() => <StoreCardSkeleton />} />
     </SkeletonRegion>
   );

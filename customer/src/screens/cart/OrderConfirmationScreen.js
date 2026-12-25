@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, BackHandler, ScrollView } from 'react-native';
 import { useSelector } from 'react-redux';
@@ -12,6 +13,7 @@ import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
 export default function OrderConfirmationScreen({ route, navigation }) {
+  useCustomerLanguage();
   const { orderId: firstId, orderIds } = route.params || {};
   const [orderId, setOrderId] = useState(firstId);
   const activeColor = useSelector(selectActiveColor);
@@ -81,22 +83,21 @@ export default function OrderConfirmationScreen({ route, navigation }) {
       <ScrollView style={{ flex: 1 }} contentContainerStyle={[styles.scroll, wide && styles.scrollWide]} showsVerticalScrollIndicator={false}>
         <View style={styles.heroSection}>
           <View style={[styles.checkCircle, { backgroundColor: activeColor }]}><Check size={34} color="#fff" strokeWidth={3} /></View>
-          <Text style={styles.title}>Order Placed!</Text>
-          <Text style={styles.subtitle}>Your order has been placed successfully</Text>
+          <Text style={styles.title}>{translate("Order Placed!")}</Text>
+          <Text style={styles.subtitle}>{translate("Your order has been placed successfully")}</Text>
           <View style={styles.orderIdBox}>
-            <Text style={styles.orderIdLabel}>Order ID</Text>
+            <Text style={styles.orderIdLabel}>{translate("Order ID")}</Text>
             <Text style={styles.orderIdValue}>{orderId?.slice(0, 8).toUpperCase() || '—'}</Text>
           </View>
         </View>
 
         {orderIds?.length > 1 && (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Orders in This Checkout</Text>
+            <Text style={styles.sectionTitle}>{translate("Orders in This Checkout")}</Text>
             {orderIds.map((id) => (
               <TouchableOpacity key={id} onPress={() => setOrderId(id)} accessibilityRole="button"
                 accessibilityState={{ selected: id === orderId }} style={[styles.card, { marginBottom: SPACING.sm }]}>
-                <Text style={{ color: id === orderId ? activeColor : COLORS.textPrimary }}>
-                  Order #{id.slice(0, 8).toUpperCase()}
+                <Text style={{ color: id === orderId ? activeColor : COLORS.textPrimary }}>{translate("Order #")}{id.slice(0, 8).toUpperCase()}
                 </Text>
               </TouchableOpacity>
             ))}
@@ -106,14 +107,14 @@ export default function OrderConfirmationScreen({ route, navigation }) {
         {loading ? (
           <>
             <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Order Summary</Text>
+              <Text style={styles.sectionTitle}>{translate("Order Summary")}</Text>
               <View style={styles.card}>
-                <SkeletonRegion label="Loading order summary">
+                <SkeletonRegion label={translate("Loading order summary")}>
                   <OrderSummarySkeleton layout={styles} totalLabel="Total Paid" />
                 </SkeletonRegion>
               </View>
             </View>
-            <SkeletonRegion label="Loading delivery and payment details" style={styles.section}>
+            <SkeletonRegion label={translate("Loading delivery and payment details")} style={styles.section}>
               <SkeletonRows count={2} renderRow={() => (
                 <View style={styles.infoRow}>
                   <SkeletonBlock style={styles.infoIconBox} />
@@ -129,15 +130,14 @@ export default function OrderConfirmationScreen({ route, navigation }) {
           <>
             {/* Items */}
             <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Order Summary</Text>
+              <Text style={styles.sectionTitle}>{translate("Order Summary")}</Text>
               <View style={styles.card}>
                 <View style={styles.itemsList}>
                   {items.map((item) => (
                     <View key={item.id} style={styles.itemRow}>
                       <View style={{ flex: 1, paddingRight: SPACING.md }}>
                         <Text style={styles.itemName} numberOfLines={1}>{item.product_name}</Text>
-                        <Text style={styles.itemMeta}>
-                          Qty {item.quantity}{item.variant_label ? ` · ${item.variant_label}` : ''}
+                        <Text style={styles.itemMeta}>{translate("Qty")} {item.quantity}{item.variant_label ? ` · ${item.variant_label}` : ''}
                         </Text>
                       </View>
                       <Text style={styles.itemPrice}>₹{parseFloat(item.total_price).toLocaleString('en-IN')}</Text>
@@ -147,22 +147,22 @@ export default function OrderConfirmationScreen({ route, navigation }) {
 
                 <View style={styles.totalsArea}>
                   <View style={styles.totalRow}>
-                    <Text style={styles.totalLabel}>Subtotal</Text>
+                    <Text style={styles.totalLabel}>{translate("Subtotal")}</Text>
                     <Text style={styles.totalValue}>₹{parseFloat(order.total).toLocaleString('en-IN')}</Text>
                   </View>
                   <View style={styles.totalRow}>
-                    <Text style={styles.totalLabel}>Delivery Fee</Text>
+                    <Text style={styles.totalLabel}>{translate("Delivery Fee")}</Text>
                     <Text style={styles.totalValue}>₹{parseFloat(order.delivery_charge || 0).toLocaleString('en-IN')}</Text>
                   </View>
                   {parseFloat(order.platform_fee || 0) > 0 && (
                     <View style={styles.totalRow}>
-                      <Text style={styles.totalLabel}>Platform Fee</Text>
+                      <Text style={styles.totalLabel}>{translate("Platform Fee")}</Text>
                       <Text style={styles.totalValue}>₹{parseFloat(order.platform_fee).toLocaleString('en-IN')}</Text>
                     </View>
                   )}
                   <View style={styles.divider} />
                   <View style={styles.totalRow}>
-                    <Text style={styles.grandLabel}>Total Paid</Text>
+                    <Text style={styles.grandLabel}>{translate("Total Paid")}</Text>
                     <Text style={[styles.grandValue, { color: activeColor }]}>₹{grandTotal.toLocaleString('en-IN')}</Text>
                   </View>
                 </View>
@@ -176,7 +176,7 @@ export default function OrderConfirmationScreen({ route, navigation }) {
                   <MapPin size={16} color={activeColor} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.infoLabel}>Delivering to</Text>
+                  <Text style={styles.infoLabel}>{translate("Delivering to")}</Text>
                   <Text style={styles.infoValue} numberOfLines={2}>{order.delivery_address}</Text>
                 </View>
               </View>
@@ -187,16 +187,16 @@ export default function OrderConfirmationScreen({ route, navigation }) {
                     : <Banknote size={16} color={activeColor} />}
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.infoLabel}>Payment Method</Text>
+                  <Text style={styles.infoLabel}>{translate("Payment Method")}</Text>
                   <Text style={styles.infoValue}>
-                    {order.payment_method === 'razorpay' ? 'Paid Online (Razorpay)' : 'Cash on Delivery'}
+                    {order.payment_method === 'razorpay' ? translate("Paid Online (Razorpay)") : translate("Cash on Delivery")}
                   </Text>
                 </View>
               </View>
             </View>
           </>
         ) : (
-          <Text style={styles.errorText}>Couldn't load order details right now.</Text>
+          <Text style={styles.errorText}>{translate("Couldn't load order details right now.")}</Text>
         )}
       </ScrollView>
 
@@ -206,7 +206,7 @@ export default function OrderConfirmationScreen({ route, navigation }) {
           onPress={() => navigation.navigate('OrdersTab', { screen: 'OrderTracking', params: { orderId } })}
           activeOpacity={0.7}
         >
-          <Text style={styles.trackText}>Track Order</Text>
+          <Text style={styles.trackText}>{translate("Track Order")}</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -214,7 +214,7 @@ export default function OrderConfirmationScreen({ route, navigation }) {
           onPress={resetToHome}
           activeOpacity={0.7}
         >
-          <Text style={[styles.homeText, { color: activeColor }]}>Back to Home</Text>
+          <Text style={[styles.homeText, { color: activeColor }]}>{translate("Back to Home")}</Text>
         </TouchableOpacity>
       </View>
     </View>

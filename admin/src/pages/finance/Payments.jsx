@@ -8,6 +8,7 @@ import { format } from 'date-fns';
 
 /** Payments — display-only. Records created by customer app / gateway webhooks. */
 export default function Payments() {
+  const [failed, setFailed] = useState(false);
   const [payments, setPayments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
@@ -26,7 +27,9 @@ export default function Payments() {
     if (statusFilter) query = query.eq('status', statusFilter);
     const from = (page - 1) * pageSize;
     query = query.range(from, from + pageSize - 1);
-    const { data, count } = await query;
+    const { data, count, error } = await query;
+    setFailed(Boolean(error));
+    if (error) { setLoading(false); return; }
     setPayments(data || []);
     setTotal(count || 0);
     setLoading(false);
@@ -66,7 +69,8 @@ export default function Payments() {
           <option value="">All Statuses</option><option value="pending">Pending</option><option value="captured">Captured / Collected</option><option value="failed">Failed</option><option value="refunded">Refunded</option>
         </select>
       </div>
-      <div className="glass-card overflow-hidden">
+      {failed && <p role="alert">Payments could not be loaded. <button onClick={fetch}>Retry</button></p>}
+      <div hidden={failed} className="glass-card overflow-hidden">
         {loading ? <SkeletonTable columns={7} rows={5} /> : payments.length === 0 ? <EmptyState icon={CreditCard} title="No payments" /> : (
           <>
             <table className="data-table">

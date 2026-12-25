@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../lib/language';
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Platform } from 'react-native';
 import { X } from 'lucide-react-native';
@@ -8,6 +9,7 @@ import { selectCartCount } from '../store/slices/cartSlice';
 import { COLORS, SPACING, RADIUS, FONTS } from '../constants/theme';
 
 export default function ActiveStoreBanner() {
+  useCustomerLanguage();
   const dispatch = useDispatch();
   const activeStore = useSelector(selectActiveStore);
   const cartCount = useSelector(selectCartCount);
@@ -23,17 +25,17 @@ export default function ActiveStoreBanner() {
       dispatch(resetToAdminStore());
       return;
     }
-    showAlert('Change store?', 'Your current cart items may be removed if you switch stores.', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Change Store', style: 'destructive', onPress: () => dispatch(resetToAdminStore()) },
+    showAlert(translate("Change store?"), translate("Your current cart items may be removed if you switch stores."), [
+      { text: translate("Cancel"), style: 'cancel' },
+      { text: translate("Change Store"), style: 'destructive', onPress: () => dispatch(resetToAdminStore()) },
     ]);
   };
 
   return (
     <View style={styles.storeBanner}>
-      <Text style={styles.storeBannerText}>Shopping from: {activeStore.name}</Text>
+      <Text style={styles.storeBannerText}>{translate("Shopping from:")} {activeStore.name}</Text>
       <TouchableOpacity
-        accessibilityLabel="Close store"
+        accessibilityLabel={translate("Close store")}
         accessibilityRole="button"
         onPress={handleClose}
         style={[

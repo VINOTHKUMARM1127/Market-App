@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import React, { useEffect, useState, useRef } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, BackHandler, ActivityIndicator } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
@@ -8,6 +9,7 @@ import { RefreshCcw, AlertTriangle } from 'lucide-react-native';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
 export default function PaymentPendingScreen({ route, navigation }) {
+  useCustomerLanguage();
   const { orderId } = route.params || {};
   const activeColor = useSelector(selectActiveColor);
   const dispatch = useDispatch();
@@ -97,11 +99,9 @@ export default function PaymentPendingScreen({ route, navigation }) {
         {status === 'checking' && (
           <>
             <ActivityIndicator size="large" color={activeColor} style={styles.spinner} />
-            <Text style={styles.title}>Confirming Payment</Text>
-            <Text style={styles.desc}>
-              Please wait while we verify your payment with the bank. This usually takes a few seconds.
-            </Text>
-            <Text style={styles.timer}>Time remaining: {secondsLeft}s</Text>
+            <Text style={styles.title}>{translate("Confirming Payment")}</Text>
+            <Text style={styles.desc}>{translate("Please wait while we verify your payment with the bank. This usually takes a few seconds.")} </Text>
+            <Text style={styles.timer}>{translate("Time remaining:")} {secondsLeft}s</Text>
           </>
         )}
 
@@ -111,8 +111,8 @@ export default function PaymentPendingScreen({ route, navigation }) {
             <View style={[styles.iconCircle, { backgroundColor: COLORS.success + '20' }]}>
               <RefreshCcw size={40} color={COLORS.success} />
             </View>
-            <Text style={styles.title}>Payment Confirmed!</Text>
-            <Text style={styles.desc}>Taking you to your order...</Text>
+            <Text style={styles.title}>{translate("Payment Confirmed!")}</Text>
+            <Text style={styles.desc}>{translate("Taking you to your order...")}</Text>
           </>
         )}
 
@@ -121,20 +121,20 @@ export default function PaymentPendingScreen({ route, navigation }) {
             <View style={[styles.iconCircle, { backgroundColor: COLORS.danger + '20' }]}>
               <AlertTriangle size={40} color={COLORS.danger} />
             </View>
-            <Text style={styles.title}>Order Cancelled</Text>
+            <Text style={styles.title}>{translate("Order Cancelled")}</Text>
             <Text style={styles.desc}>
               {paymentStatus === 'refunded'
-                ? 'Razorpay has processed your refund.'
+                ? translate("Razorpay has processed your refund.")
                 : paymentStatus === 'captured'
-                  ? 'Payment was received after cancellation. The marketplace team has been notified for refund review.'
-                  : 'This order was cancelled. Check the payment status in Orders if you see a charge.'}
+                  ? translate("Payment was received after cancellation. The marketplace team has been notified for refund review.")
+                  : translate("This order was cancelled. Check the payment status in Orders if you see a charge.")}
             </Text>
             
             <TouchableOpacity 
               style={[styles.btnPrimary, { backgroundColor: activeColor, marginTop: SPACING.xl }]}
               onPress={() => navigation.navigate('CartTab', { screen: 'Cart' })}
             >
-              <Text style={styles.btnTextPrimary}>Return to Cart</Text>
+              <Text style={styles.btnTextPrimary}>{translate("Return to Cart")}</Text>
             </TouchableOpacity>
           </>
         )}
@@ -144,16 +144,14 @@ export default function PaymentPendingScreen({ route, navigation }) {
             <View style={[styles.iconCircle, { backgroundColor: COLORS.warning + '20' }]}>
               <RefreshCcw size={40} color={COLORS.warning} />
             </View>
-            <Text style={styles.title}>Still Verifying</Text>
-            <Text style={styles.desc}>
-              Payment confirmation is still pending. Check Orders for the latest status.
-            </Text>
+            <Text style={styles.title}>{translate("Still Verifying")}</Text>
+            <Text style={styles.desc}>{translate("Payment confirmation is still pending. Check Orders for the latest status.")} </Text>
             
             <TouchableOpacity 
               style={[styles.btnPrimary, { backgroundColor: activeColor, marginTop: SPACING.xl }]}
               onPress={() => navigation.navigate('OrdersTab')}
             >
-              <Text style={styles.btnTextPrimary}>Go to Orders</Text>
+              <Text style={styles.btnTextPrimary}>{translate("Go to Orders")}</Text>
             </TouchableOpacity>
           </>
         )}

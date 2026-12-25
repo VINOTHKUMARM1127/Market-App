@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { View, Text, FlatList, StyleSheet, ScrollView, Platform, TouchableOpacity } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
@@ -16,6 +17,7 @@ import RequireLogin from '../../components/RequireLogin';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 
 export default function WishlistScreen({ navigation }) {
+  useCustomerLanguage();
   const dispatch = useDispatch();
   const activeColor = useSelector(selectActiveColor);
   const activeStore = useSelector(selectActiveStore);
@@ -120,8 +122,8 @@ export default function WishlistScreen({ navigation }) {
   useEffect(() => {
     if (removedIds && removedIds.length > 0) {
       showAlert(
-        'Items Removed',
-        'Some items were removed from your wishlist because the products have been unlisted by the seller.'
+        translate("Items Removed"),
+        translate("Some items were removed from your wishlist because the products have been unlisted by the seller.")
       );
       dispatch(clearRemovedIds());
     }
@@ -182,15 +184,15 @@ export default function WishlistScreen({ navigation }) {
         removeClippedSubviews={Platform.OS !== 'web'}
         ListHeaderComponent={wishlistError || productsError ? (
           <TouchableOpacity accessibilityRole="button" onPress={onRefresh}>
-            <Text accessibilityRole="alert" style={[styles.empty, { color: COLORS.danger }]}>Could not load your wishlist. Tap to retry.</Text>
+            <Text accessibilityRole="alert" style={[styles.empty, { color: COLORS.danger }]}>{translate("Could not load your wishlist. Tap to retry.")}</Text>
           </TouchableOpacity>
         ) : null}
-        ListEmptyComponent={!wishlistError && !productsError && (hasFetched && hasLoadedAtLeastOnce) ? <Text style={styles.empty}>Your wishlist is empty</Text> : null}
+        ListEmptyComponent={!wishlistError && !productsError && (hasFetched && hasLoadedAtLeastOnce) ? <Text style={styles.empty}>{translate("Your wishlist is empty")}</Text> : null}
         refreshing={refreshing}
         onRefresh={onRefresh}
         renderItem={({ item, index }) => {
           const unavailableLabel = 
-            item.wishlistStatus === 'not_in_store' ? 'Not sold in this store' :
+            item.wishlistStatus === 'not_in_store' ? translate("Not sold in this store") :
             undefined;
           
           return (

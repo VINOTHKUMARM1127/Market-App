@@ -72,7 +72,7 @@ export const supabase = createClient(
       storage: SecureStoreAdapter,
       autoRefreshToken: true,
       persistSession: true,
-      detectSessionInUrl: Platform.OS === 'web',
+      detectSessionInUrl: false, // handled once by AppNavigator
       flowType: 'pkce',
     },
   }

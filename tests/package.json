@@ -2,9 +2,10 @@
   "name": "door2life-regression",
   "private": true,
   "scripts": {
-    "test": "node --test clients.test.mjs && node backend.cjs && node variants.cjs"
+    "test": "node --test clients.test.mjs qa.test.mjs && node backend.cjs && node variants.cjs"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "0.6.4"
+    "@electric-sql/pglite": "0.6.4",
+    "playwright-core": "^1.66.1"
   }
 }

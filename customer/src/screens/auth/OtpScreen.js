@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import React, { useState, useRef, useEffect } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
@@ -12,6 +13,7 @@ import AuthLayout from '../../components/AuthLayout';
 const RESEND_DELAY_MS = 60_000;
 
 export default function OtpScreen({ route, navigation }) {
+  useCustomerLanguage();
   const email = route.params?.email;
   const [otp, setOtp] = useState(['', '', '', '', '', '']);
   const [loading, setLoading] = useState(false);
@@ -85,7 +87,7 @@ export default function OtpScreen({ route, navigation }) {
   async function handleVerify() {
     const code = otp.join('');
     if (code.length !== 6) {
-      showAlert('Error', 'Please enter the complete 6-digit OTP');
+      showAlert(translate("Error"), translate("Please enter the complete 6-digit OTP"));
       return;
     }
     setLoading(true);
@@ -98,7 +100,7 @@ export default function OtpScreen({ route, navigation }) {
       if (error) throw error;
       // Navigation handled by AppNavigator's auth state listener
     } catch (err) {
-      showAlert('Verification Failed', err.message);
+      showAlert(translate("Verification Failed"), err.message);
     } finally {
       setLoading(false);
     }
@@ -114,10 +116,10 @@ export default function OtpScreen({ route, navigation }) {
       setResendUntil(Date.now() + RESEND_DELAY_MS);
       setOtp(['', '', '', '', '', '']);
       inputs.current[0]?.focus();
-      showAlert('Code requested', 'Check your inbox and spam folder for the latest code.');
+      showAlert(translate("Code requested"), translate("Check your inbox and spam folder for the latest code."));
     } catch (err) {
       if (err?.status === 429) setResendUntil(Date.now() + RESEND_DELAY_MS);
-      showAlert('Could not request a code', emailOtpErrorMessage(err));
+      showAlert(translate("Could not request a code"), emailOtpErrorMessage(err));
     } finally {
       resendInProgress.current = false;
       setResending(false);
@@ -129,11 +131,11 @@ export default function OtpScreen({ route, navigation }) {
       <View style={styles.container}>
         <AuthLayout>
           <View style={styles.header}>
-            <Text style={styles.title}>Start sign-in again</Text>
-            <Text style={styles.subtitle}>Enter your email to request a verification code.</Text>
+            <Text style={styles.title}>{translate("Start sign-in again")}</Text>
+            <Text style={styles.subtitle}>{translate("Enter your email to request a verification code.")}</Text>
           </View>
           <TouchableOpacity style={styles.button} accessibilityRole="button" onPress={() => navigation.replace('Login')}>
-            <Text style={styles.buttonText}>Go to sign-in</Text>
+            <Text style={styles.buttonText}>{translate("Go to sign-in")}</Text>
           </TouchableOpacity>
         </AuthLayout>
       </View>
@@ -144,8 +146,8 @@ export default function OtpScreen({ route, navigation }) {
     <View style={styles.container}>
       <AuthLayout>
       <View style={styles.header}>
-        <Text style={styles.title}>Verify Email</Text>
-        <Text style={styles.subtitle}>Enter the 6-digit code for</Text>
+        <Text style={styles.title}>{translate("Verify Email")}</Text>
+        <Text style={styles.subtitle}>{translate("Enter the 6-digit code for")}</Text>
         <Text style={styles.email}>{email}</Text>
       </View>
 
@@ -161,7 +163,7 @@ export default function OtpScreen({ route, navigation }) {
             keyboardType="number-pad"
             maxLength={6} // Allow pasting up to 6 chars
             selectTextOnFocus
-            accessibilityLabel={`Digit ${index + 1} of 6`}
+            accessibilityLabel={translate("Digit {0} of 6", [index + 1])}
           />
         ))}
       </View>
@@ -175,11 +177,11 @@ export default function OtpScreen({ route, navigation }) {
         {loading ? (
           <ActivityIndicator color={COLORS.white} size="small" />
         ) : (
-          <Text style={styles.buttonText}>Verify</Text>
+          <Text style={styles.buttonText}>{translate("Verify")}</Text>
         )}
       </TouchableOpacity>
 
-      <Text style={styles.deliveryTip}>Check your inbox and spam folder. Make sure the email above is correct.</Text>
+      <Text style={styles.deliveryTip}>{translate("Check your inbox and spam folder. Make sure the email above is correct.")}</Text>
       <TouchableOpacity
         onPress={handleResend}
         style={styles.resend}
@@ -188,7 +190,7 @@ export default function OtpScreen({ route, navigation }) {
         accessibilityState={{ disabled: loading || resending || remainingSeconds > 0 }}
       >
         <Text style={styles.resendLink}>
-          {resending ? 'Requesting code…' : remainingSeconds > 0 ? `Resend code in ${remainingSeconds}s` : 'Resend code'}
+          {resending ? translate("Requesting code…") : remainingSeconds > 0 ? translate("Resend code in {0}s", [remainingSeconds]) : translate("Resend code")}
         </Text>
       </TouchableOpacity>
       <TouchableOpacity
@@ -196,7 +198,7 @@ export default function OtpScreen({ route, navigation }) {
         style={styles.resend}
         accessibilityRole="button"
       >
-        <Text style={styles.resendLink}>Change email or sign-in method</Text>
+        <Text style={styles.resendLink}>{translate("Change email or sign-in method")}</Text>
       </TouchableOpacity>
       </AuthLayout>
     </View>

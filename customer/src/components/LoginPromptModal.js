@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../lib/language';
 import React from 'react';
 import { Modal, View, Text, TouchableOpacity, StyleSheet, Platform, Pressable } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
@@ -6,6 +7,7 @@ import { COLORS, SPACING, RADIUS, FONTS } from '../constants/theme';
 import { LogIn } from 'lucide-react-native';
 
 export default function LoginPromptModal({ navigation }) {
+  useCustomerLanguage();
   const dispatch = useDispatch();
   const { loginPrompt } = useSelector((state) => state.auth);
 
@@ -36,15 +38,15 @@ export default function LoginPromptModal({ navigation }) {
           <View style={styles.iconCircle}>
             <LogIn size={26} color={COLORS.brand} />
           </View>
-          <Text style={styles.title}>Sign in to continue</Text>
-          <Text style={styles.message}>{loginPrompt.message || 'Sign in to access this feature.'}</Text>
+          <Text style={styles.title}>{translate("Sign in to continue")}</Text>
+          <Text style={styles.message}>{loginPrompt.message || translate("Sign in to access this feature.")}</Text>
           
           <View style={styles.buttons}>
             <TouchableOpacity style={styles.signInBtn} onPress={handleSignIn} activeOpacity={0.8}>
-              <Text style={styles.signInBtnText}>Sign In</Text>
+              <Text style={styles.signInBtnText}>{translate("Sign In")}</Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.cancelBtn} onPress={handleClose} activeOpacity={0.8}>
-              <Text style={styles.cancelBtnText}>Continue browsing</Text>
+              <Text style={styles.cancelBtnText}>{translate("Continue browsing")}</Text>
             </TouchableOpacity>
           </View>
         </Pressable>

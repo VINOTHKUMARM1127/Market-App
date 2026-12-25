@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import { useLanguage } from '../../lib/language';
 import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
 import React, { useState, useCallback } from 'react';
@@ -74,7 +75,7 @@ export default function ProfileScreen({ navigation }) {
 
   async function handleSave() {
     if (!name.trim()) {
-      showAlert('Required', 'Please enter your name.');
+      showAlert(translate("Required"), translate("Please enter your name."));
       return;
     }
     setSaving(true);
@@ -87,7 +88,7 @@ export default function ProfileScreen({ navigation }) {
       dispatch(fetchProfile(profile.id));
       setEditing(false);
     } catch (err) {
-      showAlert('Error', err.message);
+      showAlert(translate("Error"), err.message);
     } finally {
       setSaving(false);
     }
@@ -95,12 +96,12 @@ export default function ProfileScreen({ navigation }) {
 
   async function handleLogout() {
     showAlert(
-      'Log Out',
-      'Are you sure you want to log out?',
+      translate("Log Out"),
+      translate("Are you sure you want to log out?"),
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: translate("Cancel"), style: 'cancel' },
         {
-          text: 'Log Out',
+          text: translate("Log Out"),
           style: 'destructive',
           onPress: async () => {
             await supabase.auth.signOut();
@@ -126,7 +127,7 @@ export default function ProfileScreen({ navigation }) {
         contentContainerStyle={[styles.scroll, isDesktop && styles.scrollDesktop]}
         showsVerticalScrollIndicator={false}
       >
-      {isDesktop && <Text style={styles.deskTitle}>My account</Text>}
+      {isDesktop && <Text style={styles.deskTitle}>{translate("My account")}</Text>}
       <View style={isDesktop ? styles.deskRow : undefined}>
       <View style={isDesktop ? styles.deskLeft : undefined}>
       {/* ──── Profile Header Card ──── */}
@@ -150,7 +151,7 @@ export default function ProfileScreen({ navigation }) {
           {/* Name and email */}
           <View style={styles.headerInfo}>
             <Text style={styles.name} numberOfLines={1}>
-              {profile?.name || 'User'}
+              {profile?.name || translate("User")}
             </Text>
             <View style={styles.emailRow}>
               <Mail size={13} color={COLORS.textMuted} />
@@ -195,7 +196,7 @@ export default function ProfileScreen({ navigation }) {
                 { color: isVerified ? COLORS.success : COLORS.warning },
               ]}
             >
-              {isVerified ? 'Verified Account' : 'Not Verified'}
+              {isVerified ? translate("Verified Account") : translate("Not Verified")}
             </Text>
           </View>
 
@@ -217,7 +218,7 @@ export default function ProfileScreen({ navigation }) {
 
       {profileError && (
         <TouchableOpacity accessibilityRole="button" onPress={() => dispatch(fetchProfile(profile.id))}>
-          <Text accessibilityRole="alert" style={{ color: COLORS.danger, marginBottom: SPACING.lg }}>{profileError} Tap to retry.</Text>
+          <Text accessibilityRole="alert" style={{ color: COLORS.danger, marginBottom: SPACING.lg }}>{profileError} {translate("Tap to retry.")}</Text>
         </TouchableOpacity>
       )}
       {/* ──── Edit Profile Modal ──── */}
@@ -229,28 +230,28 @@ export default function ProfileScreen({ navigation }) {
           <Text style={styles.editTitle}>{t('Edit Profile')}</Text>
 
           <View style={styles.inputGroup}>
-            <Text style={styles.inputLabel}>Full Name</Text>
+            <Text style={styles.inputLabel}>{translate("Full Name")}</Text>
             <View style={[styles.inputWrapper, { borderColor: activeColor + '40' }]}>
               <User size={18} color={COLORS.textMuted} style={styles.inputIcon} />
               <TextInput
                 style={styles.input}
                 value={name}
                 onChangeText={setName}
-                placeholder="Enter your name"
+                placeholder={translate("Enter your name")}
                 placeholderTextColor={COLORS.textMuted}
               />
             </View>
           </View>
 
           <View style={styles.inputGroup}>
-            <Text style={styles.inputLabel}>Phone Number</Text>
+            <Text style={styles.inputLabel}>{translate("Phone Number")}</Text>
             <View style={[styles.inputWrapper, { borderColor: activeColor + '40' }]}>
               <Phone size={18} color={COLORS.textMuted} style={styles.inputIcon} />
               <TextInput
                 style={styles.input}
                 value={phone}
                 onChangeText={setPhone}
-                placeholder="Enter your phone number"
+                placeholder={translate("Enter your phone number")}
                 placeholderTextColor={COLORS.textMuted}
                 keyboardType="phone-pad"
               />
@@ -327,7 +328,7 @@ export default function ProfileScreen({ navigation }) {
 
           <TouchableOpacity
             style={styles.quickAction}
-            onPress={() => navigation.navigate('OrdersTab', { screen: 'Orders' })}
+            onPress={() => navigation.navigate('MyReviews')}
             activeOpacity={0.7}
           >
             <View style={[styles.quickActionIcon, { backgroundColor: '#FFF3E0' }]}>
@@ -396,12 +397,13 @@ export default function ProfileScreen({ navigation }) {
 }
 
 export function ProfileSkeleton() {
+  useCustomerLanguage();
   const { isDesktop } = useResponsiveLayout();
   return (
     <ScrollView style={styles.container} contentContainerStyle={[styles.scroll, isDesktop && styles.scrollDesktop]}>
-      {isDesktop && <Text style={styles.deskTitle}>My account</Text>}
+      {isDesktop && <Text style={styles.deskTitle}>{translate("My account")}</Text>}
       <View style={isDesktop ? styles.deskRow : undefined}>
-        <SkeletonRegion label="Loading customer profile" style={isDesktop ? styles.deskLeft : undefined}>
+        <SkeletonRegion label={translate("Loading customer profile")} style={isDesktop ? styles.deskLeft : undefined}>
           <View style={[styles.headerCard, { borderColor: COLORS.borderLight }]}>
             <SkeletonBlock style={styles.headerAccent} radius={0} />
             <View style={styles.headerContent}>
@@ -419,7 +421,7 @@ export function ProfileSkeleton() {
             </View>
           </View>
         </SkeletonRegion>
-        <SkeletonRegion label="Loading account options" style={isDesktop ? styles.deskRight : undefined}>
+        <SkeletonRegion label={translate("Loading account options")} style={isDesktop ? styles.deskRight : undefined}>
           <SkeletonRows count={3} renderRow={() => (
             <View style={styles.menuItem}>
               <SkeletonBlock style={styles.menuItemIconBox} />

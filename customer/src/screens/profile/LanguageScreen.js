@@ -39,8 +39,7 @@ export default function LanguageScreen() {
       </View>
 
       <Text style={styles.note}>
-        {selected === 'ta' ? 'வழிசெலுத்தலும் சுயவிவரமும் தமிழில் கிடைக்கும். சில பகுதிகள் ஆங்கிலத்தில் உள்ளன.'
-          : 'Tamil is available for navigation and profile controls. Some screens remain in English.'}
+        {selected === 'ta' ? 'மொழித் தேர்வு இந்தச் சாதனத்தில் சேமிக்கப்படும்.' : 'Your language choice is saved on this device.'}
       </Text>
     </View>
   );

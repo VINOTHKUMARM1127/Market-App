@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
 import React, { useEffect, useState } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, Linking, StyleSheet, Platform } from 'react-native';
@@ -7,6 +8,7 @@ import { Phone, MessageCircle, Mail } from 'lucide-react-native';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
 export default function SupportScreen() {
+  useCustomerLanguage();
   const [supportInfo, setSupportInfo] = useState({ phone: '', email: '', whatsapp: '' });
   const [loading, setLoading] = useState(true);
 
@@ -44,10 +46,10 @@ export default function SupportScreen() {
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
-      <Text style={styles.title}>How can we help?</Text>
-      <Text style={styles.subtitle}>Our support team is ready to assist you.</Text>
+      <Text style={styles.title}>{translate("How can we help?")}</Text>
+      <Text style={styles.subtitle}>{translate("Our support team is ready to assist you.")}</Text>
 
-      {loading && <SkeletonRegion label="Loading support options">
+      {loading && <SkeletonRegion label={translate("Loading support options")}>
         <View style={styles.options}>
           <SkeletonRows count={2} renderRow={() => (
             <View style={styles.card}>
@@ -62,7 +64,7 @@ export default function SupportScreen() {
           <TouchableOpacity style={styles.card} onPress={() => Linking.openURL(`tel:${supportInfo.phone}`)}>
             <Phone size={32} color={COLORS.brand} style={styles.icon} />
             <View style={styles.info}>
-              <Text style={styles.label}>Call Us</Text>
+              <Text style={styles.label}>{translate("Call Us")}</Text>
               <Text style={styles.value}>{supportInfo.phone}</Text>
             </View>
           </TouchableOpacity>
@@ -82,7 +84,7 @@ export default function SupportScreen() {
           <TouchableOpacity style={styles.card} onPress={() => Linking.openURL(`mailto:${supportInfo.email}`)}>
             <Mail size={32} color={COLORS.brand} style={styles.icon} />
             <View style={styles.info}>
-              <Text style={styles.label}>Email Us</Text>
+              <Text style={styles.label}>{translate("Email Us")}</Text>
               <Text style={styles.value}>{supportInfo.email}</Text>
             </View>
           </TouchableOpacity>
@@ -90,11 +92,11 @@ export default function SupportScreen() {
       </View>
 
       {loadError && <TouchableOpacity accessibilityRole="button" onPress={() => setAttempt(attempt + 1)}>
-        <Text accessibilityRole="alert" style={[styles.emptyText, { color: COLORS.danger }]}>Could not load support options. Tap to retry.</Text>
+        <Text accessibilityRole="alert" style={[styles.emptyText, { color: COLORS.danger }]}>{translate("Could not load support options. Tap to retry.")}</Text>
       </TouchableOpacity>}
       {!loading && !loadError && (!supportInfo.phone && !supportInfo.email && !supportInfo.whatsapp) && (
         <View style={styles.empty}>
-          <Text style={styles.emptyText}>Placeholder for the owner. Add the missing support contact details.</Text>
+          <Text style={styles.emptyText}>{translate("Placeholder for the owner. Add the missing support contact details.")}</Text>
         </View>
       )}
     </ScrollView>

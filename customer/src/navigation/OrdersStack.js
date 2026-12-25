@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../lib/language';
 import React from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
@@ -11,6 +12,7 @@ import { COLORS } from '../constants/theme';
 const Stack = createNativeStackNavigator();
 
 export default function OrdersStack() {
+  useCustomerLanguage();
   const { showDesktopHeader } = useResponsiveLayout();
 
   return (
@@ -23,11 +25,11 @@ export default function OrdersStack() {
         headerShown: !showDesktopHeader,
       }}
     >
-      <Stack.Screen name="Orders" component={OrdersScreen} options={{ title: 'My Orders' }} />
-      <Stack.Screen name="OrderDetail" component={OrderDetailScreen} options={{ title: 'Order Details' }} />
+      <Stack.Screen name="Orders" component={OrdersScreen} options={{ title: translate("My Orders") }} />
+      <Stack.Screen name="OrderDetail" component={OrderDetailScreen} options={{ title: translate("Order Details") }} />
       <Stack.Screen name="OrderTracking" component={OrderTrackingScreen} options={{ headerShown: false }} />
-      <Stack.Screen name="Notifications" component={NotificationsScreen} options={{ title: 'Notifications' }} />
-      <Stack.Screen name="Review" component={ReviewScreen} options={{ title: 'Rate Order' }} />
+      <Stack.Screen name="Notifications" component={NotificationsScreen} options={{ title: translate("Notifications") }} />
+      <Stack.Screen name="Review" component={ReviewScreen} options={{ title: translate("Rate Order") }} />
     </Stack.Navigator>
   );
 }

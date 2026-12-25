@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import React from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { ChevronRight } from 'lucide-react-native';
@@ -5,15 +6,16 @@ import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import { policyTitles } from './PolicyScreen';
 
 export default function PrivacySecurityScreen({ navigation }) {
+  useCustomerLanguage();
   const links = [...Object.entries(policyTitles), ['Contact', 'Contact support']];
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      <Text accessibilityRole="header" style={styles.title}>Privacy & Security</Text>
+      <Text accessibilityRole="header" style={styles.title}>{translate("Privacy & Security")}</Text>
       <View style={styles.links}>
         {links.map(([route, title]) => (
           <TouchableOpacity key={route} style={styles.link} accessibilityRole="button" onPress={() => navigation.navigate(route)}>
-            <Text style={styles.label}>{title}</Text>
+            <Text style={styles.label}>{translate(title)}</Text>
             <ChevronRight size={18} color={COLORS.textSecondary} />
           </TouchableOpacity>
         ))}

@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, ScrollView, StyleSheet, TouchableOpacity } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
@@ -13,6 +14,7 @@ import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { COLORS, FONTS } from '../../constants/theme';
 
 export default function AllCategoriesScreen({ navigation }) {
+  useCustomerLanguage();
   const dispatch = useDispatch();
   const sections = useSelector(selectSections);
   const catalogLoading = useSelector((state) => state.theme.loading);
@@ -67,8 +69,8 @@ export default function AllCategoriesScreen({ navigation }) {
 
   function open(category, section) {
     dispatch(setActiveSection(section.id));
-    if (category.item_type === 'service' || section.name === 'Services') {
-      navigation.navigate('ServiceSubcategories', { categoryId: category.id, title: category.name });
+    if (category.item_type === 'service') {
+      navigation.navigate('ServiceSubcategories', { categoryId: category.id, sectionId: section.id, title: category.name });
     } else {
       navigation.navigate('ProductList', { categoryId: category.id });
     }
@@ -86,8 +88,8 @@ export default function AllCategoriesScreen({ navigation }) {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.header}>
-          <Text accessibilityRole="header" style={[styles.title, showDesktopHeader && styles.titleWide]}>Categories</Text>
-          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Search products" style={styles.search}
+          <Text accessibilityRole="header" style={[styles.title, showDesktopHeader && styles.titleWide]}>{translate("Categories")}</Text>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel={translate("Search products")} style={styles.search}
             onPress={() => navigation.navigate('HomeTab', { screen: 'Search' })}>
             <Search size={21} color={COLORS.brandDark} />
           </TouchableOpacity>
@@ -95,8 +97,8 @@ export default function AllCategoriesScreen({ navigation }) {
 
         {loading ? (
           <View>
-            <Text accessibilityRole="header" style={styles.departmentsTitle}>Explore departments</Text>
-            <SkeletonRegion label="Loading departments">
+            <Text accessibilityRole="header" style={styles.departmentsTitle}>{translate("Explore departments")}</Text>
+            <SkeletonRegion label={translate("Loading departments")}>
               <View style={[styles.departments, { flexDirection: 'row', overflow: 'hidden' }]}>
                 <SkeletonRows count={Math.ceil((actualContainerWidth - 2 * pagePadding) / 122)} renderRow={() => (
                   <CategoryTileSkeleton width={112} featured />
@@ -107,7 +109,7 @@ export default function AllCategoriesScreen({ navigation }) {
               <View style={styles.blockHeader}>
                 <SkeletonLine width={144} height={14} />
               </View>
-              <SkeletonRegion label="Loading categories">
+              <SkeletonRegion label={translate("Loading categories")}>
                 <View style={[styles.grid, { gap, rowGap: gap + 8 }]}>
                   <SkeletonRows count={cols * 2} renderRow={() => <CategoryTileSkeleton width={tileWidth} />} />
                 </View>
@@ -116,16 +118,16 @@ export default function AllCategoriesScreen({ navigation }) {
           </View>
         ) : result?.error || !sections.length ? (
           <View style={styles.loading}>
-            <Text accessibilityRole="alert" style={styles.message}>Could not load categories. Check your connection.</Text>
+            <Text accessibilityRole="alert" style={styles.message}>{translate("Could not load categories. Check your connection.")}</Text>
             <TouchableOpacity accessibilityRole="button" style={styles.retry} onPress={retry}>
-              <Text style={styles.retryText}>Try again</Text>
+              <Text style={styles.retryText}>{translate("Try again")}</Text>
             </TouchableOpacity>
           </View>
         ) : !blocks.length ? (
-          <Text style={styles.message}>There are no categories to browse yet.</Text>
+          <Text style={styles.message}>{translate("There are no categories to browse yet.")}</Text>
         ) : (
           <View onLayout={(event) => { sectionStart.current = event.nativeEvent.layout.y; }}>
-            <Text accessibilityRole="header" style={styles.departmentsTitle}>Explore departments</Text>
+            <Text accessibilityRole="header" style={styles.departmentsTitle}>{translate("Explore departments")}</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.departments}>
               {blocks.map(({ section, categories }, index) => (
                 <CategoryTile

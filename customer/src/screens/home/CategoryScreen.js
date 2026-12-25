@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import {
   View,
@@ -32,6 +33,7 @@ const isWeb = Platform.OS === 'web';
 const webCursor = isWeb ? { cursor: 'pointer' } : {};
 
 export default function CategoryScreen({ route, navigation }) {
+  useCustomerLanguage();
   const insets = useSafeAreaInsets();
   const dispatch = useDispatch();
   const requireAuth = useRequireAuth();
@@ -73,7 +75,7 @@ export default function CategoryScreen({ route, navigation }) {
     const requestId = ++sectionRequestRef.current;
     setFailure(null);
     if (!sectionId) {
-      setFailure({ sectionId, message: 'Select a category to browse products.' });
+      setFailure({ sectionId, message: translate("Select a category to browse products.") });
       setRefreshing(false);
       return;
     }
@@ -119,7 +121,7 @@ export default function CategoryScreen({ route, navigation }) {
       // 3. Fetch Deals for this section (products with mrp > price and discount_price > 0)
       const { data: dealsData } = await supabase
         .from('products')
-        .select('id, name, brand, mrp, price, discount_price, section_id, category_id, images, unit')
+        .select('id, name, brand, mrp, price, discount_price, section_id, category_id, images, unit, stock_quantity, category:categories(item_type), variants:product_variants(id, price, label, mrp, is_default, is_active)')
         .eq('section_id', sectionId)
         .eq('is_active', true)
         .gt('mrp', 0)
@@ -138,7 +140,7 @@ export default function CategoryScreen({ route, navigation }) {
 
           const { data: prods } = await supabase
             .from('products')
-            .select('id, name, brand, mrp, price, discount_price, section_id, category_id, images, unit')
+            .select('id, name, brand, mrp, price, discount_price, section_id, category_id, images, unit, stock_quantity, category:categories(item_type), variants:product_variants(id, price, label, mrp, is_default, is_active)')
             .in('category_id', eligibleCatIds)
             .eq('is_active', true)
             .limit(6);
@@ -158,7 +160,7 @@ export default function CategoryScreen({ route, navigation }) {
       categoryCacheRef.current.set(sectionId, result);
       setCategoryResult({ sectionId, data: result });
     } catch (err) {
-      if (requestId === sectionRequestRef.current) setFailure({ sectionId, message: 'Unable to load this category.' });
+      if (requestId === sectionRequestRef.current) setFailure({ sectionId, message: translate("Unable to load this category.") });
     } finally {
       if (requestId === sectionRequestRef.current) {
         setRefreshing(false);
@@ -184,7 +186,7 @@ export default function CategoryScreen({ route, navigation }) {
   };
 
   const handleToggleWishlist = (productId) => {
-    requireAuth('Sign in to save items to your wishlist.', { type: 'wishlist', productId }, () => {
+    requireAuth(translate("Sign in to save items to your wishlist."), { type: 'wishlist', productId }, () => {
       const wasWishlisted = wishlistIdSet.has(productId);
       dispatch(toggleWishlist({ userId, productId, wasWishlisted }));
     });
@@ -220,12 +222,12 @@ export default function CategoryScreen({ route, navigation }) {
         <TouchableOpacity
           onPress={() => navigation.goBack()}
           style={styles.backBtn}
-          accessibilityLabel="Go back"
+          accessibilityLabel={translate("Go back")}
         >
           <ChevronLeft size={22} color={COLORS.textPrimary} />
         </TouchableOpacity>
         <View style={styles.breadcrumbCol}>
-          <Text style={styles.breadcrumbText}>Home › <Text style={{ color: sectionColor, ...FONTS.bold }}>{sectionName}</Text></Text>
+          <Text style={styles.breadcrumbText}>{translate("Home ›")} <Text style={{ color: sectionColor, ...FONTS.bold }}>{sectionName}</Text></Text>
           <Text style={styles.sectionTitle} numberOfLines={1}>{sectionName}</Text>
         </View>
       </View>
@@ -238,7 +240,7 @@ export default function CategoryScreen({ route, navigation }) {
           <TouchableOpacity accessibilityRole="button" onPress={() => sectionId
             ? fetchCategoryData(true)
             : navigation.navigate('CategoriesTab', { screen: 'AllCategories' })}>
-            <Text style={[styles.viewAllText, { color: sectionColor }]}>{sectionId ? 'Retry' : 'Browse categories'}</Text>
+            <Text style={[styles.viewAllText, { color: sectionColor }]}>{sectionId ? translate("Retry") : translate("Browse categories")}</Text>
           </TouchableOpacity>
         </View>
       ) : (
@@ -254,11 +256,10 @@ export default function CategoryScreen({ route, navigation }) {
               <View style={styles.heroContent}>
                 <View style={styles.heroBadge}>
                   <Sparkles size={12} color="#FFDF00" strokeWidth={2.5} />
-                  <Text style={styles.heroBadgeText}>CATEGORY SPOTLIGHT</Text>
+                  <Text style={styles.heroBadgeText}>{translate("CATEGORY SPOTLIGHT")}</Text>
                 </View>
                 <Text style={styles.heroTitle}>{sectionName}</Text>
-                <Text style={styles.heroSubtitle}>
-                  Explore authentic products, verified local sellers & everyday low prices in {sectionName}.
+                <Text style={styles.heroSubtitle}>{translate("Explore authentic products, verified local sellers & everyday low prices in")} {sectionName}.
                 </Text>
                 <TouchableOpacity
                   style={styles.heroCta}
@@ -270,7 +271,7 @@ export default function CategoryScreen({ route, navigation }) {
                   disabled={l2Categories.length === 0}
                   activeOpacity={0.85}
                 >
-                  <Text style={[styles.heroCtaText, { color: sectionColor }]}>Browse All Products</Text>
+                  <Text style={[styles.heroCtaText, { color: sectionColor }]}>{translate("Browse All Products")}</Text>
                   <ArrowRight size={14} color={sectionColor} strokeWidth={2.5} style={{ marginLeft: 6 }} />
                 </TouchableOpacity>
               </View>
@@ -279,25 +280,23 @@ export default function CategoryScreen({ route, navigation }) {
 
           {/* 2. Shop by Subcategory (L2) */}
           {loadError && <TouchableOpacity onPress={() => fetchCategoryData(true)} accessibilityRole="button">
-            <Text accessibilityRole="alert" style={{ paddingHorizontal: pagePadding, color: COLORS.danger }}>{loadError} Tap to retry.</Text>
+            <Text accessibilityRole="alert" style={{ paddingHorizontal: pagePadding, color: COLORS.danger }}>{loadError} {translate("Tap to retry.")}</Text>
           </TouchableOpacity>}
           {(l2Categories.length > 0 || loading) && (
             <View style={[styles.sectionBlock, { paddingHorizontal: pagePadding }]}>
               <View style={styles.sectionHeaderRow}>
-                <Text style={[styles.blockHeading, isDesktop && styles.blockHeadingDesktop]}>
-                  Shop by Subcategory
-                </Text>
+                <Text style={[styles.blockHeading, isDesktop && styles.blockHeadingDesktop]}>{translate("Shop by Subcategory")} </Text>
                 <TouchableOpacity
                   onPress={() => navigation.navigate('CategoriesTab', { screen: 'AllCategories' })}
                   style={styles.viewAllRow}
                 >
-                  <Text style={[styles.viewAllText, { color: sectionColor }]}>All Categories</Text>
+                  <Text style={[styles.viewAllText, { color: sectionColor }]}>{translate("All Categories")}</Text>
                   <ChevronRight size={15} color={sectionColor} strokeWidth={2.2} />
                 </TouchableOpacity>
               </View>
 
               {loading && l2Categories.length === 0 && (
-                <SkeletonRegion label="Loading subcategories">
+                <SkeletonRegion label={translate("Loading subcategories")}>
                   <View style={[styles.l2Grid, { gap: cardGap }]}>
                     <SkeletonRows count={l2CardCols} renderRow={() => (
                       <View style={[styles.l2Card, { width: l2CardWidth }]}>
@@ -319,7 +318,7 @@ export default function CategoryScreen({ route, navigation }) {
                       activeOpacity={0.8}
                       style={[styles.l2Card, { width: l2CardWidth }, webCursor]}
                       accessibilityRole="button"
-                      accessibilityLabel={`Browse ${l2.name}`}
+                      accessibilityLabel={translate("Browse {0}", [l2.name])}
                     >
                       <View style={styles.l2ImageWrapper}>
                         {l2.image_url ? (
@@ -339,8 +338,7 @@ export default function CategoryScreen({ route, navigation }) {
                       </Text>
                       {l3Map[l2.id]?.length > 0 && (
                         <Text style={styles.l2SubCount}>
-                          {l3Map[l2.id].length} types
-                        </Text>
+                          {l3Map[l2.id].length} {translate("types")} </Text>
                       )}
                     </TouchableOpacity>
                   );
@@ -356,22 +354,20 @@ export default function CategoryScreen({ route, navigation }) {
                 <View>
                   <View style={styles.dealBadgeRow}>
                     <Tag size={13} color="#dc2626" strokeWidth={2.2} />
-                    <Text style={styles.dealBadgeText}>BEST DEALS IN {sectionName.toUpperCase()}</Text>
+                    <Text style={styles.dealBadgeText}>{translate("BEST DEALS IN")} {sectionName.toUpperCase()}</Text>
                   </View>
-                  <Text style={[styles.blockHeading, isDesktop && styles.blockHeadingDesktop]}>
-                    Discounts You Can't Miss
-                  </Text>
+                  <Text style={[styles.blockHeading, isDesktop && styles.blockHeadingDesktop]}>{translate("Discounts You Can't Miss")} </Text>
                 </View>
                 <TouchableOpacity
-                  onPress={() => navigation.navigate('ProductList', { title: `Deals in ${sectionName}`, source: 'popular', sectionId })}
+                  onPress={() => navigation.navigate('ProductList', { title: translate("Deals in {0}", [sectionName]), source: 'popular', sectionId })}
                   style={styles.viewAllRow}
                 >
-                  <Text style={[styles.viewAllText, { color: sectionColor }]}>See All</Text>
+                  <Text style={[styles.viewAllText, { color: sectionColor }]}>{translate("See All")}</Text>
                   <ChevronRight size={15} color={sectionColor} strokeWidth={2.2} />
                 </TouchableOpacity>
               </View>
 
-              {deals.length === 0 && <ProductRailSkeleton cardWidth={productCardWidth} label="Loading category deals" badge />}
+              {deals.length === 0 && <ProductRailSkeleton cardWidth={productCardWidth} label={translate("Loading category deals")} badge />}
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
@@ -406,15 +402,14 @@ export default function CategoryScreen({ route, navigation }) {
                     <Text style={[styles.blockHeading, isDesktop && styles.blockHeadingDesktop]}>
                       {l2.name}
                     </Text>
-                    <Text style={styles.blockSub}>
-                      Browse top picks in {l2.name}
+                    <Text style={styles.blockSub}>{translate("Browse top picks in")} {l2.name}
                     </Text>
                   </View>
                   <TouchableOpacity
                     onPress={() => handleL2Press(l2)}
                     style={styles.viewAllRow}
                   >
-                    <Text style={[styles.viewAllText, { color: sectionColor }]}>View All</Text>
+                    <Text style={[styles.viewAllText, { color: sectionColor }]}>{translate("View All")}</Text>
                     <ChevronRight size={15} color={sectionColor} strokeWidth={2.2} />
                   </TouchableOpacity>
                 </View>
@@ -430,7 +425,7 @@ export default function CategoryScreen({ route, navigation }) {
                       onPress={() => handleL2Press(l2)}
                       style={[styles.l3Chip, { backgroundColor: sectionColor + '12', borderColor: sectionColor + '33' }]}
                     >
-                      <Text style={[styles.l3ChipText, { color: sectionColor, ...FONTS.bold }]}>All {l2.name}</Text>
+                      <Text style={[styles.l3ChipText, { color: sectionColor, ...FONTS.bold }]}>{translate("All")} {l2.name}</Text>
                     </TouchableOpacity>
                     {l3List.map((l3) => (
                       <TouchableOpacity
@@ -466,7 +461,7 @@ export default function CategoryScreen({ route, navigation }) {
                   </ScrollView>
                 ) : (
                   <View style={{ paddingHorizontal: pagePadding }}>
-                    <Text style={styles.emptyText}>Tap a subcategory above to explore available items.</Text>
+                    <Text style={styles.emptyText}>{translate("Tap a subcategory above to explore available items.")}</Text>
                   </View>
                 )}
               </View>
@@ -477,15 +472,15 @@ export default function CategoryScreen({ route, navigation }) {
           <View style={[styles.trustStrip, { marginHorizontal: pagePadding }]}>
             <View style={styles.trustItem}>
               <Truck size={20} color={sectionColor} />
-              <Text style={styles.trustTitle}>Fast Doorstep Delivery</Text>
+              <Text style={styles.trustTitle}>{translate("Fast Doorstep Delivery")}</Text>
             </View>
             <View style={styles.trustItem}>
               <ShieldCheck size={20} color={sectionColor} />
-              <Text style={styles.trustTitle}>100% Quality Guaranteed</Text>
+              <Text style={styles.trustTitle}>{translate("100% Quality Guaranteed")}</Text>
             </View>
             <View style={styles.trustItem}>
               <ShoppingBag size={20} color={sectionColor} />
-              <Text style={styles.trustTitle}>Direct from Trusted Stores</Text>
+              <Text style={styles.trustTitle}>{translate("Direct from Trusted Stores")}</Text>
             </View>
           </View>
 

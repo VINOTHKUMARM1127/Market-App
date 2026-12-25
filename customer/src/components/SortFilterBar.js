@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../lib/language';
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Modal, TextInput, Switch } from 'react-native';
 import { ChevronDown, SlidersHorizontal, X, RotateCcw } from 'lucide-react-native';
@@ -10,6 +11,7 @@ export default function SortFilterBar({
   filters = {},
   onFilterChange = () => {},
 }) {
+  useCustomerLanguage();
   const [showSortModal, setShowSortModal] = useState(false);
   const [showFilterModal, setShowFilterModal] = useState(false);
 
@@ -21,8 +23,8 @@ export default function SortFilterBar({
   const getSortLabel = () => {
     switch (sortBy) {
       case 'popular': return 'Popular';
-      case 'price_asc': return 'Price: Low to High';
-      case 'price_desc': return 'Price: High to Low';
+      case 'price_asc': return translate("Price: Low to High");
+      case 'price_desc': return translate("Price: High to Low");
       case 'newest': return 'Newest';
       default: return 'Relevance';
     }
@@ -78,7 +80,7 @@ export default function SortFilterBar({
           onPress={() => setShowSortModal(true)}
           activeOpacity={0.8}
         >
-          <Text style={styles.filterChipText}>Sort: {getSortLabel()}</Text>
+          <Text style={styles.filterChipText}>{translate("Sort:")} {getSortLabel()}</Text>
           <ChevronDown size={14} color={COLORS.textPrimary} />
         </TouchableOpacity>
 
@@ -92,9 +94,7 @@ export default function SortFilterBar({
           activeOpacity={0.8}
         >
           <SlidersHorizontal size={14} color={activeFilterCount > 0 ? themeColor : COLORS.textPrimary} />
-          <Text style={[styles.filterChipText, activeFilterCount > 0 && { color: themeColor, fontWeight: '700' }]}>
-            Filter
-          </Text>
+          <Text style={[styles.filterChipText, activeFilterCount > 0 && { color: themeColor, fontWeight: '700' }]}>{translate("Filter")} </Text>
           {activeFilterCount > 0 && (
             <View style={[styles.badge, { backgroundColor: themeColor }]}>
               <Text style={styles.badgeText}>{activeFilterCount}</Text>
@@ -108,17 +108,17 @@ export default function SortFilterBar({
         <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setShowSortModal(false)}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Sort By</Text>
+              <Text style={styles.modalTitle}>{translate("Sort By")}</Text>
               <TouchableOpacity onPress={() => setShowSortModal(false)}>
                 <X size={24} color={COLORS.textPrimary} />
               </TouchableOpacity>
             </View>
             {[
-              { key: 'relevance', label: 'Relevance' },
-              { key: 'popular', label: 'Popular' },
-              { key: 'price_asc', label: 'Price: Low to High' },
-              { key: 'price_desc', label: 'Price: High to Low' },
-              { key: 'newest', label: 'Newest' },
+              { key: 'relevance', label: translate("Relevance") },
+              { key: 'popular', label: translate("Popular") },
+              { key: 'price_asc', label: translate("Price: Low to High") },
+              { key: 'price_desc', label: translate("Price: High to Low") },
+              { key: 'newest', label: translate("Newest") },
             ].map(({ key, label }) => (
               <TouchableOpacity
                 key={key}
@@ -144,7 +144,7 @@ export default function SortFilterBar({
             <View style={styles.modalHeader}>
               <View style={styles.filterTitleRow}>
                 <SlidersHorizontal size={20} color={themeColor} />
-                <Text style={styles.modalTitle}>Filters</Text>
+                <Text style={styles.modalTitle}>{translate("Filters")}</Text>
               </View>
               <TouchableOpacity onPress={() => setShowFilterModal(false)}>
                 <X size={24} color={COLORS.textPrimary} />
@@ -153,13 +153,13 @@ export default function SortFilterBar({
 
             {/* Price Range Section */}
             <View style={styles.filterSection}>
-              <Text style={styles.sectionLabel}>Price Range (₹)</Text>
+              <Text style={styles.sectionLabel}>{translate("Price Range (₹)")}</Text>
               <View style={styles.priceRow}>
                 <View style={styles.priceInputBox}>
                   <Text style={styles.currencyPrefix}>₹</Text>
                   <TextInput
                     style={styles.priceInput}
-                    placeholder="Min"
+                    placeholder={translate("Min")}
                     placeholderTextColor={COLORS.textTertiary}
                     keyboardType="numeric"
                     value={tempMinPrice}
@@ -171,7 +171,7 @@ export default function SortFilterBar({
                   <Text style={styles.currencyPrefix}>₹</Text>
                   <TextInput
                     style={styles.priceInput}
-                    placeholder="Max"
+                    placeholder={translate("Max")}
                     placeholderTextColor={COLORS.textTertiary}
                     keyboardType="numeric"
                     value={tempMaxPrice}
@@ -184,8 +184,8 @@ export default function SortFilterBar({
             {/* In-Stock Only Section */}
             <View style={[styles.filterSection, styles.switchRow]}>
               <View>
-                <Text style={styles.sectionLabel}>In Stock Only</Text>
-                <Text style={styles.sectionDesc}>Hide items currently out of stock</Text>
+                <Text style={styles.sectionLabel}>{translate("In Stock Only")}</Text>
+                <Text style={styles.sectionDesc}>{translate("Hide items currently out of stock")}</Text>
               </View>
               <Switch
                 value={tempInStockOnly}
@@ -199,13 +199,13 @@ export default function SortFilterBar({
             <View style={styles.actionRow}>
               <TouchableOpacity style={styles.resetBtn} onPress={handleResetFilters}>
                 <RotateCcw size={16} color={COLORS.textSecondary} />
-                <Text style={styles.resetBtnText}>Reset</Text>
+                <Text style={styles.resetBtnText}>{translate("Reset")}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.applyBtn, { backgroundColor: themeColor }]}
                 onPress={handleApplyFilters}
               >
-                <Text style={styles.applyBtnText}>Apply Filters</Text>
+                <Text style={styles.applyBtnText}>{translate("Apply Filters")}</Text>
               </TouchableOpacity>
             </View>
           </View>

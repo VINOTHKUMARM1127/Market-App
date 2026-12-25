@@ -1,4 +1,7 @@
+import { translate, useLanguage as useCustomerLanguage } from '../lib/language';
 import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from './Skeleton';
+import AppointmentPicker from '../../../shared/AppointmentPicker';
+import { useLanguage } from '../lib/language';
 import React, { useState, useEffect } from 'react';
 import { View, Text, TextInput, Switch, StyleSheet, TouchableOpacity } from 'react-native';
 import supabase from '../lib/supabase';
@@ -9,7 +12,8 @@ import { COLORS, SPACING, RADIUS, FONTS } from '../constants/theme';
  * Mandatory/visible fields are driven by admin panel FormFieldConfig.jsx.
  * No hardcoded field list — rule 4.5.
  */
-export default function DynamicForm({ formName, values, onChange, themeColor, hiddenFields = [] }) {
+export default function DynamicForm({ formName, values, onChange, themeColor, hiddenFields = [], onFields }) {
+  const { selected, t } = useLanguage();
   const [result, setResult] = useState(null);
   const [attempt, setAttempt] = useState(0);
   const current = result?.formName === formName && result.attempt === attempt ? result : null;
@@ -24,6 +28,7 @@ export default function DynamicForm({ formName, values, onChange, themeColor, hi
           .eq('form_name', formName)
           .eq('is_visible', true)
           .order('sort_order');
+        if (active && !error) onFields?.(data);
         if (active) setResult({ formName, attempt, fields: data || [], error: Boolean(error) });
       } catch {
         if (active) setResult({ formName, attempt, fields: [], error: true });
@@ -36,19 +41,27 @@ export default function DynamicForm({ formName, values, onChange, themeColor, hi
   if (!current) return <DynamicFormSkeleton />;
   if (current.error) return (
     <TouchableOpacity accessibilityRole="button" onPress={() => setAttempt(attempt + 1)}>
-      <Text accessibilityRole="alert" style={styles.error}>Could not load the form. Tap to retry.</Text>
+      <Text accessibilityRole="alert" style={styles.error}>{translate("Could not load the form. Tap to retry.")}</Text>
     </TouchableOpacity>
   );
 
+  const appointment = current.fields.filter(f => formName === 'service_request' &&
+    ['preferred_date', 'preferred_time'].includes(f.field_name) && !hiddenFields.includes(f.field_name));
   return (
     <View style={styles.container}>
-      {current.fields.filter((field) => !hiddenFields.includes(field.field_name)).map((field) => (
+      {current.fields.filter((field) => !hiddenFields.includes(field.field_name) && (!appointment.includes(field) || field === appointment[0])).map((field) => (
         <View key={field.id} style={styles.fieldGroup}>
           <Text style={styles.label}>
-            {field.field_label}
-            {field.is_mandatory && <Text style={styles.required}> *</Text>}
+            {appointment.includes(field) ? t('Preferred appointment') : t(field.field_label)}
+            {(field.is_mandatory || (appointment.includes(field) && appointment.some(f => f.is_mandatory))) && <Text style={styles.required}> *</Text>}
           </Text>
-          {renderField(field, values, onChange, themeColor)}
+          {appointment.includes(field) ? <AppointmentPicker
+            date={values.preferred_date} time={values.preferred_time} accent={themeColor}
+            translate={t} locale={selected === 'ta' ? 'ta-IN' : 'en-IN'}
+            showTime={appointment.some(f => f.field_name === 'preferred_time')}
+            clearable={!appointment.some(f => f.is_mandatory)}
+            onChange={(date, time) => { onChange('preferred_date', date); onChange('preferred_time', time); }} />
+            : renderField(field, values, onChange, themeColor)}
         </View>
       ))}
     </View>
@@ -56,8 +69,9 @@ export default function DynamicForm({ formName, values, onChange, themeColor, hi
 }
 
 export function DynamicFormSkeleton() {
+  useCustomerLanguage();
   return (
-    <SkeletonRegion label="Loading form fields">
+    <SkeletonRegion label={translate("Loading form fields")}>
       <View style={styles.container}>
         <SkeletonRows count={3} renderRow={(index) => (
           <View style={styles.fieldGroup}>
@@ -73,21 +87,6 @@ export function DynamicFormSkeleton() {
 function renderField(field, values, onChange, themeColor) {
   const value = values[field.field_name] || '';
 
-  if (field.form_name === 'service_request' && ['preferred_date', 'preferred_time'].includes(field.field_name)) {
-    const isDate = field.field_name === 'preferred_date';
-    return (
-      <TextInput
-        style={styles.input}
-        value={value}
-        onChangeText={(text) => onChange(field.field_name, text)}
-        accessibilityLabel={field.field_label}
-        placeholder={isDate ? 'DD/MM/YYYY' : 'HH:mm (24-hour)'}
-        placeholderTextColor={COLORS.textMuted}
-        maxLength={isDate ? 10 : 5}
-      />
-    );
-  }
-
   switch (field.field_type) {
     case 'textarea':
       return (
@@ -95,7 +94,7 @@ function renderField(field, values, onChange, themeColor) {
           style={[styles.input, styles.textarea]}
           value={value}
           onChangeText={(text) => onChange(field.field_name, text)}
-          placeholder={field.field_label}
+          placeholder={translate(field.field_label)}
           placeholderTextColor={COLORS.textMuted}
           multiline
           numberOfLines={3}
@@ -107,7 +106,7 @@ function renderField(field, values, onChange, themeColor) {
           style={styles.input}
           value={value}
           onChangeText={(text) => onChange(field.field_name, text)}
-          placeholder={field.field_label}
+          placeholder={translate(field.field_label)}
           placeholderTextColor={COLORS.textMuted}
           keyboardType="phone-pad"
         />
@@ -118,7 +117,7 @@ function renderField(field, values, onChange, themeColor) {
           style={styles.input}
           value={value}
           onChangeText={(text) => onChange(field.field_name, text)}
-          placeholder={field.field_label}
+          placeholder={translate(field.field_label)}
           placeholderTextColor={COLORS.textMuted}
           keyboardType="email-address"
           autoCapitalize="none"
@@ -130,7 +129,7 @@ function renderField(field, values, onChange, themeColor) {
           style={styles.input}
           value={value}
           onChangeText={(text) => onChange(field.field_name, text)}
-          placeholder={field.field_label}
+          placeholder={translate(field.field_label)}
           placeholderTextColor={COLORS.textMuted}
           keyboardType="numeric"
         />
@@ -142,7 +141,7 @@ function renderField(field, values, onChange, themeColor) {
           style={styles.input}
           value={value}
           onChangeText={(text) => onChange(field.field_name, text)}
-          placeholder={`Select ${field.field_label}`}
+          placeholder={translate("Select {0}", [field.field_label])}
           placeholderTextColor={COLORS.textMuted}
         />
       );
@@ -152,7 +151,7 @@ function renderField(field, values, onChange, themeColor) {
           style={styles.input}
           value={value}
           onChangeText={(text) => onChange(field.field_name, text)}
-          placeholder={field.field_label}
+          placeholder={translate(field.field_label)}
           placeholderTextColor={COLORS.textMuted}
         />
       );

@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../lib/language';
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import { useSelector } from 'react-redux';
@@ -6,6 +7,7 @@ import { COLORS, SPACING, RADIUS, FONTS } from '../constants/theme';
 import { Lock } from 'lucide-react-native';
 
 export default function RequireLogin({ children }) {
+  useCustomerLanguage();
   const { session } = useSelector((state) => state.auth);
   const navigation = useNavigation();
 
@@ -22,9 +24,9 @@ export default function RequireLogin({ children }) {
         <View style={styles.iconCircle}>
           <Lock size={32} color={COLORS.brand} />
         </View>
-        <Text style={styles.text}>Please sign in to continue</Text>
+        <Text style={styles.text}>{translate("Please sign in to continue")}</Text>
         <TouchableOpacity style={styles.signInBtn} onPress={handleSignIn} activeOpacity={0.8}>
-          <Text style={styles.signInBtnText}>Sign In</Text>
+          <Text style={styles.signInBtnText}>{translate("Sign In")}</Text>
         </TouchableOpacity>
       </View>
     );

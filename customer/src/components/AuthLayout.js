@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../lib/language';
 import React from 'react';
 import { View, Text, Image, StyleSheet } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -16,6 +17,7 @@ const POINTS = [
  * On mobile it renders the children untouched.
  */
 export default function AuthLayout({ children }) {
+  useCustomerLanguage();
   const { showDesktopHeader, isDesktop } = useResponsiveLayout();
   if (!showDesktopHeader) return children;
   return (
@@ -26,12 +28,12 @@ export default function AuthLayout({ children }) {
             <Image source={require('../../assets/icon.png')} style={styles.logo} />
             <Text style={styles.brand}>Door2Life</Text>
           </View>
-          <Text style={styles.headline}>Everything you need,{'\n'}delivered to your door.</Text>
+          <Text style={styles.headline}>{translate("Everything you need,")}{'\n'}{translate("delivered to your door.")}</Text>
           <View style={{ gap: 18, marginTop: 36 }}>
             {POINTS.map(({ Icon, text }) => (
               <View key={text} style={styles.point}>
                 <View style={styles.pointIcon}><Icon size={22} color={COLORS.brand} strokeWidth={2} /></View>
-                <Text style={styles.pointText}>{text}</Text>
+                <Text style={styles.pointText}>{translate(text)}</Text>
               </View>
             ))}
           </View>

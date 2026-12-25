@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
 import React, { useState, useEffect } from 'react';
 import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, ActivityIndicator, Image } from 'react-native';
@@ -9,6 +10,7 @@ import StarRating from '../../components/StarRating';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 
 export default function ReviewScreen({ route, navigation }) {
+  useCustomerLanguage();
   const { orderId, storeId: initialStoreId, items: initialItems } = route.params || {};
   const { profile } = useSelector((state) => state.auth);
   const activeColor = useSelector(selectActiveColor);
@@ -26,18 +28,13 @@ export default function ReviewScreen({ route, navigation }) {
         return;
       }
       try {
-        let currentItems = initialItems;
-        let currentStoreId = initialStoreId;
-
-        if (!currentItems || !currentStoreId) {
-          const [orderRes, itemsRes] = await Promise.all([
-            supabase.from('orders').select('store_id').eq('id', orderId).single(),
-            supabase.from('order_items').select('*').eq('order_id', orderId),
-          ]);
-          currentStoreId = orderRes.data?.store_id;
-          currentItems = itemsRes.data || [];
-          setStoreId(currentStoreId);
-        }
+        if (!profile?.id) return;
+        const { data: order, error: orderError } = await supabase.from('orders')
+          .select('store_id, order_items(*)').eq('id', orderId).eq('customer_id', profile.id)
+          .eq('status', 'delivered').single();
+        if (orderError) throw orderError;
+        const currentItems = order.order_items;
+        setStoreId(order.store_id);
 
         const { data, error } = await supabase
           .from('reviews')
@@ -73,13 +70,13 @@ export default function ReviewScreen({ route, navigation }) {
 
         setReviews(initialReviews);
       } catch (err) {
-        showAlert('Error', err.message);
+        showAlert(translate("Error"), err.message);
       } finally {
         setLoading(false);
       }
     }
     loadData();
-  }, [orderId, initialItems, profile.id]);
+  }, [orderId, initialItems, profile?.id]);
 
   function updateReview(productId, field, value) {
     setReviews(prev => prev.map(r => 
@@ -88,13 +85,14 @@ export default function ReviewScreen({ route, navigation }) {
   }
 
   async function handleSubmit() {
+    if (submitting || !profile?.id) return;
     const unsubmitted = reviews.filter(r => !r.isSubmitted);
     
     // We only care about submitting items that have at least a rating > 0
     const toSubmit = unsubmitted.filter(r => r.rating > 0);
     
     if (toSubmit.length === 0) {
-      showAlert('Notice', 'Please rate at least one product before submitting.');
+      showAlert(translate("Notice"), translate("Please rate at least one product before submitting."));
       return;
     }
 
@@ -112,14 +110,14 @@ export default function ReviewScreen({ route, navigation }) {
       const { error } = await supabase.from('reviews').insert(inserts);
       if (error) throw error;
 
-      showAlert('Thank You', 'Your reviews have been submitted.', [
-        { text: 'OK', onPress: () => navigation.goBack() }
+      showAlert(translate("Thank You"), translate("Your reviews have been submitted."), [
+        { text: translate("OK"), onPress: () => navigation.goBack() }
       ]);
     } catch (err) {
       if (err.code === '23505') {
-        showAlert('Error', 'You have already reviewed one or more of these products.');
+        showAlert(translate("Error"), translate("You have already reviewed one or more of these products."));
       } else {
-        showAlert('Error', err.message);
+        showAlert(translate("Error"), err.message);
       }
     } finally {
       setSubmitting(false);
@@ -129,12 +127,12 @@ export default function ReviewScreen({ route, navigation }) {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
       <View style={styles.header}>
-        <Text style={styles.title}>Rate Products</Text>
-        <Text style={styles.subtitle}>Order #{orderId?.slice(0, 8).toUpperCase()}</Text>
+        <Text style={styles.title}>{translate("Rate Products")}</Text>
+        <Text style={styles.subtitle}>{translate("Order #")}{orderId?.slice(0, 8).toUpperCase()}</Text>
       </View>
 
       {loading ? (
-        <SkeletonRegion label="Loading reviewable products">
+        <SkeletonRegion label={translate("Loading reviewable products")}>
           <SkeletonRows count={initialItems?.length ? Math.min(initialItems.length, 2) : 2} renderRow={(index) => (
             <View style={styles.card}>
               {initialItems?.[index]?.product_name ? (
@@ -149,7 +147,7 @@ export default function ReviewScreen({ route, navigation }) {
           )} />
         </SkeletonRegion>
       ) : reviews.length === 0 ? (
-        <Text style={styles.emptyText}>No reviewable products in this order.</Text>
+        <Text style={styles.emptyText}>{translate("No reviewable products in this order.")}</Text>
       ) : (
         reviews.map(r => (
           <View key={r.product_id} style={[styles.card, r.isSubmitted && styles.submittedCard]}>
@@ -163,7 +161,7 @@ export default function ReviewScreen({ route, navigation }) {
                   ))}
                 </View>
                 {r.comment ? <Text style={styles.submittedComment}>"{r.comment}"</Text> : null}
-                <Text style={styles.submittedLabel}>Already submitted</Text>
+                <Text style={styles.submittedLabel}>{translate("Already submitted")}</Text>
               </View>
             ) : (
               <>
@@ -177,7 +175,7 @@ export default function ReviewScreen({ route, navigation }) {
                       style={[styles.input, styles.textarea]}
                       value={r.comment}
                       onChangeText={(text) => updateReview(r.product_id, 'comment', text)}
-                      placeholder="What did you like or dislike?"
+                      placeholder={translate("What did you like or dislike?")}
                       placeholderTextColor={COLORS.textMuted}
                       multiline
                     />
@@ -199,7 +197,7 @@ export default function ReviewScreen({ route, navigation }) {
           {submitting ? (
             <ActivityIndicator color={COLORS.white} />
           ) : (
-            <Text style={styles.submitText}>Submit Reviews</Text>
+            <Text style={styles.submitText}>{translate("Submit Reviews")}</Text>
           )}
         </TouchableOpacity>
       )}

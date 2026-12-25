@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import React, { useState } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
@@ -7,7 +8,7 @@ import { showAlert } from '../../lib/alert';
 import { emailOtpErrorMessage } from '../../lib/emailOtp';
 import supabase from '../../lib/supabase';
 import * as WebBrowser from 'expo-web-browser';
-import * as Linking from 'expo-linking';
+import { nativeCallback, redirectUrl, processCallback } from '../../lib/oauth';
 import { ShoppingCart, X } from 'lucide-react-native';
 
 WebBrowser.maybeCompleteAuthSession();
@@ -15,6 +16,7 @@ import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import AuthLayout from '../../components/AuthLayout';
 
 export default function LoginScreen({ navigation }) {
+  useCustomerLanguage();
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -22,7 +24,7 @@ export default function LoginScreen({ navigation }) {
     if (loading) return;
     const address = email.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) {
-      showAlert('Invalid email', 'Enter a valid email address.');
+      showAlert(translate("Invalid email"), translate("Enter a valid email address."));
       return;
     }
     setLoading(true);
@@ -35,8 +37,8 @@ export default function LoginScreen({ navigation }) {
 
       if (conflictErr && conflictErr.code !== 'PGRST202') throw conflictErr;
       if (conflictMsg) {
-        showAlert('Account Conflict', conflictMsg, [
-          { text: 'OK', onPress: () => setEmail('') },
+        showAlert(translate("Account Conflict"), conflictMsg, [
+          { text: translate("OK"), onPress: () => setEmail('') },
         ]);
         setLoading(false);
         return; // Do NOT send OTP
@@ -46,7 +48,7 @@ export default function LoginScreen({ navigation }) {
       if (error) throw error;
       navigation.navigate('Otp', { email: address });
     } catch (err) {
-      showAlert('Could not request a code', emailOtpErrorMessage(err));
+      showAlert(translate("Could not request a code"), emailOtpErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -55,62 +57,24 @@ export default function LoginScreen({ navigation }) {
 
 
   async function handleGoogleLogin() {
+    if (loading) return;
     setLoading(true);
-    const redirectTo = Platform.OS === 'web' ? window.location.origin : Linking.createURL('auth/callback');
-    
     try {
-      if (Platform.OS === 'web') {
-        const { error } = await supabase.auth.signInWithOAuth({
-          provider: 'google',
-          options: {
-            redirectTo
-          }
-        });
-        if (error) {
-          showAlert('Error', error.message);
-          setLoading(false);
-        }
-        return; // Browser will handle the redirect away from the page
-      }
-
+      const web = Platform.OS === 'web';
+      const redirectTo = web ? redirectUrl(window.location.origin, __DEV__) : nativeCallback;
       const { data, error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: { redirectTo, skipBrowserRedirect: true },
+        provider: 'google', options: { redirectTo, skipBrowserRedirect: !web },
       });
-      if (error) { showAlert('Error', error.message); return; }
-
+      if (error) throw error;
+      if (web) return;
       const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
-      if (result.type === 'success' && result.url) {
-        const { queryParams } = Linking.parse(result.url);
-        const code = queryParams?.code;
-        if (typeof code !== 'string' || !code) {
-          throw new Error('Google sign-in did not return a code. Please try again.');
-        }
-        const { error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
-        if (exchangeError) {
-          showAlert('Error', exchangeError.message);
-          return;
-        }
-
-        // World-guard: check if the Google account's email belongs to a business world
-        const { data: sessionData } = await supabase.auth.getSession();
-        const googleEmail = sessionData?.session?.user?.email;
-        if (googleEmail) {
-          const { data: conflictMsg, error: conflictErr } = await supabase.rpc('check_email_conflict', {
-            p_email: googleEmail,
-            p_attempted_role: 'customer',
-          });
-
-          if (!conflictErr && conflictMsg) {
-            // Sign out immediately — don't leave the person logged in on a rejected account
-            await supabase.auth.signOut();
-            showAlert('Account Conflict', conflictMsg, [{ text: 'OK' }]);
-            return;
-          }
-        }
-      }
+      if (result.type !== 'success') return;
+      const task = processCallback(result.url, redirectTo, code => supabase.auth.exchangeCodeForSession(code),
+        message => showAlert(translate("Google Login Error"), message));
+      if (!task) throw Error(translate("Google sign-in did not return a code. Please try again."));
+      await task;
     } catch (error) {
-      showAlert('Google Login Error', error.message);
+      showAlert(translate("Google Login Error"), error.message);
     } finally {
       setLoading(false);
     }
@@ -125,7 +89,7 @@ export default function LoginScreen({ navigation }) {
       <TouchableOpacity
         style={styles.closeBtn}
         onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate('Main'))}
-        accessibilityLabel="Close"
+        accessibilityLabel={translate("Close")}
         activeOpacity={0.7}
       >
         <X size={22} color={COLORS.textPrimary} />
@@ -134,12 +98,12 @@ export default function LoginScreen({ navigation }) {
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <View style={styles.header}>
           <Image source={require('../../../assets/icon.png')} style={styles.logoImg} />
-          <Text style={styles.title}>Welcome to Door2Life</Text>
-          <Text style={styles.subtitle}>Sign in to continue</Text>
+          <Text style={styles.title}>{translate("Welcome to Door2Life")}</Text>
+          <Text style={styles.subtitle}>{translate("Sign in to continue")}</Text>
         </View>
 
         <View style={styles.form}>
-          <Text style={styles.label}>Email Address</Text>
+          <Text style={styles.label}>{translate("Email Address")}</Text>
           <TextInput
             style={styles.input}
             value={email}
@@ -149,7 +113,7 @@ export default function LoginScreen({ navigation }) {
             keyboardType="email-address"
             autoCapitalize="none"
             autoComplete="email"
-            accessibilityLabel="Email Address"
+            accessibilityLabel={translate("Email Address")}
           />
 
           <TouchableOpacity
@@ -161,13 +125,13 @@ export default function LoginScreen({ navigation }) {
             {loading ? (
               <ActivityIndicator color={COLORS.white} size="small" />
             ) : (
-              <Text style={styles.buttonText}>Send OTP</Text>
+              <Text style={styles.buttonText}>{translate("Send OTP")}</Text>
             )}
           </TouchableOpacity>
 
           <View style={styles.divider}>
             <View style={styles.dividerLine} />
-            <Text style={styles.dividerText}>or</Text>
+            <Text style={styles.dividerText}>{translate("or")}</Text>
             <View style={styles.dividerLine} />
           </View>
 
@@ -177,7 +141,7 @@ export default function LoginScreen({ navigation }) {
             activeOpacity={0.7}
           >
             <Text style={styles.googleIcon}>G</Text>
-            <Text style={styles.googleText}>Continue with Google</Text>
+            <Text style={styles.googleText}>{translate("Continue with Google")}</Text>
           </TouchableOpacity>
         </View>
       </ScrollView>

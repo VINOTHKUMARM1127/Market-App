@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import React, { useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useSelector } from 'react-redux';
@@ -21,6 +22,7 @@ const information = {
 };
 
 export default function PolicyScreen({ route }) {
+  useCustomerLanguage();
   const [approved, setApproved] = useState(null);
   React.useEffect(() => {
     let active = true;
@@ -49,7 +51,7 @@ export default function PolicyScreen({ route }) {
       }
       const { error: signOutError } = await supabase.auth.signOut({ scope: 'local' });
       setConfirmation('');
-      showAlert('Account closed', signOutError ? 'Please sign out to finish on this device.' : 'You have been signed out.');
+      showAlert(translate("Account closed"), signOutError ? translate("Please sign out to finish on this device.") : translate("You have been signed out."));
     } catch (err) {
       setError(err.message);
     } finally {
@@ -60,20 +62,20 @@ export default function PolicyScreen({ route }) {
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      <Text accessibilityRole="header" style={styles.title}>{policyTitles[route.name]}</Text>
-      <Text style={styles.body}>{approved || information[route.name]}</Text>
-      {!approved && <Text style={styles.body}>The full policy is currently unavailable. Contact Help &amp; Support before ordering if you need clarification.</Text>}
+      <Text accessibilityRole="header" style={styles.title}>{translate(policyTitles[route.name])}</Text>
+      <Text style={styles.body}>{approved || translate(information[route.name])}</Text>
+      {!approved && <Text style={styles.body}>{translate("The full policy is currently unavailable. Contact Help & Support before ordering if you need clarification.")}</Text>}
       {route.name === 'Privacy' && signedIn && (
         <View style={styles.account}>
-          <Text accessibilityRole="header" style={styles.sectionTitle}>Close your account</Text>
-          <Text style={styles.body}>Closing your account removes your customer profile details and blocks sign-in. Order and payment records are retained. Finish any active orders before closing the account.</Text>
-          <Text style={styles.body}>Type DELETE to confirm.</Text>
-          <TextInput accessibilityLabel="Account closure confirmation" value={confirmation} onChangeText={setConfirmation}
+          <Text accessibilityRole="header" style={styles.sectionTitle}>{translate("Close your account")}</Text>
+          <Text style={styles.body}>{translate("Closing your account removes your customer profile details and blocks sign-in. Order and payment records are retained. Finish any active orders before closing the account.")}</Text>
+          <Text style={styles.body}>{translate("Type DELETE to confirm.")}</Text>
+          <TextInput accessibilityLabel={translate("Account closure confirmation")} value={confirmation} onChangeText={setConfirmation}
             editable={!closing} autoCapitalize="characters" autoCorrect={false} style={styles.input} />
           {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
           <TouchableOpacity accessibilityRole="button" disabled={confirmation !== 'DELETE' || closing}
             onPress={closeAccount} style={[styles.button, (confirmation !== 'DELETE' || closing) && styles.disabled]}>
-            <Text style={styles.buttonText}>{closing ? 'Closing account…' : 'Close account'}</Text>
+            <Text style={styles.buttonText}>{closing ? translate("Closing account…") : translate("Close account")}</Text>
           </TouchableOpacity>
         </View>
       )}

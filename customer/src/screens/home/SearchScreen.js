@@ -1,3 +1,4 @@
+import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import {
   View,
@@ -30,6 +31,7 @@ const pagePadding = SPACING.lg;
 const cardGap = SPACING.sm;
 
 export default function SearchScreen({ route, navigation }) {
+  useCustomerLanguage();
   const { sectionId: initialSectionId, initialMode } = route.params || {};
   const dispatch = useDispatch();
   const activeColor = useSelector(selectActiveColor);
@@ -242,7 +244,7 @@ export default function SearchScreen({ route, navigation }) {
         } catch (fbErr) {
           console.error('Fallback search error:', fbErr);
           if (requestId === latestRequestId.current) {
-            setSearchError('Something went wrong, try again');
+            setSearchError(translate("Something went wrong, try again"));
             if (isInitial) setProducts([]);
           }
         }
@@ -281,7 +283,7 @@ export default function SearchScreen({ route, navigation }) {
       } catch (err) {
         console.error('Store search error:', err);
         if (requestId === latestRequestId.current) {
-          setSearchError('Something went wrong, try again');
+          setSearchError(translate("Something went wrong, try again"));
           if (isInitial) setStores([]);
         }
       }
@@ -375,9 +377,9 @@ export default function SearchScreen({ route, navigation }) {
       case 'popular':
         return 'Popular';
       case 'price_asc':
-        return 'Price: Low to High';
+        return translate("Price: Low to High");
       case 'price_desc':
-        return 'Price: High to Low';
+        return translate("Price: High to Low");
       case 'newest':
         return 'Newest';
       default:
@@ -400,7 +402,7 @@ export default function SearchScreen({ route, navigation }) {
 
   const handleToggleWishlist = useCallback(
     (productId) => {
-      requireAuth('Sign in to save products to your wishlist.', { type: 'wishlist', productId }, () => {
+      requireAuth(translate("Sign in to save products to your wishlist."), { type: 'wishlist', productId }, () => {
         const wasWishlisted = wishlistIdSetRef.current.has(productId);
         dispatch(toggleWishlist({ userId, productId, wasWishlisted }));
       });
@@ -418,7 +420,7 @@ export default function SearchScreen({ route, navigation }) {
           style={styles.searchInput}
           value={query}
           onChangeText={handleSearchChange}
-          placeholder={mode === 'products' ? 'Search products, categories...' : 'Search stores...'}
+          placeholder={mode === 'products' ? translate("Search products, categories...") : translate("Search stores...")}
           placeholderTextColor={COLORS.textMuted}
           autoFocus
         />
@@ -447,9 +449,7 @@ export default function SearchScreen({ route, navigation }) {
                 styles.scopePillText,
                 selectedGroupId === null && styles.scopePillTextActive,
               ]}
-            >
-              All
-            </Text>
+            >{translate("All")} </Text>
           </TouchableOpacity>
 
           {groups.map((group) => {
@@ -505,8 +505,7 @@ export default function SearchScreen({ route, navigation }) {
                   styles.subSectionChipText,
                   selectedSectionId === null && { color: activeColor, fontWeight: 'bold' },
                 ]}
-              >
-                All {activeGroup?.name || 'Sections'}
+              >{translate("All")} {activeGroup?.name || translate("Sections")}
               </Text>
             </TouchableOpacity>
 
@@ -551,17 +550,13 @@ export default function SearchScreen({ route, navigation }) {
           style={[styles.toggle, mode === 'products' && { backgroundColor: activeColor }]}
           onPress={() => handleModeChange('products')}
         >
-          <Text style={[styles.toggleText, mode === 'products' && { color: COLORS.white }]}>
-            Products
-          </Text>
+          <Text style={[styles.toggleText, mode === 'products' && { color: COLORS.white }]}>{translate("Products")} </Text>
         </TouchableOpacity>
         <TouchableOpacity
           style={[styles.toggle, mode === 'stores' && { backgroundColor: activeColor }]}
           onPress={() => handleModeChange('stores')}
         >
-          <Text style={[styles.toggleText, mode === 'stores' && { color: COLORS.white }]}>
-            Stores
-          </Text>
+          <Text style={[styles.toggleText, mode === 'stores' && { color: COLORS.white }]}>{translate("Stores")} </Text>
         </TouchableOpacity>
       </View>
 
@@ -570,17 +565,17 @@ export default function SearchScreen({ route, navigation }) {
         <View style={{ flex: 1 }}>
           <Text style={[styles.trendingTitle, { paddingHorizontal: pagePadding }]}>
             {selectedSectionId
-              ? `Trending in ${sections.find((s) => s.id === selectedSectionId)?.name || 'Section'}`
+              ? translate("Trending in {0}", [sections.find((s) => s.id === selectedSectionId)?.name || 'Section'])
               : selectedGroupId
-              ? `Trending in ${activeGroup?.name || 'Group'}`
-              : 'Trending Now'}
+              ? translate("Trending in {0}", [activeGroup?.name || 'Group'])
+              : translate("Trending Now")}
           </Text>
           {!currentTrending ? (
             <ProductGridSkeleton />
           ) : currentTrending.error ? (
-            <Text accessibilityRole="alert" style={styles.errorText}>Trending products are unavailable. Try searching instead.</Text>
+            <Text accessibilityRole="alert" style={styles.errorText}>{translate("Trending products are unavailable. Try searching instead.")}</Text>
           ) : trending.length === 0 ? (
-            <Text style={styles.empty}>No trending items found</Text>
+            <Text style={styles.empty}>{translate("No trending items found")}</Text>
           ) : (
             <FlatList
               data={trending}
@@ -619,11 +614,11 @@ export default function SearchScreen({ route, navigation }) {
           <>
             <View style={styles.filterContainer}>
               <TouchableOpacity style={styles.filterChip} onPress={() => setShowSortModal(true)}>
-                <Text style={styles.filterChipText}>Sort: {getSortLabel()}</Text>
+                <Text style={styles.filterChipText}>{translate("Sort:")} {getSortLabel()}</Text>
                 <ChevronDown size={14} color={COLORS.textPrimary} />
               </TouchableOpacity>
               <View style={styles.filterChip}>
-                <Text style={styles.filterChipText}>Filter</Text>
+                <Text style={styles.filterChipText}>{translate("Filter")}</Text>
                 <SlidersHorizontal size={14} color={COLORS.textPrimary} />
               </View>
             </View>
@@ -644,10 +639,10 @@ export default function SearchScreen({ route, navigation }) {
               onEndReachedThreshold={0.5}
               ListFooterComponent={
                 loadingMore ? (
-                  <ProductGridSkeleton count={numColumns} horizontalPadding={0} topPadding={0} label="Loading more search results" />
+                  <ProductGridSkeleton count={numColumns} horizontalPadding={0} topPadding={0} label={translate("Loading more search results")} />
                 ) : null
               }
-              ListEmptyComponent={<Text style={styles.empty}>No products found</Text>}
+              ListEmptyComponent={<Text style={styles.empty}>{translate("No products found")}</Text>}
               renderItem={({ item }) => (
                 <View style={{ width: productGridCardWidth }}>
                   <ProductCard
@@ -682,7 +677,7 @@ export default function SearchScreen({ route, navigation }) {
               <StoreListSkeleton count={1} padding={0} />
             ) : null
           }
-          ListEmptyComponent={<Text style={styles.empty}>No stores found</Text>}
+          ListEmptyComponent={<Text style={styles.empty}>{translate("No stores found")}</Text>}
           renderItem={({ item }) => (
             <StoreCard
               store={item}
@@ -713,7 +708,7 @@ export default function SearchScreen({ route, navigation }) {
         >
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Sort By</Text>
+              <Text style={styles.modalTitle}>{translate("Sort By")}</Text>
               <TouchableOpacity onPress={() => setShowSortModal(false)}>
                 <X size={24} color={COLORS.textPrimary} />
               </TouchableOpacity>
@@ -730,11 +725,11 @@ export default function SearchScreen({ route, navigation }) {
                     sortBy === sortKey && { color: activeColor, fontWeight: 'bold' },
                   ]}
                 >
-                  {sortKey === 'relevance' && 'Relevance'}
-                  {sortKey === 'popular' && 'Popular'}
-                  {sortKey === 'price_asc' && 'Price: Low to High'}
-                  {sortKey === 'price_desc' && 'Price: High to Low'}
-                  {sortKey === 'newest' && 'Newest'}
+                  {sortKey === 'relevance' && translate("Relevance")}
+                  {sortKey === 'popular' && translate("Popular")}
+                  {sortKey === 'price_asc' && translate("Price: Low to High")}
+                  {sortKey === 'price_desc' && translate("Price: High to Low")}
+                  {sortKey === 'newest' && translate("Newest")}
                 </Text>
               </TouchableOpacity>
             ))}
