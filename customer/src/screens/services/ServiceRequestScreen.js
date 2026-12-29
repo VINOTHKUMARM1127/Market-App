@@ -103,9 +103,9 @@ export default function ServiceRequestScreen({ route, navigation }) {
 
       if (error) throw error;
       setSubmitting(false);
-      navigation.replace('ServiceConfirmation', { requestId: data.id, serviceName: service.name });
+      navigation.replace('ServiceConfirmation', { requestId: data.id, serviceName: route.params?.offering || service.name });
     } catch (err) {
-      showAlert(translate("Error"), err.message);
+      showAlert(translate("Error"), translate(err.message));
       submitInProgress.current = false;
       setSubmitting(false);
     }

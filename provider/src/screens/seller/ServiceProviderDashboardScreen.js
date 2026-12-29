@@ -164,7 +164,7 @@ export default function ServiceProviderDashboardScreen() {
       {filter === 'Calendar' && <Calendar accent={COLORS.brand} date={day} onPick={setDay}
         events={jobs.filter(j => j.status === 'in_progress' && j.scheduled_at).map(j => j.scheduled_at)} />}
       {requiresUpdate && <ScreenStatus message="Service jobs require the marketplace database update." />}
-      {jobError && <ScreenStatus message={jobError} onRetry={loadDashboard} />}
+      {Boolean(jobError) && <ScreenStatus message={jobError} onRetry={loadDashboard} />}
       {!requiresUpdate && !jobError && visible.length === 0 && (
         loading ? <ScreenStatus loading message="Loading jobs…" /> : <Text style={styles.emptyText}>No matching jobs.</Text>
       )}
@@ -179,7 +179,7 @@ export default function ServiceProviderDashboardScreen() {
             onPress={() => open('https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(job.address))}>Map · {job.address}</Text>}
           {job.phone && <Text accessibilityRole="link" style={styles.tagText}
             onPress={() => open('tel:' + job.phone.replace(/[^+0-9]/g,''))}>Call · {job.phone}</Text>}
-          {job.notes && <Text style={styles.statusDesc}>{job.notes}</Text>}
+          {Boolean(job.notes) && <Text style={styles.statusDesc}>{job.notes}</Text>}
           {job.scheduled_at && (
             <Text style={styles.statusDesc}>Appointment {displaySlot(job.scheduled_at)}</Text>
           )}

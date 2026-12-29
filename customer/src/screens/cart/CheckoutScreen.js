@@ -80,21 +80,21 @@ export default function CheckoutScreen({ navigation }) {
   // Verification status — fetch live on focus so it's never stale
   useFocusEffect(
     useCallback(() => {
+      let active = true;
+      setCheckingVerification(true);
       async function checkVerification() {
         if (!profile?.id) {
           setCheckingVerification(false);
           return;
         }
         
-        const { data, error } = await supabase
+        const { data, error } = await withTimeout(supabase
           .from('users')
           .select('verification_status')
           .eq('id', profile.id)
-          .single();
-          
-        if (!error && data) {
-          setLiveIsVerified(data.verification_status === 'verified');
-        }
+          .single()).catch(error => ({ error }));
+        if (!active) return;
+        setLiveIsVerified(!error && data?.verification_status === 'verified');
         setCheckingVerification(false);
       }
       checkVerification();
@@ -106,13 +106,13 @@ export default function CheckoutScreen({ navigation }) {
           }
         }).catch(console.error);
       }
+      return () => { active = false; };
     }, [profile?.id, items.length, dispatch])
   );
 
-  const hasPickedDefault = React.useRef(false);
   const selectedAddressRef = React.useRef(null);
 
-  function handleAddressSelect(addr) {
+  const handleAddressSelect = useCallback((addr) => {
     setSelectedAddress(addr);
     selectedAddressRef.current = addr;
     if (addr?.lat != null && addr?.lng != null) {
@@ -120,12 +120,12 @@ export default function CheckoutScreen({ navigation }) {
     } else {
       resetZone();
     }
-  }
+  }, [checkZone, resetZone]);
 
   const fetchAddresses = useCallback(async () => {
     if (!profile?.id) return;
     const requestId = ++addressRequest.current;
-    setAddressResult((current) => current?.error ? null : current);
+    setAddressResult(null);
     const { data: addr, error } = await withTimeout(supabase
       .from('addresses')
       .select('*')
@@ -140,27 +140,9 @@ export default function CheckoutScreen({ navigation }) {
     setAddressResult({ userId: profile.id });
     setAddresses(addr || []);
     
-    if (addr?.length > 0) {
-      if (!hasPickedDefault.current) {
-        const defaultAddr = addr.find(a => a.is_default) || addr[0];
-        handleAddressSelect(defaultAddr);
-        hasPickedDefault.current = true;
-      } else if (selectedAddressRef.current) {
-        // Re-sync: the selected address may have been edited or deleted
-        const refreshed = addr.find(a => a.id === selectedAddressRef.current.id);
-        if (refreshed) {
-          handleAddressSelect(refreshed);
-        } else {
-          const fallback = addr.find(a => a.is_default) || addr[0];
-          handleAddressSelect(fallback);
-        }
-      }
-    } else {
-      setSelectedAddress(null);
-      selectedAddressRef.current = null;
-      resetZone();
-    }
-  }, [profile?.id]);
+    const selected = addr?.find(a => a.id === selectedAddressRef.current?.id);
+    handleAddressSelect(selected ?? addr?.find(a => a.is_default) ?? addr?.[0] ?? null);
+  }, [profile?.id, storeId, handleAddressSelect]);
 
   useFocusEffect(useCallback(() => {
     fetchAddresses();
@@ -175,11 +157,11 @@ export default function CheckoutScreen({ navigation }) {
     let active = true;
     setMinimumPending(true);
     setMinimum(null);
-    supabase.from('app_settings').select('value').eq('key','min_order_amount').single()
+    withTimeout(supabase.from('app_settings').select('value').eq('key','min_order_amount').single())
       .then(({ data }) => {
         if (active) setMinimumPending(false);
         if (active) setMinimum(Number.isFinite(data?.value) && data.value >= 0 ? data.value : null);
-      });
+      }).catch(() => { if (active) setMinimumPending(false); });
     return () => { active = false; };
   }, [reload]));
 
@@ -267,7 +249,7 @@ export default function CheckoutScreen({ navigation }) {
     } catch (err) {
       if (selectedAddress) checkZone(selectedAddress.lat, selectedAddress.lng);
       retry(n => n + 1);
-      showAlert(translate("Checkout Could Not Finish"), err.message || String(err));
+      showAlert(translate("Checkout Could Not Finish"), translate(err.message || String(err)));
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
@@ -430,7 +412,11 @@ export default function CheckoutScreen({ navigation }) {
         </View>
 
         {/* Delivery zone check result — rule 4.3 */}
-        {zoneError && <Text accessibilityRole="alert" style={{ color: COLORS.danger }}>{translate('Could not check delivery fees. Please retry.')}</Text>}
+        {zoneError && selectedAddress && (
+          <TouchableOpacity accessibilityRole="button" onPress={() => handleAddressSelect(selectedAddress)}>
+            <Text style={styles.zoneErrorText}>{translate('Could not check delivery fees. Please retry.')} {translate('Retry')}</Text>
+          </TouchableOpacity>
+        )}
         {zoneResult?.in_range && !pricingAvailable && (
           <Text accessibilityRole="alert" style={styles.zoneErrorText}>{translate("Delivery pricing is unavailable for this address. Select another address or contact support.")}</Text>
         )}

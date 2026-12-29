@@ -8,6 +8,15 @@ import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 export default function LanguageScreen() {
   const activeColor = useSelector(selectActiveColor);
   const { selected, t } = useLanguage();
+  const [saveFailed, setSaveFailed] = React.useState(false);
+  async function choose(code) {
+    try {
+      await setLanguage(code);
+      setSaveFailed(false);
+    } catch {
+      setSaveFailed(true);
+    }
+  }
 
   const languages = [
     { code: 'en', name: 'English', native: 'English' },
@@ -24,7 +33,7 @@ export default function LanguageScreen() {
           <TouchableOpacity
             key={lang.code}
             style={[styles.card, selected === lang.code && { borderColor: activeColor }]}
-            onPress={() => setLanguage(lang.code)}
+            onPress={() => choose(lang.code)}
             activeOpacity={0.7}
           >
             <View style={styles.info}>
@@ -38,9 +47,11 @@ export default function LanguageScreen() {
         ))}
       </View>
 
-      <Text style={styles.note}>
+      {saveFailed ? <Text accessibilityRole="alert" style={styles.note}>
+        {t("Could not save the language. Select it again to retry.")}
+      </Text> : <Text style={styles.note}>
         {selected === 'ta' ? 'மொழித் தேர்வு இந்தச் சாதனத்தில் சேமிக்கப்படும்.' : 'Your language choice is saved on this device.'}
-      </Text>
+      </Text>}
     </View>
   );
 }

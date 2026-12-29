@@ -1,3 +1,4 @@
+import { nanoid } from '@reduxjs/toolkit';
 import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { View, Text, ScrollView, StyleSheet, TouchableOpacity, RefreshControl } from 'react-native';
@@ -60,7 +61,7 @@ export default function OrderDetailScreen({ route, navigation }) {
     setLoading(true);
     fetchOrder();
     if (!orderId) return;
-    const channel = supabase.channel(`order-detail-${orderId}`)
+    const channel = supabase.channel(`order-detail-${orderId}-${nanoid()}`)
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'orders', filter: `id=eq.${orderId}` }, fetchOrder)
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'payments', filter: `order_id=eq.${orderId}` }, fetchOrder)
       .subscribe();

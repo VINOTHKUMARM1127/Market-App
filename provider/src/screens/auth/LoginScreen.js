@@ -76,7 +76,7 @@ export default function LoginScreen({ route, navigation }) {
             autoComplete="email"
           />
 
-          {errorMessage && <Text accessibilityRole="alert" style={styles.error}>{errorMessage}</Text>}
+          {Boolean(errorMessage) && <Text accessibilityRole="alert" style={styles.error}>{errorMessage}</Text>}
           <AnimatedPressable
             style={[styles.button, loading && styles.buttonDisabled]}
             accessibilityRole="button"

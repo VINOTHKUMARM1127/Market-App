@@ -181,7 +181,7 @@ export default function OrderDetailScreen({ route, navigation }) {
           <Text style={styles.sectionTitle}>Delivery Details</Text>
           <View style={styles.card}>
             <Text style={styles.cardText}>{order.delivery_address || 'No address provided'}</Text>
-            {order.notes && (
+            {Boolean(order.notes) && (
               <>
                 <View style={styles.divider} />
                 <Text style={styles.notesLabel}>Notes:</Text>

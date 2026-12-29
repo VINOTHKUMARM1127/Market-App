@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { Bell } from 'lucide-react';
-import supabase from '../../lib/supabase';
+import supabase, { liveChannel } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 
 const size = 20;
@@ -23,7 +23,7 @@ export default function NotificationBell({ userId }) {
 
   useEffect(() => {
     if (!userId) return;
-    const channel = supabase.channel('inbox-' + userId)
+    const channel = liveChannel('inbox-' + userId)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: 'user_id=eq.' + userId }, refresh)
       .subscribe();
     const timer = setInterval(refresh, 60000);

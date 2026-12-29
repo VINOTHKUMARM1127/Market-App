@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { readPages } from '../../lib/pages';
-import supabase from '../../lib/supabase';
+import supabase, { liveChannel } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { StatusBadge } from '../../components/shared/StatusBadge';
 import { SkeletonTable, EmptyState } from '../../components/ui/States';
@@ -27,7 +27,7 @@ export default function ServiceRequests() {
   const [failed, setFailed] = useState(false);
   function fetchRequests() { refresh(n => n + 1); }
   useEffect(() => {
-    const channel = supabase.channel('admin-service-requests')
+    const channel = liveChannel('admin-service-requests')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'service_requests' }, fetchRequests)
       .subscribe();
     return () => { supabase.removeChannel(channel); };

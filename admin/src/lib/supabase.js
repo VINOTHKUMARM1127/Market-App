@@ -22,3 +22,9 @@ export const supabase = createClient(
 );
 
 export default supabase;
+
+// Supabase reuses a topic until asynchronous removal finishes. Give each effect its own channel.
+let channelId = 0;
+export function liveChannel(topic) {
+  return supabase.channel(`${topic}-${Date.now()}-${++channelId}`);
+}

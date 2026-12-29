@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import supabase from '../lib/supabase';
+import supabase, { liveChannel } from '../lib/supabase';
 import { formatDistanceToNow, differenceInMinutes } from 'date-fns';
 
 // Fix leaflet default icon issue
@@ -82,7 +82,7 @@ export default function LiveDeliveryMap({ partnerId, pickupLat, pickupLng, dropL
     const pollInterval = setInterval(fetchLocation, 15000);
 
     // Also subscribe to realtime updates
-    const channel = supabase.channel(`partner-loc-${partnerId}`)
+    const channel = liveChannel(`partner-loc-${partnerId}`)
       .on(
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'delivery_partners', filter: `id=eq.${partnerId}` },

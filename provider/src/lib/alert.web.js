@@ -32,7 +32,7 @@ export function AlertProvider({ children }) {
           <View style={styles.backdrop}>
             <View accessibilityRole="alert" style={styles.dialog}>
               <Text style={FONTS.h2}>{current.title}</Text>
-              {current.message && <Text style={styles.message}>{current.message}</Text>}
+              {Boolean(current.message) && <Text style={styles.message}>{current.message}</Text>}
               <View style={styles.actions}>
                 {current.buttons.map((action) => (
                   <Pressable

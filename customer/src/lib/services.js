@@ -14,6 +14,23 @@ export function serviceTree(categories, products) {
   return { roots, byId };
 }
 
+// Offerings in a parent view still book against the category that owns them.
+export function serviceOptions(parent) {
+  if (!parent) return [];
+  const options = [];
+  const visited = new Set();
+  const queue = [parent];
+  for (const category of queue) {
+    if (visited.has(category.id)) continue;
+    visited.add(category.id);
+    for (const product of category.direct) {
+      options.push({ ...product, bookingId: category.id, description: category.name });
+    }
+    queue.push(...category.children);
+  }
+  return [...options, ...parent.children];
+}
+
 export function serviceRoute(node) {
   return node.children.length || node.direct.length
     ? ['ServiceSubcategories', { categoryId: node.id, title: node.name, sectionId: node.section_id }]

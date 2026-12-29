@@ -1,3 +1,4 @@
+import { useLanguage } from '../../lib/language';
 import React, { useRef, useState, useMemo, useEffect } from 'react';
 import { View, StyleSheet, ActivityIndicator, Text } from 'react-native';
 import { WebView } from 'react-native-webview';
@@ -18,6 +19,7 @@ export const MapView = ({
   userLocation,
 }) => {
   const webViewRef = useRef(null);
+  const { t } = useLanguage();
   const [mapError, setMapError] = useState(false);
   const mapReadyRef = useRef(false);
   const pendingCommandsRef = useRef([]);
@@ -301,7 +303,7 @@ export const MapView = ({
       />
       {mapError && (
         <View style={styles.errorOverlay}>
-          <Text style={styles.errorText}>Map could not load. Check your internet connection.</Text>
+          <Text style={styles.errorText}>{t('Map could not load. Check your internet connection.')}</Text>
         </View>
       )}
     </View>

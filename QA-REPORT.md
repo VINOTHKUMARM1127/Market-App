@@ -1,14 +1,25 @@
 # Door2Life QA and implementation report
 
-25 December 2026 · Local release candidate · [Baseline on GitHub](https://github.com/VINOTHKUMARM1127/Market-App/commit/3138bbf7970028ceafae939f86314d639bf9cac8)
+29 December 2026 · Updated source release · [Latest checked GitHub commit](https://github.com/VINOTHKUMARM1127/Market-App/commit/444d69c587e4ec59eced85b87fd8953e99d9fd90)
 
-The issue numbers follow the 15-item brief. The owner confirmed the PDF contains no further details. The live checks were read-only apart from starting and cancelling OAuth flows without credentials. No customer, order, payment, pricing or other production business records were changed. No new SQL, Edge Function, hosting or app-store release was deployed during this QA pass. The December 22 deployment described in [RELEASE.md](RELEASE.md) is the baseline.
+This report covers all 15 items in the pasted brief. The owner confirmed the PDF contains the same details. The findings combine the 25 December fixes with the dashboard and provider fixes on GitHub and the new changes in this ZIP. Browser tests used isolated local fixtures. Database checks used read-only queries. Google cancellation probes stopped before account sign-in.
 
 ## Release decision
 
-**Keep live checkout blocked in all unpriced areas.** The working tree contains three pending migrations. Stage them before releasing these clients. The hosted cancellation redirect still goes to localhost. Replace the invalid map credential if using Geoapify. Complete the credential rotation described in RELEASE.md before handing out builds or processing payments. The ZIP excludes private settings. It cannot invalidate previously shared credentials.
+**Keep checkout blocked in all unpriced ranges.** All three December 25 migrations are live. This update needs client builds only. The three Vercel projects reported success on commit 444d69c. Their public entry documents and JavaScript assets returned HTTP 200. The updated files in this ZIP have been tested locally. Hosted Google cancellation still redirects to localhost. Complete the URL settings below and the credential rotation in [RELEASE.md](RELEASE.md) before payment testing.
 
-The existing service earnings decision is unchanged. No rate, tax, refund policy, service payment amount, commission agreement or profit formula was invented.
+Seller stock and prices are independent per configured variant. Service earnings remain pending until the business supplies payment and commission terms. No prices, tax rates, profit formula or production records were changed.
+
+## Changes since the 25 December review
+
+| Area | What changed and why | Verification |
+| --- | --- | --- |
+| 01, 02, 07, 08, 11 · Customer language | Translated map failures, booking errors, sign-in messages and the stock warning while preserving the product name. Serialized language saves and checked the stored choice. A failed save now provides a retry message. | Simulated failed storage and rapid Tamil to English switches. Browser reload preserved Tamil and product text. |
+| 03, 10 · Cart and Checkout | Fee errors had no retry action. Both screens now retry on tap and bound slow requests. Checkout selects a valid address when returning to checkout after removing the last address and adding a new one. Rechecking the address disables submission. Verification results from an old focus session are ignored. | A failed zone request on each page recovered to ₹119.60 after retry. Replacing an address and real purchases still need staging. |
+| 04, 05, 13 · Services | The earlier review missed the active HouseService product. The parent page previously listed only its immediate children and direct offerings. All Cleaning now also lists descendant offerings with their owning category. Booking uses the category ID and carries the offering name into confirmation. | Live join verified Cleaning → Home Deep Cleaning → HouseService. Unit and browser checks exercise the parent view, correct booking route and back navigation. |
+| 12, 14 · Admin | Recent Activity used a missing date formatter. An empty activity list hid this fault in the earlier test. The existing GitHub fix restores the import. | A populated activity row rendered its time. Twenty reloads passed, including a delayed profile response. |
+| 06, 13–15 and order synchronization | Supabase can return an existing subscribed channel during asynchronous removal. The Provider fix gives each focus its own topic. Applied the same isolation to Admin, Customer and Delivery subscriptions, preserving filters and cleanup. | Tested delayed teardown, late events and overlapping focus. Browser testing used isolated sockets. Real cross-device event timing remains open. |
+| Provider Orders and sign-in | Empty strings from conditional rendering could become text children of a View. Boolean conditions now guard login errors, messages and seller notes. | Dashboard and populated Orders opened at every width. Production browser checks do not establish whether a dependency still logs a pointerEvents warning in development. |
 
 ## Findings and changes
 
@@ -18,11 +29,11 @@ All paths in the file index below are relative to the source root. Each issue ci
 
 The web client already used the origin. The native browser exchanged a code separately and checked conflicts after sign-in, while the web SDK detected callbacks automatically. Google authorization returned a 302 to accounts.google.com with the expected Supabase callback. In controlled cancellation tests with PKCE, the hosted customer origin, door2life.in and the application scheme all returned to http://localhost:3000/. The default redirect also returned there. The dashboard Site URL, redirect allowlist and Google console entries were not independently visible. A cancellation result does not establish what the success redirect will be.
 
-LoginScreen, lib/oauth, lib/supabase and AppNavigator now have one explicit PKCE handler. Native Linking and the browser return share the same code exchange, including cold start. Web strips the callback from history. Production construction rejects insecure or loopback origins. Business email conflicts are checked on both paths before profile and cart restoration. Existing Redux request guards, profile setup and retry remain in place. A local test passed for development and production URLs, callback rejection, duplicate delivery and cancellation. Real Google accounts, email OTP and native return need the settings and tests below.
+LoginScreen, lib/oauth, lib/supabase and AppNavigator share one explicit PKCE handler. On December 29, cancellation for both the Vercel customer origin and the native scheme again redirected to localhost. Native Linking and the browser return share the same code exchange, including cold start. Web strips the callback from history. Production construction rejects insecure or loopback origins. Business email conflicts are checked on both paths before profile and cart restoration. Existing Redux request guards, profile setup and retry remain in place. A local test passed for development and production URLs, callback rejection, duplicate delivery and cancellation. Real Google accounts, email OTP and native return need the settings and tests below.
 
 ### 02 · Customer address search — Fixed – Requires Live Testing
 
-The old lookup short-circuited on two known places and imposed a regional bounding box on its fallback. Selecting a result replaced typed address details. Development Geoapify searches returned HTTP 401. The customer production configuration inspected locally lacked its map key. Photon returned a namesake in Odisha for Karapadi and fuzzy suggestions for Kavilipalayam. It returned relevant results for Punjai Puliampatti and a PIN search. This explains why a name alone is insufficient.
+The old lookup short-circuited on two known places and imposed a regional bounding box on its fallback. Selecting a result replaced typed address details. A previous Geoapify probe returned HTTP 401. The current development map key is blank, so this build uses the keyless fallback. A current Geoapify response could not be checked without a working key. Photon returned a namesake in Odisha for Karapadi and fuzzy suggestions for Kavilipalayam. It returned relevant results for Punjai Puliampatti and a PIN search. This explains why a name alone is insufficient.
 
 lib/addressSearch, AddAddressScreen and LocationSelector now combine spelling references, district, village and postal fields with region-biased Indian results. Search and reverse lookup are cancellable with bounded waits. The existing debounce remains. A new selection supersedes pending GPS and lookup work. The original text, including house number, landmark and PIN, survives pin changes. Approximate results require a map tap to confirm. The Erode Karapadi marker is a documented quarry landmark, never a residence or village centre. Its source is the [Tamil Nadu Pollution Control Board report](https://tnpcb.gov.in/PDF/Citizen_corner/ph/EIARptEngMeenakshi12924.pdf). The app labels this reference and keeps delivery checks separate from saving.
 
@@ -42,7 +53,7 @@ Both screens already charged per order. Separate calculations, a stale fee windo
 
 CartScreen and CheckoutScreen use lib/quote with per-order rounding in paise and useDeliveryZone. COD includes each participating section. Razorpay handles the selected section. Item prices are the payable unit prices, so a discount already included in them is never deducted twice. No independent tax line is due under the inspected model. PricingRules and lib/pricing warn about gaps, inactive or absent coverage, overlap, missing charges or fees and bad ranges. The admin must explicitly enter a fee, including zero.
 
-Checkout rechecks the zone, validates stock and passes an expected total for each order. Migration C compares it to the server result in the same transaction. The gateway already derives paise from total plus delivery_charge plus platform_fee. Tests passed for zero versus missing fees, single and split orders, server minimum, changed amount rollback and idempotent reuse. The browser fixture displayed ₹119.60 for ₹80 plus ₹30 plus ₹9.60. Test real COD and Razorpay after migration C. Only an approved pricing change can open the uncovered areas.
+Checkout rechecks the zone, validates stock and passes an expected total for each order. Migration C compares it to the server result in the same transaction. The gateway already derives paise from total plus delivery_charge plus platform_fee. Tests passed for zero versus missing fees, single and split orders, server minimum, changed amount rollback and idempotent reuse. The browser fixture displayed ₹119.60 for ₹80 plus ₹30 plus ₹9.60. Test COD and Razorpay through the payment sandbox. Only an approved pricing change can open the uncovered areas.
 
 ### 04 · Customer service versus product workflow — Fixed – Requires Live Testing
 
@@ -52,9 +63,9 @@ Type and cart unit tests passed. Browser tests opened the leaf form with a separ
 
 ### 05 · Customer service catalog — Fixed – Requires Live Testing
 
-Home previously supplied a section ID as parent_id. The live Services section contained eight active level-two roots and 37 active children with no mismatched parent sections. Cleaning has five children. Home Deep Cleaning has a direct product. No active service offering named HouseService was found in the returned service product join. No names or categories were seeded.
+Home previously supplied a section ID as parent_id. The live Services section contained eight active roots and 37 active children with no mismatched parent sections. Cleaning has five children. Home Deep Cleaning has a direct product. A fresh product join found one active HouseService in Home Deep Cleaning. All Cleaning is the parent view label. No category or offering had to be created.
 
-HomeScreen, ProductsServicesToggle, DesktopHeader, DesktopFooter, FloatingTabBar and AllCategoriesScreen now use category routes. useServices pages through active service categories and offerings. lib/services builds same-section relationships. ServiceCategoryScreen and ServiceSubcategoryScreen show roots, nested children or direct offerings, with search, skeletons and retry. A bookable leaf opens ServiceRequest without an empty level. Tree tests and local browser navigation passed. Confirm the live RLS view and any desired HouseService mapping with the catalog owner.
+HomeScreen, ProductsServicesToggle, DesktopHeader, DesktopFooter, FloatingTabBar and AllCategoriesScreen now use category routes. useServices pages through active service categories and offerings. lib/services builds same-section relationships. ServiceCategoryScreen and ServiceSubcategoryScreen show roots, nested children or direct offerings, with search, skeletons and retry. A bookable leaf opens ServiceRequest without an empty level. Tree tests and local browser navigation passed. The customer app’s public query returned all 45 active categories and the HouseService offering through the deployed access policies. The installed native experience and a submitted booking still require controlled accounts.
 
 ### 06 · Delivery bottom navigation — Fixed – Requires Live Testing
 
@@ -78,7 +89,7 @@ Tests passed for zero, untracked, disabled, mixed packs, all packs sold out, sel
 
 The Reviews shortcut opened Orders. ProfileScreen, ProfileStack, AppNavigator and DesktopFooter now route to MyReviewsScreen. It uses the signed-in ID, deterministic 20-row pages with lookahead, product imagery, rating, comments, date, skeleton, empty and retry states. ReviewScreen still handles new reviews, reloading a delivered order owned by the session. The existing unique order/product/customer constraint and product-membership trigger remain. Migration A strengthens the insert policy. The current customer grants have no update or delete policy, so no edit or delete actions were exposed.
 
-Chromium opened a review from Profile and the route regression passed. Local PostgreSQL rejected a different customer and a null product under RLS. Verify two live accounts, archived products and older pages after A. Existing public review read access was preserved.
+Chromium opened a review from Profile and the route regression passed. Local PostgreSQL rejected a different customer and a null product under RLS. Verify two live accounts, archived products and older pages on staging. Existing public review read access was preserved.
 
 ### 10 · Customer cart footer — Fixed – Requires Live Testing
 
@@ -108,24 +119,33 @@ Browser back passed from booking to category to service roots, and from Services
 
 The old fallback paged orders but a sibling request failure suppressed the dashboard. Dashboard now isolates requests, labels all-time delivered merchandise, omits fabricated growth figures and distinguishes failure from zero. Migration A adds an authenticated, super-admin-only aggregate under RLS. The paged fallback is used only when PostgREST reports the RPC missing. Separate figures cover fees, delivery charges, partner earnings, commissions by direction, refunded payments and the pending settlement count. No net profit was inferred. Finance pages handle failed loads and approved stores. The existing RevenueReport groups by first delivered event in IST.
 
-The live all-time sum was **₹2,480.50** from nine delivered orders. Eight COD orders contributed ₹1,813.50 and one Razorpay order contributed ₹667. All nine observed payments were captured. No delivered order lacked a delivery event. **₹2,155.50** within 90 IST days plus **₹325** older sales reconciles exactly. Status determines eligibility, with no payment join that could multiply sales. Pending, failed or cancelled orders outside delivered status are excluded. Refunds remain separate under the existing definition. The local database test passed with 1,101 deliveries and repeated events. Unauthorized aggregate access was denied. Browser tests proved a store failure retained sales, and sales failure showed retry instead of zero. Reconcile again after A on staging.
+The live all-time sum was **₹2,480.50** from nine delivered orders. Eight COD orders contributed ₹1,813.50 and one Razorpay order contributed ₹667. All nine observed payments were captured. No delivered order lacked a delivery event. **₹2,155.50** within 90 IST days plus **₹325** older sales reconciles exactly. Status determines eligibility, with no payment join that could multiply sales. Pending, failed or cancelled orders outside delivered status are excluded. Refunds remain separate under the existing definition. The local database test passed with 1,101 deliveries and repeated events. Unauthorized aggregate access was denied. Browser tests proved a store failure retained sales, and sales failure showed retry instead of zero. Reconcile again after staging transactions.
 
 ### 15 · Admin notifications — Fixed – Requires Live Testing
 
-The bell depended on a possibly missing profile and counted only an opened page. AuthContext now completes first. NotificationBell renders a portal outside the header stacking context, scopes reads and writes to the authenticated ID and loads the exact unread count independently of list pages. It supports older and newer pages, single and bulk reads, focus refresh, polling, Realtime cleanup, Escape, outside dismissal and permission-aware links. The existing keyed layout resets account-specific state. The live publication omitted notifications. Migration A adds them without disabling RLS.
+The bell depended on a possibly missing profile and counted only an opened page. AuthContext now completes first. NotificationBell renders a portal outside the header stacking context, scopes reads and writes to the authenticated ID and loads the exact unread count independently of list pages. It supports older and newer pages, single and bulk reads, focus refresh, polling, Realtime cleanup, Escape, outside dismissal and permission-aware links. The existing keyed layout resets account-specific state. Migration A added notifications to the live publication. The recipient policies and super-admin policy remain in effect.
 
-Browser fixtures passed the 24-unread badge before opening, individual decrement, older page, mark-all, Escape, outside click and panel bounds at ten widths. Live metadata included order_id. Confirm cross-account isolation and live event arrival after A. A database event is separate from device push delivery.
+Browser fixtures passed the 24-unread badge before opening, individual decrement, older page, mark-all, Escape, outside click and panel bounds at ten widths. Live metadata included order_id. Confirm cross-account isolation and live event arrival using controlled accounts. A database event is separate from device push delivery.
+
+## Cross-application evidence
+
+- The live minimum is ₹50. The table in issue 03 reflects both active zones. Client tests covered an interrupted lookup and refreshed totals. The database fixtures covered missing and free rules, quote mismatch rollback and payment capture validation.
+- The live catalog has 1,031 store listings with untracked quantity and zero configured seller packs. Local database fixtures exercised separate pack prices, stock limits and cancellation restoration. A seller-to-customer live change remains a staging check.
+- All observed store references resolved. The seven service requests referenced service categories. None had an assigned provider or scheduled time. Booking, acceptance and rescheduling across real accounts remain open. Provider tests queried orders for the expected store.
+- Delivery assignments resolved to both a partner and an order. All nine delivered orders had a captured payment and a delivery history event. Read-only checks establish those relationships. A new order and handoff need controlled accounts.
+- Each notification had a recipient. The customer policies scope reads and updates to auth.uid(). The existing super-admin policy grants broader access. The Admin UI filters the inbox by the signed-in user. Direct users.role updates are denied to the authenticated role.
+- Five pending gateway payment records require reconciliation. No payment, refund, settlement, credential or approval state was changed. Seven existing Supabase security advisor categories remain for separate review, including function privileges, search path and leaked password protection. See the [project advisors](https://supabase.com/dashboard/project/tgsatlsjbxdvcgadaqgh/advisors/security).
 
 ## Test record
 
 | Check | Observed result |
 | --- | --- |
-| Node regression suite | 12 passed, zero failed. All five prior cases remain. |
+| Node regression suite | 13 passed, zero failed. All five prior cases remain. |
 | PostgreSQL fixtures | Both PGlite programs passed, including the three incremental migrations on isolated schemas. Publication setup was conditional. No live subscription was started by the SQL tests. |
 | Admin | Vite production build passed. The sole configured lint script returned exit 0 with 65 warnings, including unused imports, hook dependencies and Fast Refresh conventions. |
-| Customer, delivery and provider | Each Expo production export produced web JS, Android Hermes bytecode and iOS Hermes bytecode. No signed APK, AAB, IPA, Xcode build or installed-device run was performed. ADB listed no device. |
+| Customer, delivery and provider | Each Expo production export produced web JS, Android Hermes bytecode and iOS Hermes bytecode. No signed APK, AAB, IPA, Xcode build or installed-device run was performed. Physical device coverage remains open. |
 | Browser | Local Chrome runs with Playwright and isolated fixtures passed. No uncaught page errors or non-resource console errors were recorded in the final checks. External resources were intercepted and expected failed resource messages were excluded. |
-| Responsive widths | 320, 360, 375, 390, 412, 430, 768, 1024, 1366 and 1920 CSS pixels. Admin inbox panel, cart and checkout controls, service roots, Tamil Place Order and all delivery tabs were checked. Provider coverage was limited to the entry screen. This was not a visual audit of every authenticated page. |
+| Responsive widths | 320, 360, 375, 390, 412, 430, 768, 1024, 1366 and 1920 CSS pixels. Admin inbox panel, cart and checkout controls, service roots, Tamil Place Order and all delivery tabs were checked. Provider checks covered sign-in layout and ten round trips between the Dashboard and a populated Orders tab. This was not a visual audit of every authenticated page. |
 | Hosted assets | Public documents at the three README hosts responded with HTTP 200. Their entry bundles differed from the local candidate. No delivery web URL was identified. No hosted fix is certified here. |
 
 The browser suite uses test-only request interception and a separate browser profile. It exercises real local production bundles without transactions against Supabase. The SQL tests use local fixtures and verify the business assertions, not the full production schema. Playwright Core was added only to tests. See [tests/browser.cjs](tests/browser.cjs) and [tests/qa.test.mjs](tests/qa.test.mjs).
@@ -136,12 +156,12 @@ The browser suite uses test-only request interception and a separate browser pro
 
 1. In [Supabase URL configuration](https://supabase.com/dashboard/project/tgsatlsjbxdvcgadaqgh/auth/url-configuration), review all applications sharing this project. For the current customer host set Site URL to `https://market-app-customer.vercel.app/`. Add that exact URL and `door2lifecustomer://auth/callback` to Redirect URLs. Also retain the staff setup link `https://market-app-teal.vercel.app/staff-setup` and any verified existing app URLs. If releasing on a custom domain, allow its exact HTTPS root and set the confirmed production domain as canonical. Keep `http://localhost:8081/` for a development project only when that is the actual development origin. Avoid broad production wildcards. Review [Supabase redirect URL guidance](https://supabase.com/docs/guides/auth/redirect-urls).
 2. In [Google Cloud clients](https://console.cloud.google.com/auth/clients), select the web OAuth client connected to Supabase. Verify the authorized redirect URI is `https://tgsatlsjbxdvcgadaqgh.supabase.co/auth/v1/callback`. Set the customer HTTPS origin under authorized JavaScript origins where applicable. Check the consent audience, publishing status and test users. In Supabase Authentication → Providers → Google verify the same client is enabled. Keep its secret in the provider settings. See [Google sign-in with Supabase](https://supabase.com/docs/guides/auth/social-login/auth-google) and [PKCE flow](https://supabase.com/docs/guides/auth/sessions/pkce-flow).
-3. Each app contains a sanitized .env.example. Use hosting variables or an ignored local environment. Supply VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY for admin and EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY for each Expo app. Use a public client key and the correct project for that stage. The local customer development and production URL references matched the inspected project. Set EXPO_PUBLIC_MAP_API_KEY only to a functioning client-facing key with appropriate restrictions. Native scheme door2lifecustomer and package/bundle ID com.door2life.customer must be registered in installed builds. Test Google with a development or standalone build on each OS.
+3. Each app contains a sanitized .env.example. Use hosting variables or an ignored local environment. Supply VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY for admin and EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY for each Expo app. Use a public client key and the correct project for that stage. The local customer development URL and hosted customer bundle point at the inspected project. Supply the public variables to production builds separately. A development environment file is not loaded by Expo production export. Set EXPO_PUBLIC_MAP_API_KEY only to a functioning client-facing key with appropriate restrictions. Native scheme door2lifecustomer and package/bundle ID com.door2life.customer must be registered in installed builds. Test Google with a development or standalone build on each OS.
 4. Follow [the earlier release security checklist](RELEASE.md) for R2, Razorpay and webhook credential handling. Confirm required server-side secrets privately in the dashboard. An active function alone does not prove that SMTP, push, maps or payments are configured. No credential rotation, test charges, messages or refunds were initiated here.
 
 ### SQL release order
 
-The live ledger returned 122 versions through 20261222145308. Every recorded version was present locally. The four legacy 030a–030d fragments are skipped by the CLI as documented earlier. Do not replay them. The deployed list_products and place_market_checkout function bodies matched their previous local definitions after whitespace normalization. The live publication included orders, service_requests, delivery_assignments, delivery_partners, payments and delivery_pool_events. Notifications were absent.
+The connected ledger has 125 versions through 20261225072335. All 125 match local version identifiers. The 129 local SQL files also include four historical 030a–030d fragments skipped by the CLI. Do not run them separately. The publication contains orders, service_requests, delivery_assignments, delivery_partners, payments, delivery_pool_events and notifications. The live checkout RPC validates quoted_amount, the guarded sales RPC rejects anonymous execution and the pending-payment unique index is present. No migration or Edge Function deployment was needed for this revision.
 
 Live foreign keys matched the service request joins. No assigned service referenced a missing provider and no delivery assignment referenced a missing partner. The inspected policies included customer ownership, assigned providers, scoped telecalling, store owners, assigned delivery partners and super admins. The authenticated role lacked direct UPDATE privilege on users.role. This metadata check does not replace separate-account access tests.
 
@@ -162,7 +182,7 @@ supabase migration list --linked
 supabase db push --linked --dry-run
 ```
 
-Check that the dry run lists only A, B and C. If the baseline or definitions have changed, compare the newer changes before integrating. On the approved target, run `supabase db push --linked`, then `supabase migration list --linked` and verify the policies, RPC grants and publication. Never reset or bootstrap the production project. Keep the previous clients available for rollback. Existing callers that omit quoted_amount remain supported. If a database rollback is needed, use a reviewed forward correction and preserve existing data and access controls.
+Expect an empty plan on this linked production baseline. A staging project still at 20261222145308 should list A, B and C only. Review any other difference before applying it. On the approved target, run `supabase db push --linked`, then `supabase migration list --linked` and verify the policies, RPC grants and publication. Never reset or bootstrap the production project. Keep the previous clients available for rollback. Existing callers that omit quoted_amount remain supported. If a database rollback is needed, use a reviewed forward correction and preserve existing data and access controls.
 
 ### Build and release
 
@@ -204,7 +224,7 @@ The following checks remain open for an authorized staging environment with cont
 
 ## File index
 
-The following 105 files differ from the GitHub baseline, excluding this report. No source file was removed.
+The December 25 implementation touched the following 105 files relative to [3138bbf](https://github.com/VINOTHKUMARM1127/Market-App/commit/3138bbf7970028ceafae939f86314d639bf9cac8). See the follow-up file index at the end for later changes.
 
 ### admin
 
@@ -331,3 +351,44 @@ The following 105 files differ from the GitHub baseline, excluding this report. 
 - [tests/package.json](tests/package.json)
 - [tests/qa.test.mjs](tests/qa.test.mjs)
 - [tests/variants.cjs](tests/variants.cjs)
+
+## Follow-up file index
+
+Compared with [bc54dc0](https://github.com/VINOTHKUMARM1127/Market-App/commit/bc54dc02de03ca857352c86e242c5bf36dc1fd73), 36 files differ, including this report. The Dashboard and useLiveList fixes are already in the checked GitHub baseline. The other changes are local. The package restores the repository copies of the three missing environment examples and four referenced documentation files.
+
+- [QA-REPORT.md](QA-REPORT.md)
+- [admin/src/components/LiveDeliveryMap.jsx](admin/src/components/LiveDeliveryMap.jsx)
+- [admin/src/components/shared/NotificationBell.jsx](admin/src/components/shared/NotificationBell.jsx)
+- [admin/src/components/stores/DeliveryNetworkCard.jsx](admin/src/components/stores/DeliveryNetworkCard.jsx)
+- [admin/src/lib/supabase.js](admin/src/lib/supabase.js)
+- [admin/src/pages/dashboard/Dashboard.jsx](admin/src/pages/dashboard/Dashboard.jsx)
+- [admin/src/pages/orders/OrderDetail.jsx](admin/src/pages/orders/OrderDetail.jsx)
+- [admin/src/pages/orders/OrderList.jsx](admin/src/pages/orders/OrderList.jsx)
+- [admin/src/pages/orders/ServiceRequests.jsx](admin/src/pages/orders/ServiceRequests.jsx)
+- [customer/src/components/Map/index.js](customer/src/components/Map/index.js)
+- [customer/src/components/Map/index.web.js](customer/src/components/Map/index.web.js)
+- [customer/src/hooks/useDeliveryZone.js](customer/src/hooks/useDeliveryZone.js)
+- [customer/src/lib/cartValidation.js](customer/src/lib/cartValidation.js)
+- [customer/src/lib/language.js](customer/src/lib/language.js)
+- [customer/src/lib/services.js](customer/src/lib/services.js)
+- [customer/src/lib/tamil.js](customer/src/lib/tamil.js)
+- [customer/src/screens/auth/LoginScreen.js](customer/src/screens/auth/LoginScreen.js)
+- [customer/src/screens/cart/CartScreen.js](customer/src/screens/cart/CartScreen.js)
+- [customer/src/screens/cart/CheckoutScreen.js](customer/src/screens/cart/CheckoutScreen.js)
+- [customer/src/screens/cart/PaymentPendingScreen.js](customer/src/screens/cart/PaymentPendingScreen.js)
+- [customer/src/screens/orders/OrderDetailScreen.js](customer/src/screens/orders/OrderDetailScreen.js)
+- [customer/src/screens/orders/OrderTrackingScreen.js](customer/src/screens/orders/OrderTrackingScreen.js)
+- [customer/src/screens/orders/OrdersScreen.js](customer/src/screens/orders/OrdersScreen.js)
+- [customer/src/screens/profile/LanguageScreen.js](customer/src/screens/profile/LanguageScreen.js)
+- [customer/src/screens/services/ServiceRequestScreen.js](customer/src/screens/services/ServiceRequestScreen.js)
+- [customer/src/screens/services/ServiceSubcategoryScreen.js](customer/src/screens/services/ServiceSubcategoryScreen.js)
+- [delivery/src/navigation/DeliveryTabs.js](delivery/src/navigation/DeliveryTabs.js)
+- [delivery/src/screens/delivery/AvailableOrdersScreen.js](delivery/src/screens/delivery/AvailableOrdersScreen.js)
+- [provider/src/lib/alert.web.js](provider/src/lib/alert.web.js)
+- [provider/src/lib/useLiveList.js](provider/src/lib/useLiveList.js)
+- [provider/src/screens/auth/LoginScreen.js](provider/src/screens/auth/LoginScreen.js)
+- [provider/src/screens/seller/OrderDetailScreen.js](provider/src/screens/seller/OrderDetailScreen.js)
+- [provider/src/screens/seller/RequestProductScreen.js](provider/src/screens/seller/RequestProductScreen.js)
+- [provider/src/screens/seller/ServiceProviderDashboardScreen.js](provider/src/screens/seller/ServiceProviderDashboardScreen.js)
+- [tests/browser.cjs](tests/browser.cjs)
+- [tests/qa.test.mjs](tests/qa.test.mjs)

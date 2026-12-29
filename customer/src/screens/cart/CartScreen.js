@@ -1,4 +1,5 @@
 import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
+import { withTimeout } from '../../lib/fetchWithTimeout';
 import { quote } from '../../lib/quote';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import React from 'react';
@@ -44,6 +45,7 @@ export default function CartScreen({ navigation }) {
   const { checkZone, checking: checkingZone, result: zoneResult, error: zoneError, resetZone } = useDeliveryZone();
   const [defaultAddress, setDefaultAddress] = React.useState(null);
   const [addressError, setAddressError] = React.useState(false);
+  const [feeAttempt, retryFees] = React.useState(0);
   const [loadingAddress, setLoadingAddress] = React.useState(false);
 
   useFocusEffect(
@@ -58,12 +60,12 @@ export default function CartScreen({ navigation }) {
         setLoadingAddress(true);
         setAddressError(false);
         try {
-          const { data, error } = await supabase
+          const { data, error } = await withTimeout(supabase
             .from('addresses')
             .select('*')
             .eq('user_id', profile.id)
             .order('is_default', { ascending: false })
-            .limit(1);
+            .limit(1));
 
           if (error) throw error;
           const addr = data?.[0] || null;
@@ -94,7 +96,7 @@ export default function CartScreen({ navigation }) {
       return () => {
         isMounted = false;
       };
-    }, [profile?.id, storeId, checkZone, resetZone])
+    }, [profile?.id, storeId, checkZone, resetZone, feeAttempt])
   );
 
   useFocusEffect(
@@ -281,8 +283,11 @@ export default function CartScreen({ navigation }) {
 
           {isCheckingFees ? (
             <SkeletonRegion label={translate("Calculating delivery fees")}><CartPriceSkeleton feesOnly /></SkeletonRegion>
-          ) : addressError ? <Text accessibilityRole="alert">{translate("Could not check delivery fees. Please retry.")}</Text> : hasDefaultCoords ? (
-            zoneError ? <Text style={styles.notDeliverableText}>{translate("Could not check delivery fees. Please retry.")}</Text> :
+          ) : addressError || zoneError ? (
+            <TouchableOpacity accessibilityRole="button" onPress={() => retryFees(n => n + 1)}>
+              <Text style={styles.notDeliverableText}>{translate("Could not check delivery fees. Please retry.")} {translate("Retry")}</Text>
+            </TouchableOpacity>
+          ) : hasDefaultCoords ? (
             !zoneResult?.in_range ? (
               <Text style={styles.notDeliverableText}>{translate("Not deliverable to your address")}</Text>
             ) : !priced ? (

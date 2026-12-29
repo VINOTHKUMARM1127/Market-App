@@ -1,21 +1,16 @@
 import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { View, Text, FlatList, StyleSheet, TouchableOpacity } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronRight, Wrench } from 'lucide-react-native';
 import ServiceBack from '../../components/ServiceBack';
-import { serviceRoute } from '../../lib/services';
+import { serviceOptions, serviceRoute } from '../../lib/services';
 import { useServices } from '../../hooks/useServices';
 import GradientScreen from '../../components/GradientScreen';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 
-/**
- * ServiceSubcategoryScreen:
- * Displays L3 service subcategories under the selected L2 service category (e.g., Electrician, Plumber under Repair).
- * Selecting an L3 subcategory opens the ServiceRequest form for that specific service.
- */
 export default function ServiceSubcategoryScreen({ route, navigation }) {
   useCustomerLanguage();
   const { category, categoryId = category?.id, title = category?.name } = route.params || {};
@@ -24,9 +19,7 @@ export default function ServiceSubcategoryScreen({ route, navigation }) {
   const sectionName = parent?.name || title;
   const loading = !catalog;
   const error = catalog && !parent ? translate("Could not load this service category.") : null;
-  const subcategories = parent ? [...parent.direct.map(product => ({
-    ...product, bookingId: parent.id,
-  })), ...parent.children] : [];
+  const subcategories = useMemo(() => serviceOptions(parent), [parent]);
   const insets = useSafeAreaInsets();
   const { isDesktop, isTablet, isWeb, width, actualContainerWidth } = useResponsiveLayout();
 
@@ -51,7 +44,7 @@ export default function ServiceSubcategoryScreen({ route, navigation }) {
       <ServiceBack />
       <View style={[styles.container, { paddingTop: insets.top > 0 ? 8 : 16 }]}>
         <View style={[styles.headerContainer, { paddingHorizontal: pad, maxWidth: maxW, alignSelf: 'center', width: '100%' }]}>
-          <Text style={styles.parentTitle}>{sectionName || translate("Services")}</Text>
+          <Text style={styles.parentTitle}>{parent?.children.length ? translate("All {0}", [sectionName]) : sectionName || translate("Services")}</Text>
           <Text style={styles.subtitle}>{translate("Select a specialized service to request a technician or booking")}</Text>
         </View>
 
@@ -63,7 +56,7 @@ export default function ServiceSubcategoryScreen({ route, navigation }) {
           data={subcategories}
           key={`grid-svc-sub-${numColumns}`}
           numColumns={numColumns}
-          keyExtractor={(item) => item.id}
+          keyExtractor={item => (item.bookingId ? 'offering-' : 'category-') + item.id}
           contentContainerStyle={{
             paddingHorizontal: pad,
             paddingBottom: insets.bottom + 104,

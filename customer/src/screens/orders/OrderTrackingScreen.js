@@ -1,3 +1,4 @@
+import { nanoid } from '@reduxjs/toolkit';
 import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
 import React, { useEffect, useState, useCallback } from 'react';
@@ -60,7 +61,7 @@ export default function OrderTrackingScreen({ route, navigation }) {
     fetchData();
 
     const channel = supabase
-      .channel(`order-${orderId}`)
+      .channel(`order-${orderId}-${nanoid()}`)
       .on('postgres_changes', {
         event: 'UPDATE',
         schema: 'public',

@@ -1,5 +1,8 @@
 // English keys provide fallback copy. Values in braces are supplied by the caller.
 export default {
+  "All {0}": "அனைத்து {0} சேவைகள்",
+  "Could not save the language. Select it again to retry.": "மொழியைச் சேமிக்க முடியவில்லை. மீண்டும் தேர்ந்தெடுக்கவும்.",
+  "Map could not load. Check your internet connection.": "வரைபடத்தை ஏற்ற முடியவில்லை. இணைய இணைப்பைச் சரிபார்க்கவும்.",
   "Consultation": "ஆலோசனை",
   "Shop Now": "வாங்குங்கள்",
   "Refund processed": "பணம் திருப்பப்பட்டது",

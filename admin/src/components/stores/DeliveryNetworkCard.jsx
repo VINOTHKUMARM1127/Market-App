@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import supabase from '../../lib/supabase';
+import supabase, { liveChannel } from '../../lib/supabase';
 import Modal from '../ui/Modal';
 import { useToast } from '../ui/Toast';
 import { StatusBadge } from '../shared/StatusBadge';
@@ -42,7 +42,7 @@ export default function DeliveryNetworkCard({ store, onModeChange }) {
     
     if (isOwn) {
       const interval = setInterval(() => { fetchRoster(); }, 15000);
-      const channel = supabase.channel(`store-roster-${store.id}`)
+      const channel = liveChannel(`store-roster-${store.id}`)
         .on(
           'postgres_changes',
           { event: 'UPDATE', schema: 'public', table: 'delivery_partners' },

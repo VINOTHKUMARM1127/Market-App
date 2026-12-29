@@ -1,3 +1,4 @@
+import { nanoid } from '@reduxjs/toolkit';
 import useSearchRadius from '../../hooks/useSearchRadius';
 import { earningLabel } from '../../lib/earnings';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
@@ -78,7 +79,7 @@ export default function AvailableOrdersScreen({ navigation }) {
     if (!deliveryPartner?.location_sharing_active) return;
     let debounceTimer = null;
     const channel = supabase
-      .channel('delivery-pool-events')
+      .channel(`delivery-pool-events-${nanoid()}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'delivery_pool_events' }, () => {
         clearTimeout(debounceTimer);
         debounceTimer = setTimeout(refetchNearby, 400);

@@ -232,7 +232,7 @@ export default function RequestProductScreen({ navigation }) {
       </KeyboardAvoidingView>
 
       <View style={styles.footer}>
-        {error && <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text>}
+        {Boolean(error) && <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text>}
         <AnimatedPressable 
           style={[styles.submitBtn, submitting && { opacity: 0.7 }]} 
           onPress={handleSubmit}

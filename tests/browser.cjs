@@ -37,6 +37,8 @@ async function admin(page,base) {
     }
     if(name===failed)return json({message:'Offline'},400);
     if(name==='delivered_sales_summary')return json({total:1234.5,platform:1,delivery:2,earnings:0,sections:[]});
+    if(name==='order_status_history')return json([{id,order_id:id,status:'delivered',
+      created_at:'2026-12-25T09:07:00Z',notes:'Delivery recorded'}]);
     if(name==='service_requests')return json([{id,phone:'',status:'pending',category:{name:'Cleaning'},
       scheduled_at:'2028-02-28T18:40:00Z',created_at:'2028-02-01T08:00:00Z'}]);
     if(name==='notifications'){
@@ -64,6 +66,9 @@ async function admin(page,base) {
   await login();
   const sales=page.getByText('₹1,234.5',{exact:true});
   await sales.waitFor();
+  const activity=page.getByText('Delivery recorded',{exact:true});
+  await activity.waitFor();
+  await activity.locator('../..').getByText(/^\d{2}:\d{2}$/).waitFor();
   for(let i=0;i<20;i++){
     const prev=profiles;
     delay=i===9?1000:0;
@@ -175,6 +180,42 @@ async function mobile(page,base,app){
       assert.ok(info[0]>5 && info[1]<=width+1,app+' '+width+' '+info);
     }
     console.log(app,'entry screen PASS',sizes.length);
+    if(app==='provider'){
+      await page.addInitScript(session=>{
+        localStorage.setItem('sb-tgsatlsjbxdvcgadaqgh-auth-token',JSON.stringify(session));
+      },session);
+      const storeId='00000000-0000-4000-8000-000000000002';
+      const rows={
+        users:[{...user,name:'Seller',role:'store_owner'}],
+        stores:[{id:storeId,owner_id:id,status:'approved',fulfillment_mode:'self_fulfilled',name:'Seller store'}],
+        seller_summary:[{commission:0,pending_count:1,confirmed_count:0,sales:0}],
+        orders:[{id,store_id:storeId,status:'pending',payment_method:'cod',created_at:'2026-12-25T09:07:00Z',
+          total:80,delivery_charge:0,platform_fee:0,order_items:[{}]}],
+      };
+      let reads=0;
+      await page.route('https://*.supabase.co/**',async route=>{
+        const req=route.request(), url=new URL(req.url()), name=url.pathname.split('/').pop();
+        if(name==='orders'){
+          assert.equal(url.searchParams.get('store_id'),'eq.'+storeId);
+          reads++;
+        }
+        const data=rows[name]||[];
+        await route.fulfill({json:req.headers().accept?.includes('pgrst.object') ? data[0]??null : data});
+      });
+      await page.reload();
+      for(const width of sizes){
+        await page.setViewportSize({width,height:800});
+        await page.getByText('Seller dashboard',{exact:true}).waitFor();
+        const previous=reads;
+        await page.getByRole('tab',{name:/Orders/}).click();
+        await page.getByText('Order #00000000',{exact:true}).waitFor();
+        await page.waitForFunction(()=>!document.body.innerText.includes('Refreshing…'));
+        assert.ok(reads>previous);
+        await page.getByRole('tab',{name:/Dashboard/}).click();
+      }
+      await page.getByText('Seller dashboard',{exact:true}).waitFor();
+      console.log('PASS dashboard and populated provider orders at all widths');
+    }
     if(app==='delivery'){
       await page.addInitScript(session=>{
         localStorage.setItem('sb-tgsatlsjbxdvcgadaqgh-auth-token',JSON.stringify(session));
@@ -207,14 +248,17 @@ async function mobile(page,base,app){
     }
     return;
   }
+  let failZone=false;
   const customer={...user,name:'Customer',role:'customer',verification_status:'verified'};
   const category={id:'clean',name:'Cleaning',section_id:'svc',is_active:true,item_type:'service',parent_id:null};
-  const child={...category,id:'leaf',name:'Home Deep Cleaning',parent_id:'clean'};
+  const child={...category,id:'leaf',name:'Bathroom Cleaning',parent_id:'clean'};
+  const specialist={...child,id:'deep',name:'Home Deep Cleaning'};
+  const offering={id:'specialist',category_id:'deep',name:'HouseService',is_active:true,section_id:'svc'};
   const product={id:'item',name:'Rice',is_active:true,images:[],section_id:'food',category:{item_type:'physical'},
     variants:[{id:'pack',price:80,is_active:true,is_default:true}],stock_quantity:8};
   const service={...product,id:'service',category:{item_type:'service'}};
   const rows={
-    users:[customer],categories:[category,child],products:[product],
+    users:[customer],categories:[category,child,specialist],products:[product],
     get_catalog_tree:[{id:'shop',slug:'shop',name:'Shop',sections:[{id:'food',name:'Food'}]},
       {id:'services',slug:'services',name:'Services',sections:[{id:'svc',name:'Services'}]}],
     addresses:[{id:'location',is_default:true,label:'home',lat:11.35,lng:77.168,address_text:'Test street'}],
@@ -228,9 +272,10 @@ async function mobile(page,base,app){
   },session);
   await page.route('https://*.supabase.co/**',async route=>{
     const req=route.request(),url=new URL(req.url()),name=url.pathname.split('/').pop();
+    if(name==='check_delivery_zone' && failZone) return route.fulfill({status:400,json:{message:'Offline'}});
     let data=rows[name]||[];
     if(name==='categories' && url.searchParams.has('id'))data=data.filter(row=>'eq.'+row.id===url.searchParams.get('id'));
-    if(name==='products' && url.searchParams.get('section_id')?.includes('svc'))data=[];
+    if(name==='products' && url.searchParams.get('section_id')?.includes('svc'))data=[offering];
     if(name==='list_products')data={items:[],total_count:0,has_more:false};
     if(req.headers().accept?.includes('pgrst.object'))data=data[0]??null;
     await route.fulfill({json:data});
@@ -243,7 +288,16 @@ async function mobile(page,base,app){
     assert.ok(b.x>=-1 && b.x+b.width<=width+1 && b.y+b.height<=page.viewportSize().height+1,label+' '+width+' '+JSON.stringify(b));
   }
   for(const [route,label] of [['cart','Proceed to Checkout'],['checkout','Place Order'],['services','Cleaning']]){
+    failZone=route==='cart'||route==='checkout';
     await page.goto(base+'/'+route);
+    if(failZone){
+      const retry=page.getByText(/Could not check delivery fees/).first();
+      await retry.waitFor();
+      failZone=false;
+      await retry.click();
+      await page.getByText('₹119.6',{exact:true}).first().waitFor();
+      await retry.waitFor({state:'hidden'});
+    }
     for(const width of sizes){
       await page.setViewportSize({width,height:800});
       await page.waitForTimeout(200);
@@ -253,7 +307,12 @@ async function mobile(page,base,app){
     if(route==='checkout')await page.getByText('₹119.6',{exact:true}).first().waitFor();
   }
   await page.getByText('Cleaning',{exact:true}).last().click();
-  await page.getByText('Home Deep Cleaning',{exact:true}).last().click();
+  await page.getByText('All Cleaning',{exact:true}).waitFor();
+  await page.getByText('HouseService',{exact:true}).last().click();
+  await page.getByText('Submit Request',{exact:true}).waitFor();
+  assert.equal(new URL(page.url()).pathname,'/services/request/deep');
+  await page.goBack();
+  await page.getByText('Bathroom Cleaning',{exact:true}).last().click();
   await page.getByText('Submit Request',{exact:true}).waitFor();
   await page.getByText('Date · DD/MM/YYYY',{exact:true}).click();
   const tomorrow=new Date(Date.now()+86400000);

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import supabase from '../../lib/supabase';
+import supabase, { liveChannel } from '../../lib/supabase';
 import { StatusBadge, SectionBadge } from '../../components/shared/StatusBadge';
 import { SkeletonDetailPage } from '../../components/ui/States';
 import LiveDeliveryMap from '../../components/LiveDeliveryMap';
@@ -36,7 +36,7 @@ export default function OrderDetail() {
       debounceTimer = setTimeout(() => fetchOrder(), 400);
     };
 
-    const channel = supabase.channel(`order-detail-${id}`)
+    const channel = liveChannel(`order-detail-${id}`)
       .on(
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'orders', filter: `id=eq.${id}` },

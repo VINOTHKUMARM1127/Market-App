@@ -1,3 +1,4 @@
+import { translate } from './language';
 import supabase from './supabase';
 import { available, itemTypeOf, sellableType, variantsFor } from './availability';
 
@@ -30,7 +31,7 @@ export async function validateCartItems(items, storeId) {
     if (!product || product.is_active === false || !sellableType(itemTypeOf(product)) ||
         !available(row, units) || !available(selected, item.quantity) || !(Number(selected?.price) > 0)) {
       unavailableIds.push(item.id);
-      messages.push('Insufficient stock or unavailable product · ' + item.productName);
+      messages.push(translate('Insufficient stock or unavailable product.') + ' · ' + item.productName);
     }
   }
   return { valid: !unavailableIds.length, unavailableIds, messages, limits };

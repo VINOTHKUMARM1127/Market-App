@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import supabase from '../../lib/supabase';
+import supabase, { liveChannel } from '../../lib/supabase';
 import { StatusBadge, SectionBadge } from '../../components/shared/StatusBadge';
 import Pagination from '../../components/ui/Pagination';
 import { SkeletonTable, EmptyState } from '../../components/ui/States';
@@ -48,7 +48,7 @@ export default function OrderList() {
       debounceTimer = setTimeout(() => fetchOrders(), 400);
     };
 
-    const channel = supabase.channel('orderlist-live')
+    const channel = liveChannel('orderlist-live')
       .on(
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'orders' },

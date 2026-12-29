@@ -5,6 +5,7 @@ import { SecureStoreAdapter } from './supabase';
 const key = 'door2life.language';
 let language = 'en';
 let edited = false;
+let pendingSave = Promise.resolve();
 const listeners = new Set();
 const subscribe = fn => { listeners.add(fn); return () => listeners.delete(fn); };
 function update(value) {
@@ -18,7 +19,12 @@ export async function setLanguage(next) {
   if (!['en','ta'].includes(next)) throw Error('Unknown language');
   edited = true;
   update(next);
-  await SecureStoreAdapter.setItem(key, next);
+  // Serialize native keychain writes when the user switches languages quickly.
+  pendingSave = pendingSave.catch(() => {}).then(async () => {
+    await SecureStoreAdapter.setItem(key, next);
+    if (await SecureStoreAdapter.getItem(key) !== next) throw Error('Language was not saved');
+  });
+  await pendingSave;
 }
 const labels = {
   ...tamil,

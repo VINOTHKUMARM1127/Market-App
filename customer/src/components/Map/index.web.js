@@ -1,3 +1,4 @@
+import { useLanguage } from '../../lib/language';
 import React, { useRef, useState, useMemo, useEffect } from 'react';
 import { View, StyleSheet, ActivityIndicator, Text } from 'react-native';
 import { COLORS } from '../../constants/theme';
@@ -18,6 +19,7 @@ export const MapView = ({
 }) => {
   const iframeRef = useRef(null);
   const [mapReady, setMapReady] = useState(false);
+  const { t } = useLanguage();
   const [mapError, setMapError] = useState(false);
   const pendingCommandsRef = useRef([]);
 
@@ -299,7 +301,7 @@ export const MapView = ({
       />
       {mapError && (
         <View style={styles.errorOverlay}>
-          <Text style={styles.errorText}>Map could not load.</Text>
+          <Text style={styles.errorText}>{t('Map could not load. Check your internet connection.')}</Text>
         </View>
       )}
     </View>

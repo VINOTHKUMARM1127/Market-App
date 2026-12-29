@@ -1,3 +1,4 @@
+import { nanoid } from '@reduxjs/toolkit';
 import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import { readPages } from '../../lib/pages';
 import { SkeletonBlock, SkeletonLine, SkeletonRegion, SkeletonRows } from '../../components/Skeleton';
@@ -121,7 +122,7 @@ export default function OrdersScreen({ navigation, route }) {
   useEffect(() => {
     if (!customerId) return;
     const channel = supabase
-      .channel('customer-orders-changes')
+      .channel(`customer-orders-changes-${nanoid()}`)
       .on('postgres_changes', {
         event: '*',
         schema: 'public',

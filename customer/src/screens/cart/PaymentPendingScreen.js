@@ -1,3 +1,4 @@
+import { nanoid } from '@reduxjs/toolkit';
 import { translate, useLanguage as useCustomerLanguage } from '../../lib/language';
 import React, { useEffect, useState, useRef } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, BackHandler, ActivityIndicator } from 'react-native';
@@ -61,7 +62,7 @@ export default function PaymentPendingScreen({ route, navigation }) {
       handleStatusChange(data.status);
     }
 
-    const channel = supabase.channel(`order-${orderId}-payment`)
+    const channel = supabase.channel(`order-${orderId}-payment-${nanoid()}`)
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'orders', filter: `id=eq.${orderId}` }, checkStatus)
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'payments', filter: `order_id=eq.${orderId}` }, checkStatus)
       .subscribe();

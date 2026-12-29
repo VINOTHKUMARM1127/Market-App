@@ -1,3 +1,4 @@
+import { nanoid } from '@reduxjs/toolkit';
 import React, { useEffect, useRef, useCallback } from 'react';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppState, useWindowDimensions } from 'react-native';
@@ -104,7 +105,7 @@ export default function DeliveryTabs() {
       if (isCleaned) return;
 
       currentChannel = supabase
-        .channel(`assignment-sync-${partnerId}-${Date.now()}`)
+        .channel(`assignment-sync-${partnerId}-${nanoid()}`)
         .on(
           'postgres_changes',
           {
@@ -176,7 +177,7 @@ export default function DeliveryTabs() {
     if (!partnerId || !profileId) return;
 
     const channel = supabase
-      .channel(`partner-state-sync-${partnerId}`)
+      .channel(`partner-state-sync-${partnerId}-${nanoid()}`)
       .on(
         'postgres_changes',
         {

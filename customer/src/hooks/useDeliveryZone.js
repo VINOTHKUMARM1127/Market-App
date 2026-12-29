@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef } from 'react';
 import supabase from '../lib/supabase';
+import { withTimeout } from '../lib/fetchWithTimeout';
 
 /**
  * Delivery zone check hook — rule 4.3.
@@ -24,8 +25,9 @@ export function useDeliveryZone() {
     setChecking(true);
     setError(null);
     try {
-      const { data, error: rpcError } = await supabase
-        .rpc('check_delivery_zone', { p_lat: lat, p_lng: lng });
+      const { data, error: rpcError } = await withTimeout(
+        supabase.rpc('check_delivery_zone', { p_lat: lat, p_lng: lng })
+      );
 
       if (rpcError) throw rpcError;
 

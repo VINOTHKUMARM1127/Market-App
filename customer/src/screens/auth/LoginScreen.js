@@ -70,11 +70,11 @@ export default function LoginScreen({ navigation }) {
       const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
       if (result.type !== 'success') return;
       const task = processCallback(result.url, redirectTo, code => supabase.auth.exchangeCodeForSession(code),
-        message => showAlert(translate("Google Login Error"), message));
+        message => showAlert(translate("Google Login Error"), translate(message)));
       if (!task) throw Error(translate("Google sign-in did not return a code. Please try again."));
       await task;
     } catch (error) {
-      showAlert(translate("Google Login Error"), error.message);
+      showAlert(translate("Google Login Error"), translate(error.message));
     } finally {
       setLoading(false);
     }

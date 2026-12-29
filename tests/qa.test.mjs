@@ -5,7 +5,7 @@ import { redirectUrl, nativeCallback, processCallback } from '../customer/src/li
 import { quote } from '../customer/src/lib/quote.js';
 import { pricingIssues } from '../admin/src/lib/pricing.js';
 import { available, variantsFor, cartAllowed } from '../customer/src/lib/availability.js';
-import { serviceTree, serviceRoute, backFromService } from '../customer/src/lib/services.js';
+import { serviceTree, serviceOptions, serviceRoute, backFromService } from '../customer/src/lib/services.js';
 import { appointmentISO, indiaSlot } from '../shared/appointment.js';
 import tamil from '../customer/src/lib/tamil.js';
 
@@ -79,6 +79,7 @@ test('active service tree, bookable leaf, direct offerings and back stack',()=>{
     [{id:20,category_id:2,is_active:true,section_id:9}]);
   assert.equal(tree.roots.length,1);
   assert.equal(tree.byId.get(2).direct[0].id,20);
+  assert.deepEqual(serviceOptions(tree.roots[0]).map(item => [item.id,item.bookingId]),[[20,2],[2,undefined]]);
   assert.equal(serviceRoute(tree.roots[0])[0],'ServiceSubcategories');
   assert.deepEqual(serviceRoute(tree.byId.get(3)),['ServiceRequest',{serviceId:3}]);
   const actions=[];
@@ -116,5 +117,71 @@ test('review destination and language switch, storage, fallback and interpolatio
   assert.match(ta.translate('Order #{0}',['ABC']),/ABC/);
   await ta.setLanguage('en');
   assert.equal(saved,'en');
+  global.qaStorage.setItem=async()=>{};
+  await assert.rejects(ta.setLanguage('ta'),/not saved/);
+  global.qaStorage.setItem=async(_,v)=>{
+    if(v==='ta') await new Promise(resolve=>setTimeout(resolve,10));
+    saved=v;
+  };
+  await Promise.all([ta.setLanguage('ta'),ta.setLanguage('en')]);
+  assert.equal(saved,'en');
   delete global.qaStorage;
+});
+
+test('provider rapid focus changes isolate subscriptions while teardown is pending', async t => {
+  t.mock.timers.enable({apis:['setTimeout','setInterval','Date']});
+  const channels = new Map();
+  const removed = [];
+  const client = {
+    channel(topic) {
+      if (channels.has(topic)) return channels.get(topic);
+      const channel = {
+        on(event, options, reload) {
+          assert.equal(event, 'postgres_changes');
+          assert.equal(options.filter, 'store_id=eq.store-1');
+          assert.ok(!this.subscribed, 'Supabase rejects listeners added after subscribe');
+          this.reload = reload;
+          return this;
+        },
+        subscribe(status) {
+          this.subscribed = true;
+          this.status = status;
+          return this;
+        },
+      };
+      channels.set(topic, channel);
+      return channel;
+    },
+    // Model an asynchronous leave. A topic can still be found during the next focus.
+    removeChannel(channel) { removed.push(channel); },
+  };
+  const source = file('provider/src/lib/useLiveList.js').replace(/^import .*;$/gm,'');
+  const { makeHook } = await load(
+    'export function makeHook(supabase, useFocusEffect, useCallback) {\n' +
+    source.replace('export function useLiveList', 'function useLiveList') +
+    '\nreturn useLiveList;\n}'
+  );
+  let onFocus;
+  const useLiveList = makeHook(client, fn => { onFocus = fn; }, fn => fn);
+  function focus(refresh) {
+    useLiveList('orders','store_id','store-1',refresh);
+    return onFocus();
+  }
+  let oldReads = 0, currentReads = 0;
+  const blur = focus(() => oldReads++);
+  blur();
+  const close = focus(() => currentReads++);
+  assert.equal(channels.size,2);
+  const [before,after] = channels.values();
+  before.status('SUBSCRIBED');
+  before.reload();
+  after.status('SUBSCRIBED');
+  after.reload();
+  t.mock.timers.tick(351);
+  assert.equal(oldReads,1);
+  assert.equal(currentReads,2);
+  close();
+  t.mock.timers.tick(61000);
+  assert.equal(currentReads,2);
+  assert.deepEqual(removed,[before,after]);
 });
