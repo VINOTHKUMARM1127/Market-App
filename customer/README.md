@@ -105,6 +105,22 @@ Use `customer` as the Vercel root and set public variables for each deployment e
 
 Configure Auth's Confirm signup and Magic Link templates to include the numeric OTP token. Allow the deployed web origin and native callback in Auth Redirect URLs. The Google console's authorized redirect URI is the Supabase callback `https://YOUR_PROJECT_REF.supabase.co/auth/v1/callback`. Review the Site URL as well because Supabase can use it when a requested redirect is outside the allowlist. See [Supabase Auth redirects](https://supabase.com/docs/guides/auth/redirect-urls).
 
+### Google sign-in and signup
+
+The customer app uses browser-based Supabase OAuth and PKCE. Use these production settings.
+
+| Setting | Value |
+| --- | --- |
+| Google Web origin | `https://market-app-customer.vercel.app` |
+| Google authorized redirect | `https://tgsatlsjbxdvcgadaqgh.supabase.co/auth/v1/callback` |
+| Supabase Site URL and legacy web return | `https://market-app-customer.vercel.app/` |
+| Web redirect | `https://market-app-customer.vercel.app/auth/callback` |
+| Android and iOS redirect | `door2lifecustomer://auth/callback` |
+
+Allow the final three URLs in Supabase Auth. Keep the Google client secret in Supabase. The web build uses HTTPS to exchange the code in the browser that started sign-in. Installed builds use the registered app scheme. Use a native development build for device testing. For local web testing, use a development project with the exact local origin and callback path, for example `http://127.0.0.1:8081/auth/callback`. Update the production origin in `src/lib/oauth.js` and the provider settings together when moving domains.
+
+Run `npm test --prefix tests` and, after exporting customer web, `node tests/oauth.cjs` from the repository root. The latter intercepts network requests in Chrome. Real consent and a cold start on a phone still need a device and test accounts.
+
 ## Testing and troubleshooting
 
 - On a test project, verify sign-in, responsive browsing, cart persistence, address checks, COD, Razorpay Test Mode, order tracking and service request history. Test keyboard and touch navigation in the compact header.

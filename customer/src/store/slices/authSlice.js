@@ -46,6 +46,12 @@ const authSlice = createSlice({
     setLoading(state, action) {
       state.loading = action.payload;
     },
+    accountCheckFailed(state, action) {
+      state.profile = null;
+      state.profileRequestId = null;
+      state.loading = false;
+      state.error = action.payload;
+    },
     showLoginPrompt(state, action) {
       state.loginPrompt = {
         visible: true,
@@ -89,5 +95,5 @@ const authSlice = createSlice({
   },
 });
 
-export const { setSession, setProfile, setLoading, clearAuth, showLoginPrompt, hideLoginPrompt } = authSlice.actions;
+export const { setSession, setProfile, setLoading, clearAuth, showLoginPrompt, hideLoginPrompt, accountCheckFailed } = authSlice.actions;
 export default authSlice.reducer;

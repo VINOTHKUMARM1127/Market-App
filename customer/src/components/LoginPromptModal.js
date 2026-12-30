@@ -1,3 +1,4 @@
+import { rememberReturnPath } from '../lib/oauth';
 import { translate, useLanguage as useCustomerLanguage } from '../lib/language';
 import React from 'react';
 import { Modal, View, Text, TouchableOpacity, StyleSheet, Platform, Pressable } from 'react-native';
@@ -14,9 +15,7 @@ export default function LoginPromptModal({ navigation }) {
   if (!loginPrompt?.visible) return null;
 
   const handleSignIn = () => {
-    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.sessionStorage) {
-      sessionStorage.setItem('door2life_redirect', window.location.pathname);
-    }
+    if (Platform.OS === 'web') rememberReturnPath();
     dispatch(hideLoginPrompt());
     const nav = navigation?.current || navigation;
     nav?.navigate?.('Login');

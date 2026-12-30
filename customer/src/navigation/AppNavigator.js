@@ -4,14 +4,14 @@ import { ProfileSkeleton } from '../screens/profile/ProfileScreen';
 import { Text, TouchableOpacity, View, Platform, StyleSheet } from 'react-native';
 import { NavigationContainer, DefaultTheme, getPathFromState, useNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { nativeCallback, processCallback } from '../lib/oauth';
+import { authScreen, intentKey, nativeCallback, processCallback, takeReturnPath, webCallback } from '../lib/oauth';
 import * as Linking from 'expo-linking';
 import { useSelector, useDispatch, useStore } from 'react-redux';
-import { setSession, setLoading, fetchProfile, clearAuth, hideLoginPrompt } from '../store/slices/authSlice';
+import { setSession, setLoading, fetchProfile, clearAuth, hideLoginPrompt, accountCheckFailed } from '../store/slices/authSlice';
 import { fetchSections } from '../store/slices/themeSlice';
 import { fetchWishlist, toggleWishlist } from '../store/slices/wishlistSlice';
 import { fetchCart, addToCartWithSync } from '../store/slices/cartSlice';
-import supabase from '../lib/supabase';
+import supabase, { SecureStoreAdapter } from '../lib/supabase';
 import { showAlert } from '../lib/alert';
 import { withTimeout } from '../lib/fetchWithTimeout';
 import MainTabs from './MainTabs';
@@ -48,6 +48,7 @@ const webLinkingConfig = {
     screens: {
       // Auth Routes
       Login: 'login',
+      Signup: 'signup',
       Otp: 'otp',
       ProfileSetup: 'profile-setup',
       
@@ -145,18 +146,43 @@ export default function AppNavigator() {
   const navigationRef = useNavigationContainerRef();
   const [currentRouteName, setCurrentRouteName] = useState('HomeTab');
   const [currentCategoryId, setCurrentCategoryId] = useState(null);
+  const [checkingLink, setCheckingLink] = useState(true);
+  const [initialScreen, setInitialScreen] = useState('Main');
+  const authEntry = React.useRef('Login');
   useEffect(() => {
-    const web = Platform.OS === 'web';
-    const receive = url => processCallback(url, web ? window.location.origin + '/' : nativeCallback,
-      code => supabase.auth.exchangeCodeForSession(code), msg => showAlert(translate("Google Login Error"), msg));
-    if (web) {
-      if (receive(window.location.href)) window.history.replaceState(window.history.state, '', '/');
+    const exchange = code => supabase.auth.exchangeCodeForSession(code);
+    const report = message => showAlert(translate("Continue with Google"), translate(message));
+    if (Platform.OS === 'web') {
+      const callback = webCallback(window.location);
+      if (!callback) {
+        setCheckingLink(false);
+        return;
+      }
+      try {
+        authEntry.current = authScreen(sessionStorage.getItem(intentKey));
+        sessionStorage.removeItem(intentKey);
+      } catch { /* Default to Login when session storage is unavailable. */ }
+      const retry = authEntry.current === 'Signup' ? '/signup' : '/login';
+      // Consume query and fragment before React Navigation interprets the path.
+      window.history.replaceState(null, '', retry);
+      processCallback(callback.url, callback.target, exchange, report).then(ok => {
+        if (!ok) takeReturnPath();
+        if (ok || store.getState().auth.session) window.history.replaceState(null, '', '/');
+        setCheckingLink(false);
+      });
       return;
     }
-    Linking.getInitialURL().then(receive);
+    const receive = url => processCallback(url, nativeCallback, exchange, report);
     const listener = Linking.addEventListener('url', e => receive(e.url));
+    Linking.getInitialURL().then(async url => {
+      if (url?.split(/[?#]/)[0] !== nativeCallback) return;
+      authEntry.current = authScreen(await SecureStoreAdapter.getItem(intentKey).catch(() => null));
+      const ok = await receive(url);
+      if (!ok) setInitialScreen(authEntry.current);
+      await SecureStoreAdapter.removeItem(intentKey);
+    }).catch(() => setInitialScreen('Login')).finally(() => setCheckingLink(false));
     return () => listener.remove();
-  }, []);
+  }, [store]);
   const loadedUserId = React.useRef(null);
   const retryAccount = React.useRef(null);
   const accountLoad = React.useRef(null);
@@ -171,7 +197,10 @@ export default function AppNavigator() {
           loadedUserId.current = null;
           retryAccount.current = null;
           accountLoad.current = null;
-          if (event === 'SIGNED_OUT') dispatch(clearAuth());
+          if (event === 'SIGNED_OUT') {
+            if (Platform.OS === 'web') takeReturnPath();
+            dispatch(clearAuth());
+          }
           else dispatch(setLoading(false));
           return;
         }
@@ -189,16 +218,23 @@ export default function AppNavigator() {
           accountLoad.current = attempt;
           try {
             if (loadedUserId.current !== user.id || store.getState().auth.error) {
-              if (user.app_metadata?.provider === 'google') {
-                const { data: conflict, error } = await withTimeout(supabase.rpc('check_email_conflict', {
-                  p_email: user.email, p_attempted_role: 'customer',
-                }), 8000).catch(() => ({ error: true }));
-                if (!sameSession()) return;
-                if (conflict || error) {
-                  await supabase.auth.signOut({ scope: 'local' });
-                  showAlert(translate("Sign-in failed"), conflict || translate("Cannot verify this account. Please try again."));
-                  return;
+              // The first identity can be email even when Google issued this session.
+              const { data: conflict, error } = user.email
+                ? await withTimeout(supabase.rpc('check_email_conflict', {
+                    p_email: user.email, p_attempted_role: 'customer',
+                  }), 8000).catch(() => ({ error: true }))
+                : { error: true };
+              if (!sameSession() || accountLoad.current !== attempt) return;
+              if (error || conflict !== null) {
+                if (typeof conflict === 'string' && conflict) {
+                  if (Platform.OS === 'web') {
+                    window.history.replaceState(null, '', authEntry.current === 'Signup' ? '/signup' : '/login');
+                  } else setInitialScreen(authEntry.current);
+                  await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+                  showAlert(translate("Sign-in failed"), conflict);
                 }
+                if (sameSession()) dispatch(accountCheckFailed(translate("Cannot verify this account. Please try again.")));
+                return;
               }
               const result = await dispatch(fetchProfile(user.id));
               if (!sameSession() || !fetchProfile.fulfilled.match(result)) return;
@@ -216,11 +252,8 @@ export default function AppNavigator() {
             if (pending) dispatch(hideLoginPrompt());
 
             if (Platform.OS === 'web' && event === 'SIGNED_IN') {
-              const redirect = sessionStorage.getItem('door2life_redirect');
-              if (redirect) {
-                sessionStorage.removeItem('door2life_redirect');
-                if (new URL(redirect, window.location.href).origin === window.location.origin) window.location.replace(redirect);
-              }
+              const redirect = takeReturnPath();
+              if (redirect && store.getState().auth.profile?.name) window.location.replace(redirect);
             }
           } finally {
             if (accountLoad.current === attempt) accountLoad.current = null;
@@ -248,7 +281,7 @@ export default function AppNavigator() {
     return () => clearTimeout(t);
   }, []);
 
-  if (loading || !minDone) {
+  if (checkingLink || loading || !minDone) {
     if (Platform.OS === 'web' && typeof window !== 'undefined' && /^\/profile\/?$/.test(window.location.pathname)) {
       return <ProfileSkeleton />;
     }
@@ -292,13 +325,13 @@ export default function AppNavigator() {
       }}
     >
       <View style={{ flex: 1, backgroundColor: COLORS.bg }}>
-        {showDesktopHeader && !['Login', 'Otp', 'ProfileSetup', 'LocationPermission'].includes(currentRouteName) && <DesktopHeader currentRouteName={currentRouteName} navigation={navigationRef} />}
+        {showDesktopHeader && !['Login', 'Signup', 'Otp', 'ProfileSetup', 'LocationPermission'].includes(currentRouteName) && <DesktopHeader currentRouteName={currentRouteName} navigation={navigationRef} />}
         
         <View style={{ flex: 1, alignItems: 'center' }}>
           <View style={{ flex: 1, width: '100%', maxWidth: maxContentWidth }}>
 
             <View style={{ flex: 1, width: '100%' }}>
-              <RootStack.Navigator screenOptions={{ headerShown: false }}>
+              <RootStack.Navigator initialRouteName={needsProfileSetup ? 'ProfileSetup' : session ? 'Main' : initialScreen} screenOptions={{ headerShown: false }}>
                 {session && needsProfileSetup ? (
                   <RootStack.Screen name="ProfileSetup" component={ProfileSetupScreen} />
                 ) : (
@@ -307,6 +340,7 @@ export default function AppNavigator() {
                     {!session && (
                       <RootStack.Group screenOptions={{ presentation: 'modal' }}>
                         <RootStack.Screen name="Login" component={LoginScreen} />
+                        <RootStack.Screen name="Signup" component={LoginScreen} />
                         <RootStack.Screen name="Otp" component={OtpScreen} />
                       </RootStack.Group>
                     )}

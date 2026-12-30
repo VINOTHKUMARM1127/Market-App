@@ -35,7 +35,7 @@ import {
   Star,
 } from 'lucide-react-native';
 import supabase from '../../lib/supabase';
-import { clearAuth, fetchProfile } from '../../store/slices/authSlice';
+import { fetchProfile } from '../../store/slices/authSlice';
 import { selectActiveColor } from '../../store/slices/themeSlice';
 import { selectWishlistIds } from '../../store/slices/wishlistSlice';
 import RequireLogin from '../../components/RequireLogin';
@@ -104,8 +104,9 @@ export default function ProfileScreen({ navigation }) {
           text: translate("Log Out"),
           style: 'destructive',
           onPress: async () => {
-            await supabase.auth.signOut();
-            dispatch(clearAuth());
+            // SIGNED_OUT clears Redux when the SDK removes the local session.
+            const { error } = await supabase.auth.signOut().catch(() => ({ error: true }));
+            if (error) showAlert(translate("Log Out"), translate("Could not confirm sign-out on all devices."));
           },
         },
       ]

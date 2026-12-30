@@ -6,22 +6,41 @@ import {
 } from 'react-native';
 import { showAlert } from '../../lib/alert';
 import { emailOtpErrorMessage } from '../../lib/emailOtp';
-import supabase from '../../lib/supabase';
+import supabase, { SecureStoreAdapter } from '../../lib/supabase';
 import * as WebBrowser from 'expo-web-browser';
-import { nativeCallback, redirectUrl, processCallback } from '../../lib/oauth';
-import { ShoppingCart, X } from 'lucide-react-native';
+import { beginAttempt, intentKey, nativeCallback, redirectUrl, finishNativeLogin, takeReturnPath } from '../../lib/oauth';
+import { X } from 'lucide-react-native';
 
 WebBrowser.maybeCompleteAuthSession();
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
 import AuthLayout from '../../components/AuthLayout';
 
-export default function LoginScreen({ navigation }) {
+export default function LoginScreen({ navigation, route }) {
   useCustomerLanguage();
+  const signup = route.name === 'Signup';
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const pending = React.useRef(false);
+
+  React.useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    // Also runs when a browser restores the page from its Back/Forward cache.
+    const restore = () => {
+      pending.current = false;
+      setGoogleLoading(false);
+      try {
+        if (sessionStorage.getItem(intentKey)) takeReturnPath();
+        sessionStorage.removeItem(intentKey);
+      } catch { /* Storage availability is checked before opening Google. */ }
+    };
+    restore();
+    window.addEventListener('pageshow', restore);
+    return () => window.removeEventListener('pageshow', restore);
+  }, []);
 
   async function handleEmailOtp() {
-    if (loading) return;
+    if (loading || pending.current) return;
     const address = email.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) {
       showAlert(translate("Invalid email"), translate("Enter a valid email address."));
@@ -57,26 +76,41 @@ export default function LoginScreen({ navigation }) {
 
 
   async function handleGoogleLogin() {
-    if (loading) return;
-    setLoading(true);
+    if (loading || pending.current) return;
+    pending.current = true;
+    setGoogleLoading(true);
+    const web = Platform.OS === 'web';
+    let leaving = false;
     try {
-      const web = Platform.OS === 'web';
       const redirectTo = web ? redirectUrl(window.location.origin, __DEV__) : nativeCallback;
+      const intent = beginAttempt(route.name);
+      if (web) sessionStorage.setItem(intentKey, intent);
+      else await SecureStoreAdapter.setItem(intentKey, intent);
       const { data, error } = await supabase.auth.signInWithOAuth({
-        provider: 'google', options: { redirectTo, skipBrowserRedirect: !web },
+        provider: 'google', options: { redirectTo, skipBrowserRedirect: true },
       });
-      if (error) throw error;
-      if (web) return;
+      if (error || !data?.url) throw Error();
+      if (web) {
+        window.location.assign(data.url);
+        leaving = true;
+        return;
+      }
       const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
-      if (result.type !== 'success') return;
-      const task = processCallback(result.url, redirectTo, code => supabase.auth.exchangeCodeForSession(code),
-        message => showAlert(translate("Google Login Error"), translate(message)));
-      if (!task) throw Error(translate("Google sign-in did not return a code. Please try again."));
-      await task;
-    } catch (error) {
-      showAlert(translate("Google Login Error"), translate(error.message));
+      await finishNativeLogin(result, code => supabase.auth.exchangeCodeForSession(code),
+        message => showAlert(translate("Continue with Google"), translate(message)));
+    } catch {
+      showAlert(translate("Google Login Error"), translate("Google sign-in failed. Please try again."));
     } finally {
-      setLoading(false);
+      if (!leaving) {
+        if (web) {
+          takeReturnPath();
+          try { sessionStorage.removeItem(intentKey); } catch {}
+        } else {
+          await SecureStoreAdapter.removeItem(intentKey).catch(() => {});
+        }
+        pending.current = false;
+        setGoogleLoading(false);
+      }
     }
   }
 
@@ -88,7 +122,11 @@ export default function LoginScreen({ navigation }) {
       <AuthLayout>
       <TouchableOpacity
         style={styles.closeBtn}
-        onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate('Main'))}
+        disabled={googleLoading}
+        onPress={() => {
+          if (Platform.OS === 'web') takeReturnPath();
+          navigation.canGoBack() ? navigation.goBack() : navigation.navigate('Main');
+        }}
         accessibilityLabel={translate("Close")}
         activeOpacity={0.7}
       >
@@ -99,7 +137,7 @@ export default function LoginScreen({ navigation }) {
         <View style={styles.header}>
           <Image source={require('../../../assets/icon.png')} style={styles.logoImg} />
           <Text style={styles.title}>{translate("Welcome to Door2Life")}</Text>
-          <Text style={styles.subtitle}>{translate("Sign in to continue")}</Text>
+          <Text style={styles.subtitle}>{translate(signup ? "Create your account" : "Sign in to continue")}</Text>
         </View>
 
         <View style={styles.form}>
@@ -119,7 +157,7 @@ export default function LoginScreen({ navigation }) {
           <TouchableOpacity
             style={[styles.button, loading && styles.buttonDisabled]}
             onPress={handleEmailOtp}
-            disabled={loading}
+            disabled={loading || googleLoading}
             activeOpacity={0.7}
           >
             {loading ? (
@@ -138,10 +176,16 @@ export default function LoginScreen({ navigation }) {
           <TouchableOpacity
             style={styles.googleButton}
             onPress={handleGoogleLogin}
+            disabled={loading || googleLoading}
+            accessibilityRole="button"
             activeOpacity={0.7}
           >
-            <Text style={styles.googleIcon}>G</Text>
+            {googleLoading ? <ActivityIndicator color={COLORS.brand} size="small" /> : <Text style={styles.googleIcon}>G</Text>}
             <Text style={styles.googleText}>{translate("Continue with Google")}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity accessibilityRole="button" disabled={loading || googleLoading}
+            onPress={() => navigation.replace(signup ? 'Login' : 'Signup')}>
+            <Text style={styles.switchMode}>{translate(signup ? "Sign in" : "Create an account")}</Text>
           </TouchableOpacity>
         </View>
       </ScrollView>
@@ -254,6 +298,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#4285F4',
   },
+  switchMode: { ...FONTS.medium, textAlign: 'center', color: COLORS.brandDark, paddingVertical: 14 },
   googleText: {
     ...FONTS.medium,
     color: COLORS.textPrimary,

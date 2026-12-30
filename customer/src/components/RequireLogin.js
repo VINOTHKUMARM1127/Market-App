@@ -1,3 +1,4 @@
+import { rememberReturnPath } from '../lib/oauth';
 import { translate, useLanguage as useCustomerLanguage } from '../lib/language';
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
@@ -13,9 +14,7 @@ export default function RequireLogin({ children }) {
 
   if (!session) {
     const handleSignIn = () => {
-      if (Platform.OS === 'web' && typeof window !== 'undefined' && window.sessionStorage) {
-        sessionStorage.setItem('door2life_redirect', window.location.pathname);
-      }
+      if (Platform.OS === 'web') rememberReturnPath();
       navigation.navigate('Login');
     };
 

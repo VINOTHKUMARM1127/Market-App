@@ -272,6 +272,7 @@ async function mobile(page,base,app){
   },session);
   await page.route('https://*.supabase.co/**',async route=>{
     const req=route.request(),url=new URL(req.url()),name=url.pathname.split('/').pop();
+    if(name==='check_email_conflict')return route.fulfill({json:null});
     if(name==='check_delivery_zone' && failZone) return route.fulfill({status:400,json:{message:'Offline'}});
     let data=rows[name]||[];
     if(name==='categories' && url.searchParams.has('id'))data=data.filter(row=>'eq.'+row.id===url.searchParams.get('id'));

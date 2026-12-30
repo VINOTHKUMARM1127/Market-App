@@ -33,7 +33,14 @@ export const SecureStoreAdapter = {
   },
   async setItem(key, value) {
     if (Platform.OS === 'web') {
-      try { typeof localStorage !== 'undefined' && localStorage.setItem(key, value); return; } catch (e) { return; }
+      // Do not leave for Google when the browser cannot persist the PKCE verifier.
+      if (key.endsWith('-code-verifier')) {
+        localStorage.setItem(key, value);
+        if (localStorage.getItem(key) !== value) throw Error('Storage unavailable');
+        return;
+      }
+      try { localStorage.setItem(key, value); } catch { /* Browser storage is disabled. */ }
+      return;
     }
     const chunks = [];
     for (let i = 0; i < value.length; i += CHUNK_SIZE) {

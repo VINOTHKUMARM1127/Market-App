@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { redirectUrl, nativeCallback, processCallback } from '../customer/src/lib/oauth.js';
+import { beginAttempt, authScreen, redirectUrl, nativeCallback, processCallback, webCallback,
+  customerOrigin, rememberReturnPath, takeReturnPath, finishNativeLogin } from '../customer/src/lib/oauth.js';
 import { quote } from '../customer/src/lib/quote.js';
 import { pricingIssues } from '../admin/src/lib/pricing.js';
 import { available, variantsFor, cartAllowed } from '../customer/src/lib/availability.js';
@@ -13,14 +14,57 @@ const file = f => readFileSync(new URL('../'+f,import.meta.url),'utf8');
 const load = s => import('data:text/javascript;base64,'+Buffer.from(s).toString('base64'));
 test('web and native OAuth redirects and single exchange', async () => {
   assert.throws(()=>redirectUrl('http://localhost:3000',false));
-  assert.equal(redirectUrl('http://localhost:8081',true),'http://localhost:8081/');
-  assert.equal(redirectUrl('https://shop.example/cart',false),'https://shop.example/');
+  assert.throws(()=>redirectUrl('https://127.0.0.1',false));
+  assert.throws(()=>redirectUrl('https://shop.example',false));
+  assert.equal(redirectUrl('http://localhost:8081',true),'http://localhost:8081/auth/callback');
+  assert.equal(redirectUrl(customerOrigin,false),customerOrigin+'/auth/callback');
+  assert.equal(webCallback(new URL(customerOrigin+'/?error=access_denied')).target,customerOrigin+'/');
+  assert.equal(webCallback(new URL(customerOrigin+'/orders?code=unrelated')),undefined);
+  assert.equal(authScreen(beginAttempt('Signup')),'Signup');
+  assert.equal(authScreen(JSON.stringify({screen:'Signup',time:0})),'Login');
+  assert.equal(authScreen(null),'Login');
   assert.equal(nativeCallback,JSON.parse(file('customer/app.json')).expo.scheme+'://auth/callback');
   let calls=0, errors=0;
-  const receive = url => processCallback(url,nativeCallback,async()=>{ calls++; return {}; },()=>errors++);
+  const receive = url => processCallback(url,nativeCallback,async()=>{ calls++; return {data:{session:{user:{id:'test'}}}}; },()=>errors++);
   await Promise.all([receive(nativeCallback+'?code=abc'),receive(nativeCallback+'?code=abc'),receive('other://?code=abc')]);
-  await receive(nativeCallback+'?error=access_denied');
-  assert.deepEqual([calls,errors],[1,1]);
+  await receive(nativeCallback+'?code=second');
+  assert.equal(await receive(nativeCallback+'?code=abc'),true);
+  await Promise.all([receive(nativeCallback+'?error=access_denied'),receive(nativeCallback+'#error=access_denied')]);
+  assert.deepEqual([calls,errors],[2,1]);
+  beginAttempt('Login');
+  assert.equal(await receive(nativeCallback+'?code=ignored#error=access_denied'),false);
+  assert.deepEqual([calls,errors],[2,2]);
+});
+
+test('native browser dismissal, mismatched callback and simultaneous Linking delivery',async()=>{
+  beginAttempt('Signup');
+  let calls=0;
+  const messages=[];
+  const report=message=>messages.push(message);
+  const exchange=async()=>{calls++;return {data:{session:{user:{id:'fixture'}}}}};
+  for(const type of ['dismiss','cancel']){
+    assert.equal(await finishNativeLogin({type},exchange,report),false);
+  }
+  assert.deepEqual(messages,[]);
+  assert.equal(await finishNativeLogin({type:'success',url:'other://auth/callback?code=foreign'},exchange,report),false);
+  const url=nativeCallback+'?code=mobile';
+  assert.deepEqual(await Promise.all([finishNativeLogin({type:'success',url},exchange,report),
+    processCallback(url,nativeCallback,exchange,report)]),[true,true]);
+  assert.equal(calls,1);
+  assert.equal(messages.length,1);
+});
+
+test('auth destinations are single-use local paths and exclude auth routes',()=>{
+  const values=new Map();
+  global.sessionStorage={getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)};
+  try {
+    for (const path of ['/orders','//example.com','/auth/callback','/signup','/login','/a/../login','/otp','/cart?code=1']) {
+      global.window={location:{origin:customerOrigin,pathname:path}};
+      rememberReturnPath();
+      assert.equal(takeReturnPath(),path==='/orders'?path:undefined);
+      assert.equal(takeReturnPath(),undefined);
+    }
+  } finally { delete global.sessionStorage; delete global.window; }
 });
 
 test('village aliases, no match versus offline, cancellation and confirmed pins',async()=>{

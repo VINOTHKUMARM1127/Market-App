@@ -13,11 +13,6 @@ export default function NotFoundScreen() {
 
   React.useEffect(() => {
     if (Platform.OS === 'web' && !session) {
-      // If signed out and they hit an unknown URL (which on AuthStack includes all protected routes),
-      // save the URL and redirect to Login
-      if (window.location.pathname !== '/' && window.location.pathname !== '/login') {
-        sessionStorage.setItem('door2life_redirect', window.location.pathname);
-      }
       navigation.replace('Login');
     }
   }, [session, navigation]);

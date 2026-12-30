@@ -1,3 +1,4 @@
+import { rememberReturnPath } from '../lib/oauth';
 import { translate, useLanguage as useCustomerLanguage } from '../lib/language';
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Image, Platform, Pressable, ScrollView } from 'react-native';
@@ -96,9 +97,7 @@ export default function DesktopHeader({ currentRouteName = 'HomeTab', navigation
   };
 
   const handleSignIn = () => {
-    if (isWeb && typeof window !== 'undefined' && window.sessionStorage) {
-      window.sessionStorage.setItem('door2life_redirect', window.location.pathname);
-    }
+    if (isWeb) rememberReturnPath();
     nav()?.navigate('Login');
   };
 
