@@ -13,7 +13,7 @@ import supabase from '../../lib/supabase';
 import { selectActiveColor } from '../../store/slices/themeSlice';
 import { addToCartWithSync } from '../../store/slices/cartSlice';
 import { fetchCatalogProducts } from '../../lib/productHelpers';
-import ImageWithFallback from '../../components/ImageWithFallback';
+import FirstProductPhoto from '../../components/ProductPhoto';
 import RequireLogin from '../../components/RequireLogin';
 import StatusTimeline from '../../components/StatusTimeline';
 import { ClipboardList, Truck, CheckCircle, MapPin, RotateCcw, AlertTriangle } from 'lucide-react-native';
@@ -92,7 +92,7 @@ export default function OrdersScreen({ navigation, route }) {
 
     await Promise.all([
       loadTab('store', () => supabase.from('orders')
-        .select('*, section:sections(name, theme_color), order_items(*), payments(status, method)', { count: 'exact' })
+        .select('*, section:sections(name, theme_color), order_items(*, product:products!order_items_product_id_fkey(images)), payments(status, method)', { count: 'exact' })
         .eq('customer_id', customerId).order('created_at', { ascending: false }).order('id'), setProductOrders),
       loadTab('service', () => supabase.from('service_requests')
         .select('*, service:categories!fk_service_requests_category(name, image_url)', { count: 'exact' })
@@ -267,9 +267,8 @@ export default function OrdersScreen({ navigation, route }) {
       itemCount = item.order_items.length;
     }
 
-    // Fallback images if no order items data or no images (we'll just use a placeholder)
     const firstItem = item.order_items?.[0];
-    const imgUrl = firstItem?.product_image?.[0] || firstItem?.images?.[0] || null;
+    const photos = item.isServiceRequest ? firstItem?.images : firstItem?.product?.images;
 
     // Status logic
     let displayStatus = item.status.replace(/_/g, ' ').toUpperCase();
@@ -338,8 +337,9 @@ export default function OrdersScreen({ navigation, route }) {
 
         {/* Body */}
         <View style={styles.cardBody}>
-          <ImageWithFallback 
-            uri={imgUrl} 
+          <FirstProductPhoto
+            images={photos}
+            name={firstItemName}
             style={[styles.thumbnail, !isActive && { opacity: 0.7 }]} 
           />
           <View style={styles.cardDetails}>

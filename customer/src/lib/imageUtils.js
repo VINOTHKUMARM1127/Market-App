@@ -1,3 +1,19 @@
+// Product images are ordered by the seller. The seed catalog contains pairs
+// of generated package mockups under products/demo, including full-size files.
+export function productPhotoUrls(images) {
+  if (!Array.isArray(images)) return [];
+  const result = new Set();
+  for (const image of images) {
+    if (typeof image !== 'string') continue;
+    const url = image.trim();
+    if (!/^https?:\/\/[^/\s]+\/[^?#\s]/i.test(url)) continue;
+    const path = url.split(/[?#]/, 1)[0];
+    if (/\/products\/demo\//i.test(path)) continue;
+    result.add(url);
+  }
+  return [...result];
+}
+
 /**
  * Derive the thumbnail URL from a full-size R2 image URL.
  * 

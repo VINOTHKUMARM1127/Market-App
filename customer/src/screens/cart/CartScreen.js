@@ -11,7 +11,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useSelector, useDispatch } from 'react-redux';
 import { selectCartItems, selectCartTotal, selectCartGroupName, adjustQuantityWithSync, removeFromCartWithSync, clearCartWithSync, removeUnavailableItems, syncCartPrices, fetchCart } from '../../store/slices/cartSlice';
 import { selectActiveColor, selectSections } from '../../store/slices/themeSlice';
-import ImageWithFallback from '../../components/ImageWithFallback';
+import FirstProductPhoto from '../../components/ProductPhoto';
 import { MapPin, Package, ShoppingCart, Layers } from 'lucide-react-native';
 import { getSectionIcon } from '../../lib/sectionIcons';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
@@ -181,7 +181,7 @@ export default function CartScreen({ navigation }) {
         )}
         <View style={styles.item}>
           <TouchableOpacity onPress={handleProductPress} style={{ flexDirection: 'row', flex: 1, alignItems: 'center', gap: SPACING.md }}>
-            <ImageWithFallback uri={item.images?.[0]} style={styles.itemImage} />
+            <FirstProductPhoto images={item.images} name={item.productName} style={styles.itemImage} />
             <View style={styles.itemInfo}>
               <Text style={styles.itemName} numberOfLines={2}>{item.productName}</Text>
               {item.unit && <Text style={styles.itemUnit}>{item.unit}</Text>}

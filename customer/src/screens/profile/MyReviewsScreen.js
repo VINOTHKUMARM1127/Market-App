@@ -4,7 +4,7 @@ import { View, Text, FlatList, TouchableOpacity } from 'react-native';
 import { useSelector } from 'react-redux';
 import { useFocusEffect } from '@react-navigation/native';
 import RequireLogin from '../../components/RequireLogin';
-import ImageWithFallback from '../../components/ImageWithFallback';
+import FirstProductPhoto from '../../components/ProductPhoto';
 import { SkeletonBlock, SkeletonRows } from '../../components/Skeleton';
 import { COLORS, FONTS, SPACING } from '../../constants/theme';
 import supabase from '../../lib/supabase';
@@ -35,7 +35,7 @@ export default function MyReviewsScreen() {
         : current.error ? <TouchableOpacity onPress={() => retry(n => n+1)}><Text>{translate("Could not load reviews. Tap to retry.")}</Text></TouchableOpacity>
         : <Text>{translate("No reviews yet")}</Text>}
       renderItem={({ item }) => <View style={{ flexDirection: 'row', gap: 14, padding: SPACING.md, backgroundColor: COLORS.surface, borderRadius: 16, marginBottom: 12 }}>
-        <ImageWithFallback uri={item.product?.images?.[0]} style={{ width: 64, height: 64, borderRadius: 12 }} />
+        <FirstProductPhoto images={item.product?.images} name={item.product?.name} style={{ width: 64, height: 64, borderRadius: 12 }} />
         <View style={{ flex: 1 }}>
           <Text style={FONTS.bold}>{item.product?.name || translate("Order review")}</Text>
           <Text style={{ color: COLORS.brand }}>{'★'.repeat(item.rating)}{'☆'.repeat(5-item.rating)}</Text>

@@ -4,6 +4,8 @@ export default {
   "Could not save the language. Select it again to retry.": "மொழியைச் சேமிக்க முடியவில்லை. மீண்டும் தேர்ந்தெடுக்கவும்.",
   "Map could not load. Check your internet connection.": "வரைபடத்தை ஏற்ற முடியவில்லை. இணைய இணைப்பைச் சரிபார்க்கவும்.",
   "Consultation": "ஆலோசனை",
+  "Photo by {0}": "புகைப்படம் எடுத்தவர் {0}",
+  "Resized and compressed": "அளவு மாற்றிச் சுருக்கப்பட்டது",
   "Shop Now": "வாங்குங்கள்",
   "Refund processed": "பணம் திருப்பப்பட்டது",
   "Payment captured · Refund review pending": "பணம் பெறப்பட்டது · திருப்பித்தர பரிசீலனையில்",

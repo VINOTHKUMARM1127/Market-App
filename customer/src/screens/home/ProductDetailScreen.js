@@ -2,7 +2,7 @@ import { translate, useLanguage as useCustomerLanguage } from '../../lib/languag
 import { available, variantsFor } from '../../lib/availability';
 import { useIsFocused } from '@react-navigation/native';
 import React, { useState, useEffect } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, StyleSheet, Platform } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, StyleSheet, Platform, Linking } from 'react-native';
 import { useDispatch, useSelector } from 'react-redux';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { showAlert } from '../../lib/alert';
@@ -10,7 +10,8 @@ import { addToCartWithSync, clearCartWithSync, selectCartStoreId, selectCartGrou
 import { selectActiveColor, selectSections, selectGroups } from '../../store/slices/themeSlice';
 import { fetchCatalogProducts } from '../../lib/productHelpers';
 import { selectWishlistIdSet, selectWishlistSyncing, toggleWishlist } from '../../store/slices/wishlistSlice';
-import ImageWithFallback from '../../components/ImageWithFallback';
+import { ProductPhoto, useProductPhotos } from '../../components/ProductPhoto';
+import { productPhotoUrls } from '../../lib/imageUtils';
 import supabase from '../../lib/supabase';
 import { MapPin, Package, AlertTriangle, Heart, Star, Info, ChevronDown, ChevronUp, Truck, Wrench, Car } from 'lucide-react-native';
 import { COLORS, SPACING, RADIUS, FONTS } from '../../constants/theme';
@@ -55,6 +56,7 @@ export default function ProductDetailScreen({ route, navigation }) {
   const gridCols = isLargeDesktop ? 5 : isDesktop ? 4 : isTablet ? 3 : 2;
   const current = detail?.key === productKey && detail.attempt === attempt ? detail : null;
   const product = current?.product;
+  const { photos: images, reject } = useProductPhotos(product?.images);
   const variants = current?.variants || [];
   const productLoading = Boolean(productId && !current);
   const productSectionId = product?.section_id;
@@ -230,7 +232,8 @@ export default function ProductDetailScreen({ route, navigation }) {
   const discountPercent = hasDiscount ? Math.round(((mrpNum - currentPriceNum) / mrpNum) * 100) : 0;
   const originalPrice = hasDiscount ? `₹${mrpNum.toLocaleString('en-IN')}` : null;
   const price = isPriced ? `₹${currentPriceNum.toLocaleString('en-IN')}` : isInquiry ? translate("Price on request") : translate("Price unavailable");
-  const images = Array.isArray(product.images) ? product.images.filter(Boolean) : [];
+  const selectedPhoto = images[photoIndex] || images[0];
+  const credit = product.attributes?.catalog_photo;
 
   // Show real expiry date only if the product has one
   const expiryDate = product.expiry_date ? new Date(product.expiry_date) : null;
@@ -322,21 +325,31 @@ export default function ProductDetailScreen({ route, navigation }) {
             </TouchableOpacity>
           </View>
 
-          <View style={styles.imageContainer}>
-            {!isInquiry && !product.available && <Text style={{ position: 'absolute', top: 16, left: 16, zIndex: 2,
+          <View style={selectedPhoto ? styles.imageContainer : styles.textOnlyHeader}>
+            {!isInquiry && !product.available && <Text style={{ position: 'absolute', top: selectedPhoto ? 16 : 50, left: 16, zIndex: 2,
               color: COLORS.white, backgroundColor: COLORS.danger, padding: 8, borderRadius: 8 }}>{translate('Out of Stock')}</Text>}
-            <ImageWithFallback
-              uri={images[photoIndex]}
-              style={styles.heroImage}
-            />
+            <ProductPhoto uri={selectedPhoto} name={product.name} reject={reject} style={styles.heroImage} />
           </View>
+          {selectedPhoto && credit?.image_url === selectedPhoto &&
+            credit?.license === 'https://creativecommons.org/licenses/by-sa/3.0/' &&
+            /^https:\/\/world\.openfoodfacts\.org\/product\/\d{8,14}$/.test(credit.source) && (
+              <Text style={styles.credit}>
+                {translate("Photo by {0}", [credit.author])} ·{' '}
+                <Text accessibilityRole="link" style={styles.creditLink} onPress={() => Linking.openURL(credit.source)}>
+                  Open Food Facts
+                </Text>{' · '}
+                <Text accessibilityRole="link" style={styles.creditLink} onPress={() => Linking.openURL(credit.license)}>
+                  CC BY-SA 3.0
+                </Text>{' · '}{translate("Resized and compressed")}
+              </Text>
+          )}
           {images.length > 1 && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.photos}>
               {images.map((uri, index) => (
                 <TouchableOpacity key={`${index}-${uri}`} accessibilityRole="button" accessibilityLabel={translate("Product photo {0}", [index + 1])}
-                  aria-pressed={index === photoIndex} onPress={() => setPhotoIndex(index)}
-                  style={[styles.photo, index === photoIndex && { borderColor: activeColor }]}>
-                  <ImageWithFallback uri={uri} style={styles.heroImage} />
+                  aria-pressed={uri === selectedPhoto} onPress={() => setPhotoIndex(index)}
+                  style={[styles.photo, uri === selectedPhoto && { borderColor: activeColor }]}>
+                  <ProductPhoto uri={uri} reject={reject} style={styles.heroImage} />
                 </TouchableOpacity>
               ))}
             </ScrollView>
@@ -630,7 +643,7 @@ export default function ProductDetailScreen({ route, navigation }) {
 
 function ProductDetailSkeleton({ isDesktop, pagePadding, preview }) {
   useCustomerLanguage();
-  const photoCount = Array.isArray(preview?.images) ? preview.images.filter(Boolean).length : 0;
+  const photoCount = productPhotoUrls(preview?.images).length;
   const renderTitlePrice = () => (
     <View style={!isDesktop ? styles.titlePriceSection : undefined}>
       <SkeletonLine width="80%" height={isDesktop ? 28 : 16} lineHeight={isDesktop ? 46 : 32}
@@ -763,6 +776,9 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     elevation: 2,
   },
+  textOnlyHeader: { minHeight: 86 },
+  credit: { fontSize: 12, lineHeight: 18, color: COLORS.textSecondary, marginTop: SPACING.sm },
+  creditLink: { color: COLORS.brandDark, textDecorationLine: 'underline' },
   imageContainer: {
     width: '100%',
     aspectRatio: 1,

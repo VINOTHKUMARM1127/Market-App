@@ -3,14 +3,13 @@ import { available, itemTypeOf, variantsFor } from '../lib/availability';
 import React from 'react';
 import { View, Text, Pressable, StyleSheet, TouchableOpacity, Platform } from 'react-native';
 import Animated, { FadeInUp, useSharedValue, useAnimatedStyle, withSpring } from 'react-native-reanimated';
-import ImageWithFallback from './ImageWithFallback';
+import { ProductPhoto, useProductPhotos } from './ProductPhoto';
 import { COLORS, SPACING, RADIUS, FONTS } from '../constants/theme';
 import { Heart, Plus } from 'lucide-react-native';
 import { useDispatch, useSelector } from 'react-redux';
 import { addToCartWithSync, clearCartWithSync, selectCartGroupId, selectCartGroupName, selectCartStoreId, selectCartStoreName } from '../store/slices/cartSlice';
 import { selectSections, selectGroups } from '../store/slices/themeSlice';
 import { showAlert } from '../lib/alert';
-import { thumbnailUrl } from '../lib/imageUtils';
 import useRequireAuth from '../hooks/useRequireAuth';
 import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 import { productCardLayout } from './productCardLayout';
@@ -28,8 +27,8 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
 
     if (onPress) onPress(product);
   }, [onPress, product]);
-  const rawUri = product.images?.[0] || null;
-  const imageUri = thumbnailUrl(rawUri, 300, 80);
+  const { photos, reject } = useProductPhotos(product.images);
+  const imageUri = photos[0];
   const dispatch = useDispatch();
   const requireAuth = useRequireAuth();
   const { profile } = useSelector((state) => state.auth);
@@ -120,21 +119,19 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
             <Heart size={16} color={isWishlisted ? COLORS.danger : COLORS.textSecondary} fill={isWishlisted ? COLORS.danger : 'transparent'} />
           </TouchableOpacity>
 
-          {isUnavailable && (
+          {isUnavailable && imageUri && (
             <View style={styles.unavailableBadge}>
               <Text style={styles.unavailableBadgeText}>{unavailableLabel || translate("Out of Stock")}</Text>
             </View>
           )}
 
-          <View style={[productCardLayout.image, styles.imageContainer]}>
-            <ImageWithFallback
-              uri={imageUri}
-              style={styles.image}
-              contentFit="contain"
-            />
-          </View>
+          {imageUri && (
+            <View style={[productCardLayout.image, styles.imageContainer]}>
+              <ProductPhoto uri={imageUri} name={product.name} reject={reject} style={styles.image} />
+            </View>
+          )}
           
-          <View style={productCardLayout.info}>
+          <View style={[productCardLayout.info, !imageUri && styles.textOnlyInfo]}>
             <Text style={[styles.brand, productCardLayout.brand]} numberOfLines={1}>
               {product.brand || '\u00a0'}
             </Text>
@@ -159,6 +156,9 @@ const ProductCard = ({ product, onPress, themeColor, index = 0, isWishlisted = f
           </View>
 
           <View style={productCardLayout.actionSlot}>
+            {isUnavailable && !imageUri && (
+              <Text style={styles.textOnlyStock}>{unavailableLabel || translate("Out of Stock")}</Text>
+            )}
             {!isUnavailable && (
               isService || isVehicle ? (
                 <TouchableOpacity
@@ -372,6 +372,8 @@ const styles = StyleSheet.create({
     resizeMode: 'contain',
   },
   brand: { ...FONTS.bold, color: COLORS.textMuted },
+  textOnlyInfo: { paddingTop: 46, justifyContent: 'center' },
+  textOnlyStock: { ...FONTS.semibold, color: COLORS.danger, fontSize: 12, paddingVertical: 8 },
   name: { ...FONTS.medium, color: COLORS.textPrimary },
   currentPrice: { ...FONTS.bold, color: COLORS.textPrimary },
   mutedPrice: { fontSize: 12, color: COLORS.textMuted },

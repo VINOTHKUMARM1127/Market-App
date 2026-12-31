@@ -254,7 +254,16 @@ async function mobile(page,base,app){
   const child={...category,id:'leaf',name:'Bathroom Cleaning',parent_id:'clean'};
   const specialist={...child,id:'deep',name:'Home Deep Cleaning'};
   const offering={id:'specialist',category_id:'deep',name:'HouseService',is_active:true,section_id:'svc'};
-  const product={id:'item',name:'Rice',is_active:true,images:[],section_id:'food',category:{item_type:'physical'},
+  const original=base+'/uploads/rice.jpg', demo=base+'/products/demo/rice-1.webp', missing=base+'/uploads/broken.jpg';
+  const requested=[];
+  await page.route(base+'/{uploads,products/demo}/**',route=>{
+    const url=route.request().url();
+    requested.push(url);
+    if(url!==original)return route.fulfill({status:404});
+    return route.fulfill({path:path.resolve(__dirname,'../customer/assets/icon.png')});
+  });
+  const product={id:'item',name:'Rice',is_active:true,images:[demo,missing,original],section_id:'food',category:{item_type:'physical'},
+    attributes:{catalog_photo:{image_url:original,author:'Test contributor',source:'https://world.openfoodfacts.org/product/0000000000000',license:'https://creativecommons.org/licenses/by-sa/3.0/'}},
     variants:[{id:'pack',price:80,is_active:true,is_default:true}],stock_quantity:8};
   const service={...product,id:'service',category:{item_type:'service'}};
   const rows={
@@ -277,10 +286,26 @@ async function mobile(page,base,app){
     let data=rows[name]||[];
     if(name==='categories' && url.searchParams.has('id'))data=data.filter(row=>'eq.'+row.id===url.searchParams.get('id'));
     if(name==='products' && url.searchParams.get('section_id')?.includes('svc'))data=[offering];
-    if(name==='list_products')data={items:[],total_count:0,has_more:false};
+    if(name==='list_products')data={items:[product,{...product,id:'second',name:'No photo',images:[demo],stock_quantity:0}],total_count:2,has_more:false};
     if(req.headers().accept?.includes('pgrst.object'))data=data[0]??null;
     await route.fulfill({json:data});
   });
+  await page.goto(base+'/products');
+  const card=page.getByLabel('View details for Rice',{exact:true}).filter({visible:true}).first();
+  const textOnly=page.getByLabel('View details for No photo',{exact:true}).filter({visible:true}).first();
+  await textOnly.getByText('Out of Stock',{exact:true}).waitFor();
+  await card.locator('img').first().waitFor();
+  await page.waitForFunction(url=>Array.from(document.images).some(i=>i.src===url&&i.naturalWidth>0),original);
+  assert.equal(await textOnly.locator('img').count(),0);
+  assert.equal(await textOnly.getByText('Add',{exact:true}).count(),0);
+  assert.ok(requested.includes(missing)&&requested.includes(original));
+  assert.ok(requested.every(url=>url===original||url===missing));
+  console.log('PASS product originals, broken first photo, text-only stock badge and no demo requests');
+  await page.goto(base+'/product/item');
+  await page.getByText('Open Food Facts',{exact:true}).first().waitFor();
+  await page.getByText('CC BY-SA 3.0',{exact:true}).first().waitFor();
+  assert.ok(requested.every(url=>url===original||url===missing));
+  console.log('PASS product source and license shown alongside the credited photo');
   async function checkButton(label,width){
     const element=page.getByText(label,{exact:true}).last();
     await element.waitFor();

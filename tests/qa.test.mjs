@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { beginAttempt, authScreen, redirectUrl, nativeCallback, processCallback, webCallback,
   customerOrigin, rememberReturnPath, takeReturnPath, finishNativeLogin } from '../customer/src/lib/oauth.js';
 import { quote } from '../customer/src/lib/quote.js';
+import { productPhotoUrls } from '../customer/src/lib/imageUtils.js';
 import { pricingIssues } from '../admin/src/lib/pricing.js';
 import { available, variantsFor, cartAllowed } from '../customer/src/lib/availability.js';
 import { serviceTree, serviceOptions, serviceRoute, backFromService } from '../customer/src/lib/services.js';
@@ -11,6 +12,14 @@ import { appointmentISO, indiaSlot } from '../shared/appointment.js';
 import tamil from '../customer/src/lib/tamil.js';
 
 const file = f => readFileSync(new URL('../'+f,import.meta.url),'utf8');
+test('product photos keep seller order and exact originals, excluding generated demo artwork',()=>{
+  const primary='https://catalog.example/uploads/one.jpg?version=2.1';
+  const secondary='https://catalog.example/uploads/other.webp';
+  const mock='https://catalog.example/products/demo/rice-1.webp';
+  assert.deepEqual(productPhotoUrls([mock,'',null,{},'  '+primary+' ',secondary,primary]),[primary,secondary]);
+  assert.deepEqual(productPhotoUrls([mock,mock.replace('-1','-2'),'/bad','javascript:invalid']),[]);
+  assert.deepEqual(productPhotoUrls(undefined),[]);
+});
 const load = s => import('data:text/javascript;base64,'+Buffer.from(s).toString('base64'));
 test('web and native OAuth redirects and single exchange', async () => {
   assert.throws(()=>redirectUrl('http://localhost:3000',false));
